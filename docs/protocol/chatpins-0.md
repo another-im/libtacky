@@ -20,7 +20,7 @@
 | **Namespace** | `https://ns.another.im/chatpins/0` (node and payload) |
 | **Status** | Superseded in v1.4.0 by `chatpin/<chat>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
 | **Since** | libtacky v1.0.0-beta1 |
-| **Code** | `tacky/xmpp/modules/chatlist.tcl` (`pin`, `unpin`, `move`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
+| **Code** | `tacky/xmpp/messages/chatlist.tcl` (`pin`, `unpin`, `move`), `tacky/xmpp/devices/seal.tcl` (`tacky_pte_list`) |
 | **Disco feature** | `https://ns.another.im/chatpins/0+notify` (XEP-0163 notification filter) until v1.3.10; none since v1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
@@ -52,7 +52,7 @@ this list pins any chat: a one-to-one chat, a room, a room private message.
 ## 3. Wire format
 
 The plaintext (the payload sealed into the item), built by
-`tacky/xmpp/modules/chatlist.tcl:PinsItem`:
+`tacky/xmpp/messages/chatlist.tcl:PinsItem`:
 
 ```xml
 <chats xmlns='https://ns.another.im/chatpins/0'>
@@ -102,12 +102,12 @@ On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, 
 ## 4. Node and configuration
 
 - Node `https://ns.another.im/chatpins/0` on the account's own PEP service, one item,
-  id `current` (`tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list`, `ITEM`).
-- Publish-options (`tacky/xmpp/modules/pte_seal.tcl:privateOptions` with 1):
+  id `current` (`tacky/xmpp/devices/seal.tcl:tacky_pte_list`, `ITEM`).
+- Publish-options (`tacky/xmpp/devices/seal.tcl:privateOptions` with 1):
   `pubsub#persist_items` true, `pubsub#max_items` 1,
   `pubsub#send_last_published_item` never, `pubsub#access_model`
   whitelist.
-- Published only through `tacky/xmpp/modules/pubsub.tcl:publishPrivate`:
+- Published only through `tacky/xmpp/discovery/pubsub.tcl:publishPrivate`:
   never to a server without PEP or without publish-options; a
   precondition-not-met is answered by configuring the node to those options
   and publishing again, never by a bare publish.
@@ -117,7 +117,7 @@ On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, 
 
 ## 5. Processing
 
-Declared by `tacky/xmpp/modules/chatlist.tcl` (constructor) as
+Declared by `tacky/xmpp/messages/chatlist.tcl` (constructor) as
 `pte_seal sync chatpins` with: `-signer verified`, `-stamp
 pinsTs`, `-snapshot PinsItem`, `-apply ApplyPinsItem`, `-ahead PinsAhead`,
 no `-merge`.
@@ -131,7 +131,7 @@ Writer:
   from a device whose clock runs ahead, then publish
   (`chatlist.tcl:PinsChangedHere`). A pin, unpin or move that changes
   nothing publishes nothing.
-- A list with stamp 0 is never published (`pte_seal.tcl:tacky_pte_list
+- A list with stamp 0 is never published (`seal.tcl:tacky_pte_list
   publish`).
 - After the read on `<Ready>`, the list here goes up when its stamp is newer
   than the newest stamp the node showed (`chatlist.tcl:PinsAhead`). Pins
@@ -139,7 +139,7 @@ Writer:
   only when the node showed no list at all and there is something pinned;
   a list already there wins and replaces them.
 
-Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
+Reader (`seal.tcl:tacky_pte_list Apply`, then
 `chatlist.tcl:ApplyPinsItem`):
 
 1. The item must be a PTE element under `https://ns.another.im/sealed/1`, `by` this
@@ -151,7 +151,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 2. A stamp no newer than `chatlist_pinned_ts` is ignored.
 3. The plaintext must be `<chats xmlns='https://ns.another.im/chatpins/0'/>`, else the
    item is not read. A `<chat/>` whose `jid` is no chat JID
-   (`chatsync.tcl:IsChatJid`) is left out; a repeated one is kept once, at
+   (`mute.tcl:IsChatJid`) is left out; a repeated one is kept once, at
    its first place.
 4. The list replaces the pins here whole, with the item's stamp
    (`chatlist.tcl:applyRemotePins`); nothing is published back. Every chat

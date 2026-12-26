@@ -1,4 +1,4 @@
-# No mail is composed in the clear (chatmail.tcl rule 2, since 1.5.0): on
+# No mail is composed in the clear (deltachat.tcl rule 2, since 1.5.0): on
 # chatmail_fixture.tcl's two accounts. A message to a contact of the mail
 # gateway whose key is not known is refused before anything is written, or,
 # while a SecureJoin with them is under way, waits for the key and leaves in

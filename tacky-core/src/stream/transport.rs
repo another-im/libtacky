@@ -1480,7 +1480,7 @@ impl Transport {
     /// every candidate's host, a WebSocket URL's among them, is named to
     /// the proxy and dialled through it, never directly. The TLS above is
     /// the same, end to end with the server. `public_only`: none of the
-    /// host's non-public addresses is dialled ([`dial_public`]).
+    /// host's non-public addresses is dialled (`dial_public`).
     #[allow(clippy::too_many_arguments)]
     pub fn connect_via(
         endpoint: &Candidate,

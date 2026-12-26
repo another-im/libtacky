@@ -3,7 +3,7 @@
 The Tcl 9 binding of `tacky-openpgp` (`include/tacky_openpgp.h`): OpenPGP as
 the package `tacky::openpgp`, one ensemble of the same name, byte arrays in
 and out, no state. The protocol over it (XEP-0373, XEP-0374) is
-`tacky/xmpp/modules/ox.tcl`. In the 1.3.0 betas this was the ensemble
+`tacky/xmpp/encryption/openpgp/openpgp.tcl`. In the 1.3.0 betas this was the ensemble
 `tacky::crypto::openpgp`; the subcommands are the same, without `available`:
 a build without OpenPGP has no such package.
 

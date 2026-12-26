@@ -2,8 +2,8 @@
 // to the removed sink is in progress, and the sink is never called again.
 //
 // Plain C++17 over a stand-in sink and frame, no libwebrtc: it builds and runs
-// wherever a compiler does (CMake's ctest here, `make -f platforms/webrtc.mk
-// test-linux`). Each check is a sentence; a failed one names itself and the
+// wherever a compiler does (CMake's ctest here, `make
+// test-webrtc`). Each check is a sentence; a failed one names itself and the
 // program exits 1.
 //
 // The race it holds the fan-out to is the one PeerConnection::Close runs:

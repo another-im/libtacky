@@ -1,5 +1,5 @@
 # Tests for a location in a message (XEP-0080 <geoloc/> in a <message>,
-# message.tcl send_location and ParseLocation): the stanza send_location
+# message.tcl send_location, location.tcl ParseLocation): the stanza send_location
 # writes, the `location` rows of a chat, what a received <geoloc/> or a
 # geo: URI body is stored as, and a retry that keeps the <geoloc/>.
 package require tcltest

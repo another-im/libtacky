@@ -1,4 +1,4 @@
-# ::tacky::xmpp::mtproto (tacky/xmpp/mtproto.tcl): Telegram's secret chat
+# ::tacky::xmpp::mtproto (tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl): Telegram's secret chat
 # protocol alone, two engines in one interpreter talking through a loop that
 # hands each side's bodies to the other: the handshake from both roles, the
 # sequence numbers with their exact fields, holes and Resend, what a peer can

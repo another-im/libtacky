@@ -1,7 +1,7 @@
 # https://ns.another.im/matrix-rtc/0 — MatrixRTC calls through a gateway
 
 Status: Implemented, the device side (since 1.3.0, work in progress). Code:
-`tacky/xmpp/modules/matrixrtc.tcl` (the device: membership, focus, token,
+`tacky/xmpp/networks/matrix/matrixrtc.tcl` (the device: membership, focus, token,
 ring, keys, the group-call rows), `tacky::matrixrtc` (the LiveKit
 signalling, the frame cryptor and the key policy: the LiveKit client
 `tacky-livekit` through `ext/livekit`),
@@ -48,7 +48,7 @@ on the Matrix side.
   callable with MatrixRTC.
 - The device advertises `https://ns.another.im/matrix-rtc/0` in its XEP-0115 caps only
   while it advertises `https://ns.another.im/megolm/0` (the installation setting
-  `matrix_e2e_enabled` not `0`, on when unset since 1.3.0, and a Matrix
+  `olm_enabled` not `0`, on when unset since 1.3.0, and a Matrix
   gateway found) and was built with MatrixRTC.
 - **Capability gate.** `G` forwards the `<state/>` messages below only to
   resources whose caps carry the feature; an account with no such resource
@@ -274,7 +274,7 @@ does not do this yet answers `feature-not-implemented`.
 
 ## On the device
 
-What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
+What `tacky/xmpp/networks/matrix/matrixrtc.tcl` does with the above (`proc` and
 `method` names are its own):
 
 - **Membership** (`MembersOf`, `MemberOfA`, `MemberOfB`): both generations

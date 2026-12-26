@@ -18,7 +18,7 @@
 | **Namespace** | `https://ns.another.im/mute/0` (PEP node and payload) |
 | **Status** | Superseded in v1.4.0 by `mute/<chat>` entries of [sync/0](sync-0.md) (read once to move, never written) |
 | **Since** | v0.9.9-alpha3 (under an older prefix); `https://ns.another.im/mute/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); sealed since v1.0.0-alpha5; `back` since v1.0.5; stamp order since 1.1.0-beta1; `quiet` since v1.3.0 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (since 1.4.0 the move: `OnSettled`, `OnOldRead`, `OldPayload`, `OldApply`, `Move`; until 1.3.10 `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/modules/notify.tcl` (the policy), `tacky/xmpp/modules/push.tcl` (push mute lists) |
+| **Code** | `tacky/xmpp/notify/mute.tcl` (since 1.4.0 the move: `OnSettled`, `OnOldRead`, `OldPayload`, `OldApply`, `Move`; until 1.3.10 `PublishMutes`, `StatePayloadOut`, `StatePayloadIn`, `ApplyMuteItem`), `tacky/xmpp/notify/notify.tcl` (the policy), `tacky/xmpp/notify/push.tcl` (push mute lists) |
 | **Disco feature** | `https://ns.another.im/mute/0+notify` until v1.3.10; none since v1.4.0 |
 | **Depends on** | XEP-0163, XEP-0223, [sealed-1.md](sealed-1.md) |
 

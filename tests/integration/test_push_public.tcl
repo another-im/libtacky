@@ -19,6 +19,12 @@ package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::xmpp::component
 
+# A server with mod_apush refuses a stock registration at its own push.<domain>
+# ("this push service takes apush registrations only"), which the component is
+# on that rig unless XMPP_COMPONENT_DOMAIN says another.
+::tcltest::testConstraint stockPush [expr {![info exists ::env(XMPP_APUSH)] || $::env(XMPP_APUSH) ne "1"
+    || $::test::server::COMPONENT_DOMAIN ne "push.example.local"}]
+
 namespace eval ::test::push_public_int {
 
     variable HOST "example.local"
@@ -158,14 +164,7 @@ namespace eval ::test::push_public_int {
 
     proc cleanup {} {
         variable ROMEO
-        catch {
-            [tacky client $ROMEO] push remove_target \
-                -serviceJid $::test::server::COMPONENT_DOMAIN -node int-public-tok
-        }
-        catch {
-            [tacky client $ROMEO] push remove_target \
-                -serviceJid $::test::server::COMPONENT_DOMAIN -node int-public-gone
-        }
+        catch {push_forget $ROMEO $::test::server::COMPONENT_DOMAIN int-public-tok int-public-gone}
         catch {server_tacky_destroy}
     }
 
@@ -204,7 +203,7 @@ namespace eval ::test::push_public_int {
 
     test push-public-int-registered-and-pushed-with-our-fields-only \
         {set_public_target runs the register command and enables; with Romeo away, Juliet's message makes the server publish to the App Server from example.local with pushModule, the secret it handed out and apushTag, and nothing of ours} \
-        {*}$common -body {
+        {*}$common -constraints {withServer stockPush} -body {
             variable ROMEO
             variable Publishes
             variable Registrations
@@ -240,7 +239,7 @@ namespace eval ::test::push_public_int {
 
     test push-public-int-removed-gives-no-publish \
         {remove_target withdraws the registration: Romeo away, Juliet's message makes no publish} \
-        {*}$common -body {
+        {*}$common -constraints {withServer stockPush} -body {
             variable ROMEO
             variable Publishes
             set svc $::test::server::COMPONENT_DOMAIN

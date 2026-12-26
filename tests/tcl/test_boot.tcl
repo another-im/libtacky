@@ -1,6 +1,6 @@
 # backend boots, keeps accounts and settings, and survives a restart -- over the
 # tree's own sqlite3 package (tacky::core::storage), under Tcl 9. Run from anywhere:
-#   tclsh9.0 another-tacky/tests/tcl/test_boot.tcl
+#   tclsh9.0 tests/tcl/test_boot.tcl
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 # _build/ext/* holds every Tcl 9 extension of ours (sqlite3, keyring, omemo, rtc, rtcma);
 # backend needs the first three to load.
@@ -81,7 +81,7 @@ file delete -force $encdir
 # A component host loads tacky::xmpp::component with no client: in a fresh
 # interpreter with only tacky/ and the extensions added to its own auto_path,
 # the package and the session load, and the client does not come with them.
-# tacky::core::type does: the shared XEP modules (tacky/xmpp/modules) the
+# tacky::core::type does: the shared XEP modules (tacky/xmpp) the
 # component loads are its types, the same ones a client loads.
 set child [interp create]
 $child eval [list lappend auto_path [file join $root tacky] \

@@ -22,9 +22,10 @@ package require http
 ::tcltest::testConstraint pushRules [expr {[info exists ::env(XMPP_PUSH_RULES)] && $::env(XMPP_PUSH_RULES) eq "1"}]
 # The launcher starts the server again when asked (RIG_RESTARTS, a folder).
 ::tcltest::testConstraint restartRig [expr {[info exists ::env(RIG_RESTARTS)] && $::env(RIG_RESTARTS) ne ""}]
-# No rig of Openfire's can end a held session for us, and MongooseIM's
-# kickUserSession ends none it holds for a resume (test_catchup_rooms).
-::tcltest::testConstraint kickRig [expr {![info exists ::env(TACKY_SERVER)] || $::env(TACKY_SERVER) ni {openfire mongoose}}]
+# No rig of Openfire's can end a held session for us. MongooseIM's
+# kickUserSession ends none it holds for a resume (test_catchup_rooms), but
+# its rig's resume_timeout does, a minute after the link went (`away`).
+::tcltest::testConstraint kickRig [expr {![info exists ::env(TACKY_SERVER)] || $::env(TACKY_SERVER) ne "openfire"}]
 
 namespace eval ::test::push_wakes {
 
@@ -209,7 +210,7 @@ namespace eval ::test::push_wakes {
         # A case that failed half-way may have left him away.
         catch {if {[[romeo] conn state] ne "connected"} { back held }}
         catch {foreach t [[romeo] push targets] {
-            [romeo] push remove_target -serviceJid [dict get $t serviceJid] -node [dict get $t node]
+            push_forget $::test::push_wakes::ROMEO [dict get $t serviceJid] [dict get $t node]
         }}
         settle 500
         if {$Desk ne ""} { catch {$Desk destroy}; set Desk "" }
@@ -232,7 +233,9 @@ namespace eval ::test::push_wakes {
         [romeo] conn suspend
         if {![waitFor {[[romeo] conn state] eq "suspended"}]} { error "romeo was not suspended" }
         settle 1000
-        if {$how eq "gone"} {
+        if {$how eq "gone" && [::tcltest::testConstraint mongooseRig]} {
+            settle 65000
+        } elseif {$how eq "gone"} {
             set port [expr {[info exists ::env(XMPP_HTTP_PORT)] ? $::env(XMPP_HTTP_PORT) : 5280}]
             set tok [::http::geturl http://127.0.0.1:$port/api/kick_session -type application/json -timeout 10000 \
                 -query [format {{"user":"%s","host":"%s","resource":"%s","reason":"test"}} \

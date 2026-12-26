@@ -1,4 +1,4 @@
-# How large a received message may be (tacky/xmpp/msglimit.tcl, the setting
+# How large a received message may be (tacky/xmpp/base/msglimit.tcl, the setting
 # message_max_kib; docs/using.md "Large messages"). An ordinary long text is
 # what is over the bound here: the bound is set low, never the message made
 # heavy.

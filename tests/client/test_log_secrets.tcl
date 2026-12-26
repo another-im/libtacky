@@ -3,7 +3,7 @@
 # (as the record itself) and written to the log file (as the line), holds
 # no password, no ICE pwd, no TURN credential and no room or account
 # password a stanza carried. jlog's log_redact / log_redact_node do it
-# before any sink (tacky/xmpp/modules/jlog.tcl).
+# before any sink (tacky/xmpp/base/log.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

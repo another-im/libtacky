@@ -12,7 +12,7 @@
 #
 #   tclsh9.0 tests/client/catchup_fuzz.tcl ?-from 1 -to 200? ?-events 80?
 #       ?-skew US? ?-sec 0|1? ?-pages N? ?-moderate 0|1? ?-wake 0|1?
-#       ?-fail P? ?-idless 0|1? ?-seed N -v 1?
+#       ?-fail P? ?-idless 0|1? ?-loose 0|1? ?-seed N -v 1?
 #
 # -skew fixes the server's clock offset in microseconds, -sec whole-second
 # stamps, -pages MaxCatchupPages, -moderate 1 adds the moderated anchor
@@ -37,9 +37,17 @@
 # from its offline store, so the store's newest rows have none and a walk's
 # anchor lies below them. Whatever the setting, an anchor with a stamp and no
 # id is an error (sim::anchored): a walk's place could not be kept then.
+# -loose 1: the account says mam:2 and not sid:0, and some live messages
+# carry an id that is not the archive's for them. By the seed an id it does
+# not hold is answered with item-not-found, or by its number.
+# -astray 1: with -ms and -loose, some cursors are answered from another
+# message's place, the same one each time; the archive keeps its stamps, and
+# the client's words for it are mam:2 alone.
+# -count own|left|none: under -ms, <count/> is the size of the page, or of
+# what is left after it, or is left out; -cap N: a page holds N messages at most, whatever was asked for.
 # result counts the walks that did (fromStart). Environment, for digging into one seed: FUZZ_TRACE=<chat>
 # prints its rows after each answer, FUZZ_DUMP=<chat> its rows and archive
-# at the end, FUZZ_PROCS="<method> ..." traces tacky_message methods,
+# at the end, FUZZ_PROCS="<method> ..." traces the message module's,
 # FUZZ_EXTRA=<file> is sourced before the run, FUZZ_LOG prints jlog.
 #
 # Time is virtual: both clocks start from a fixed epoch and move only as
@@ -62,7 +70,7 @@ if {[catch {package require tcltest}]} {
 }
 namespace import ::tcltest::*
 package require tacky::testhelpers
-# Defined first, it stands in for the library's logger (jlog.tcl makes one
+# Defined first, it stands in for the library's logger (log.tcl makes one
 # only where none is): silent unless asked.
 proc jlog {args} { if {[info exists ::env(FUZZ_LOG)]} { puts "JLOG $args" } }
 
@@ -156,6 +164,13 @@ proc sim::reset {seed} {
     variable bursting 0
     variable failing [dict getdef $force -fail 0]
     variable idless [dict getdef $force -idless 0]
+    variable loose [dict getdef $force -loose 0]
+    variable astray [dict getdef $force -astray 0]
+    variable counts [dict getdef $force -count whole]
+    variable cap [dict getdef $force -cap 0]
+    variable strays {}       ;# {id of another's place, the ids taken for it}
+    variable lenient 0
+    if {$loose} { set lenient [chance 0.6] }
     if {$idless} { set stanzaIdLive 0 }
     variable rushing 0
     if {$milli} {
@@ -173,7 +188,7 @@ proc sim::tick {} {
     variable now; variable skew; variable lastTs; variable bursting
     if {$bursting} {
         incr now [pick {0 100 300 800}]
-        set lastTs [expr {max($now + $skew, $lastTs)}]
+        set lastTs [expr {max($now + $skew, [info exists lastTs] ? $lastTs : 0)}]
         return [expr {[chance 0.1] ? $lastTs - 1000 : $lastTs}]
     }
     variable rushing
@@ -220,7 +235,28 @@ proc sim::archiveMsg {from to body {originId ""} {msgId ""}} {
     set m [dict create id $id ts [tick] from $from to $to body $body peer $peer \
         origin $originId msgid $msgId]
     lappend archive $m
+    stray s $seq
     return $m
+}
+
+# Under -astray: message $n now and then stands for a span of ids around its
+# own, of its archive (s or r).
+proc sim::stray {which n} {
+    variable astray; variable strays
+    if {!$astray || ![chance 0.1]} return
+    lappend strays [list $which$n [between [expr {$n - 40}] $n] [between $n [expr {$n + 40}]]]
+}
+
+proc sim::strayed {cursor} {
+    variable strays
+    if {![regexp {^([sr])([0-9]+)$} $cursor -> which n]} { return $cursor }
+    foreach s $strays {
+        lassign $s id from to
+        if {[string index $id 0] ne $which || $n < $from || $n > $to} continue
+        say "  $cursor taken for $id"
+        return $id
+    }
+    return $cursor
 }
 
 # A 1:1 message as sent; one with no body is a chat marker.
@@ -238,6 +274,8 @@ proc sim::msgNode {m {extra {}}} {
 proc sim::contactSays {} {
     variable online; variable otherOnline; variable offline; variable stanzaIdLive
     set c [pick $::CONTACTS]
+    variable loose
+    if {$loose && $online && [chance 0.4]} { looseSays $c; return }
     set m [archiveMsg $c/phone $::ACC [expr {[chance 0.15] ? "" : [body msg]}]]
     say "contact [dict get $m id] $c [list [dict get $m body]] online=$online other=$otherOnline"
     if {$online} {
@@ -248,6 +286,30 @@ proc sim::contactSays {} {
     } elseif {!$otherOnline} {
         lappend offline $m
     }
+}
+
+# A live message with an id that is not the archive's for it (-loose).
+proc sim::looseSays {c} {
+    variable archive; variable bodyN; variable seq
+    set others [lmap m $archive { if {[dict get $m peer] eq $c} continue; dict get $m id }]
+    set id [pick [list s999999999 s0 [expr {[llength $others] ? [pick $others] : "s999999999"}]]]
+    if {[chance 0.5]} {
+        set m [archiveMsg $c/phone $::ACC [body msg]]
+    } else {
+        set m [dict create id kept-nowhere from $c/phone to $::ACC body "" origin "" msgid f-[incr seq]]
+        dict set m body loose-$seq
+    }
+    say "contact [dict get $m id] $c carries $id"
+    feed [msgNode $m [list [j stanza-id -ns urn:xmpp:sid:0 -id $id -by $::ACC]]]
+}
+
+# The account's disco#info under -loose.
+proc sim::saysMam {} {
+    variable loose; variable online
+    if {!$loose || !$online} return
+    $::_client message OnOwnFeatures [j iq -type result {
+        j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:xmpp:mam:2 }
+    }]
 }
 
 proc sim::otherDeviceSends {} {
@@ -394,6 +456,7 @@ proc sim::roomSays {} {
     variable roomArchive; variable seq; variable joined; variable online
     set m [dict create id r[incr seq] ts [tick] nick [pick $::NICKS] body [body room]]
     lappend roomArchive $m
+    stray r $seq
     say "room [dict get $m id] online=$online joined=$joined"
     if {$online && $joined} {
         feed [roomMsgNode $m [list [stanzaId [dict get $m id] $::ROOM]]]
@@ -409,6 +472,8 @@ proc sim::joinRoom {} {
     set kicked 0
     say "join room"
     $::_client muc join -jid $::ROOM -nick me
+    variable astray
+    if {$astray} { $::_client message OnMucRoomInfo -jid $::ROOM -info {fetched 1 archived 1 features urn:xmpp:mam:2} }
     feed [j presence -from $::ROOM/me {
         j x -ns http://jabber.org/protocol/muc#user {
             j item -role participant -affiliation member
@@ -473,6 +538,9 @@ proc sim::connect {} {
     $::_client conn configure -bound-jid $::FULL
     $::_client conn fire_ready 0
     traceRows connect
+    # Its answer before the archive's, or after some.
+    variable loose; variable saysLate 0
+    if {$loose} { if {[chance 0.5]} { saysMam } else { set saysLate 1 } }
     if {!$kicked && [chance 0.8]} { joinRoom }
     # The offline store, now or after the first answers.
     if {[chance 0.5]} { flushOffline } else { set flushLater 1 }
@@ -550,11 +618,19 @@ proc sim::selectPage {room query} {
     set ids [lmap m $sel {dict get $m id}]
     if {$after ne ""} {
         set i [lsearch -exact $ids $after]
+        if {$i < 0 && $::sim::lenient} {
+            # Its number's place, held or not.
+            if {[string range $after 1 end] > [string range [expr {[llength $ids] ? [lindex $ids end] : "s0"}] 1 end]} {
+                return {ok {} 1}
+            }
+            return [list ok [lrange $sel 0 $n-1] [expr {$n >= [llength $sel]}]]
+        }
         if {$i < 0} { return {error item-not-found} }
         set page [lrange $sel $i+1 $i+$n]
         set complete [expr {$i + $n >= [llength $sel] - 1}]
     } elseif {$hasBefore && $before ne ""} {
         set i [lsearch -exact $ids $before]
+        if {$i < 0 && $::sim::lenient} { set i [expr {$before eq "s0" ? 0 : [llength $ids]}] }
         if {$i < 0} { return {error item-not-found} }
         set lo [expr {max(0, $i - $n)}]
         set page [lrange $sel $lo $i-1]
@@ -578,6 +654,7 @@ proc sim::milliPage {sel after hasBefore before n} {
     set num {{m} { regexp {[0-9]+$} [dict get $m id] d; return $d }}
     set cursor [expr {$after ne "" ? $after : $before}]
     if {$cursor ne ""} {
+        set cursor [strayed $cursor]
         if {$cursor ni [lmap m $sel {dict get $m id}]} { return {error item-not-found} }
         regexp {[0-9]+$} $cursor c
     }
@@ -596,7 +673,7 @@ proc sim::milliPage {sel after hasBefore before n} {
     set page [lmap r [expr {$fwd ? [lrange $rows 0 $n-1] : [lrange $rows end-[expr {$n - 1}] end]}] { lindex $r 2 }]
     set edge [lindex $page [expr {$fwd ? "end" : 0}]]
     set more [expr {$edge eq "" ? {} : [apply $past $sel $num $fwd $hasBefore [apply $num $edge]]}]
-    list ok $page [expr {![llength $more]}]
+    list ok $page [expr {![llength $more]}] [llength $rows]
 }
 
 # A burst under -ms: one contact, or the room, writes some at once.
@@ -637,7 +714,12 @@ proc sim::answerOne {idx} {
         }]}
         return
     }
-    lassign [selectPage $room $query] status page complete
+    variable counts; variable cap
+    if {$cap && [string is integer -strict $max] && $max > $cap} { dict set query max $cap }
+    lassign [selectPage $room $query] status page complete count
+    if {$count ne "" && $status ne "error"} {
+        switch -- $counts { own { set count [llength $page] } left { incr count -[llength $page] } none { set count "" } }
+    }
     if {$status eq "error"} {
         say "answer $id error $page (with=$with after=$after before=$before)"
         catch {$::_client iq feed [j iq -type error -id $id {*}$from {
@@ -664,6 +746,7 @@ proc sim::answerOne {idx} {
         j fin -ns urn:xmpp:mam:2 -complete [expr {$complete ? "true" : "false"}] {
             j set -ns http://jabber.org/protocol/rsm {
                 if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
+                if {$count ne ""} { j count -body $count }
             }
         }
     }]} e]} { fail "fin: $e" }
@@ -833,9 +916,13 @@ proc sim::traceProcs {} {
     if {[info exists ::env(FUZZ_EXTRA)]} { uplevel #0 [list source $::env(FUZZ_EXTRA)] }
     if {![info exists ::env(FUZZ_PROCS)]} return
     foreach m $::env(FUZZ_PROCS) {
-        if {$m ni [info class methods ::tacky_message -private]} { puts "NOPROC $m"; continue }
-        mock_trace add ::tacky_message $m enter [list apply {{m cmd op} { puts "ENTER $m [string range [lrange $cmd 4 end] 0 400]" }} $m]
-        mock_trace add ::tacky_message $m leave [list apply {{m cmd code res op} { puts "LEAVE $m code=$code [string range $res 0 200]" }} $m]
+        set type ""
+        foreach t [list ::tacky_message {*}[info commands ::tacky_message_*]] {
+            if {[info object isa class $t] && $m in [info class methods $t -private]} { set type $t }
+        }
+        if {$type eq ""} { puts "NOPROC $m"; continue }
+        mock_trace add $type $m enter [list apply {{m cmd op} { puts "ENTER $m [string range [lrange $cmd 4 end] 0 400]" }} $m]
+        mock_trace add $type $m leave [list apply {{m cmd code res op} { puts "LEAVE $m code=$code [string range $res 0 200]" }} $m]
     }
 }
 
@@ -900,7 +987,7 @@ proc sim::nextEvent {} {
 # The anchor a walk was given: with a stamp it has the archive's id.
 proc sim::anchored {cmd code res op} {
     lassign $res jid sid ts
-    if {$code == 0 && $ts ne "" && $sid eq ""} { fail "an anchor at $ts of $jid with no id" }
+    if {$code == 0 && $ts ne "" && $sid eq "" && !$::sim::loose} { fail "an anchor at $ts of $jid with no id" }
 }
 
 proc sim::settle {} {
@@ -909,14 +996,14 @@ proc sim::settle {} {
 }
 
 proc sim::run {seed nEvents} {
-    variable autoAnswer; variable flushLater
+    variable autoAnswer; variable flushLater; variable loose
     reset $seed
     traceProcs
-    # The walks from a stamp of ours (message.tcl CatchupFromStart), the
+    # The walks from a stamp of ours (messages/message/sync/accountwalk.tcl CatchupFromStart), the
     # account's: counted, so a sweep shows it reached them.
-    mock_trace add ::tacky_message CatchupFromStart enter \
+    mock_trace add ::tacky_message_accountwalk CatchupFromStart enter \
         [list apply {{args} { incr ::sim::fromStart }}]
-    mock_trace add ::tacky_message CatchupAnchor leave sim::anchored
+    mock_trace add ::tacky_message_accountwalk CatchupAnchor leave sim::anchored
     foreach c $::CONTACTS {
         catch {tacky omemo setEnabled -acc $::ACC -jid $c -value 0}
     }
@@ -926,6 +1013,8 @@ proc sim::run {seed nEvents} {
         [nextEvent]
         pump $autoAnswer
         if {$flushLater} { set flushLater 0; flushOffline }
+        variable saysLate
+        if {$loose && $saysLate} { set saysLate 0; saysMam; pump $autoAnswer }
     }
     variable failing 0
     # A fresh connect with everything answered, then the user scrolls every
@@ -936,6 +1025,7 @@ proc sim::run {seed nEvents} {
     connect
     joinRoom
     flushOffline
+    saysMam
     settle
     foreach pass {1 2} {
         foreach c [concat $::CONTACTS [list $::ROOMCHAT]] { scrollChat $c }
@@ -974,9 +1064,9 @@ proc sim::seed {seed nEvents {force {}}} {
     } finally {
         lassign $sizes ::tacky_message::ForwardPageMax ::tacky_message::PeekPageMax
         sim::useClock 0
-        catch {mock_trace remove ::tacky_message CatchupFromStart enter \
+        catch {mock_trace remove ::tacky_message_accountwalk CatchupFromStart enter \
             [list apply {{args} { incr ::sim::fromStart }}]}
-        catch {mock_trace remove ::tacky_message CatchupAnchor leave sim::anchored}
+        catch {mock_trace remove ::tacky_message_accountwalk CatchupAnchor leave sim::anchored}
     }
     dict create lost [concat $lost $::sim::errors] inversions $inv fromStart $::sim::fromStart
 }
@@ -989,7 +1079,7 @@ if {[info exists ::FUZZ_LIB]} return
 
 set opts $::FUZZ_OPTS
 set ::sim::verbose [dict get $opts -v]
-set force [dict filter $opts key -skew -sec -pages -moderate -wake -ms -fail -idless]
+set force [dict filter $opts key -skew -sec -pages -moderate -wake -ms -fail -idless -loose -astray -count -cap]
 set seeds [expr {[dict get $opts -seed] ne "" ? [list [dict get $opts -seed]] \
     : [lseq [dict get $opts -from] [dict get $opts -to]]}]
 set fails 0

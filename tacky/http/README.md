@@ -1,7 +1,7 @@
 # tacky/http: `tacky::http`, HTTP/1.1 in Tcl
 
 The HTTP client every transfer of libtacky goes through (the builtin
-transfer backend, `tacky/xmpp/modules/transfer.tcl`, and through it file
+transfer backend, `tacky/xmpp/client/httptransfer.tcl`, and through it file
 sharing and a host's `http` module calls), and a library any
 Tcl program can `package require tacky::http`. It speaks HTTP/1.1 over a
 socket `tacky::core::net::socket::connect` dials (the stream core's resolve,

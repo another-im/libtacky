@@ -8,7 +8,7 @@
 | **Namespace** | `https://ns.another.im/push/sealed-signals/0` (a disco#info feature of a server) |
 | **Status** | Legacy since v1.4.0: accepted beside `https://ns.another.im/hints/0#sealed-signals`; superseded by [hints-0.md](hints-0.md), removed in the release after 1.4.0 |
 | **Since** | v1.2.4 |
-| **Code** | `tacky/xmpp/modules/message.tcl` (`SEALED_SIGNALS_FEATURE`, `SealedSignal`, `SealedSignalsState`, `OnSealedSignalsInfo`, `SendSignal`, `GiveUpSignal`, `FlushHeldSignals`, `SignalHoldMs`, `WriteMarker`) |
+| **Code** | `tacky/xmpp/messages/message/sealedsignals.tcl` (`form`, `send`, `GiveUp`, `flush`, `ServerTakes`, `OnServerInfo`), `tacky/xmpp/messages/message/markers.tcl` |
 | **Disco feature** | named by a server, never by a client |
 | **Depends on** | XEP-0384 (OMEMO 2), XEP-0420, XEP-0357; XEP-0184, XEP-0333, XEP-0444 for the signals |
 

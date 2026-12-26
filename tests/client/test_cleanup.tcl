@@ -179,7 +179,7 @@ test cleanup-installation-old-tags-settings-go {the installation's tags_custom, 
     } -result {{} {} {} x}
 
 
-# The account settings exactly as libtacky v1.2.27's chatsync.tcl writes
+# The account settings exactly as libtacky v1.2.27's mute.tcl writes
 # them (SaveDraft, SaveCleared, PinsChanged): draft:<chat> a {TS TEXT}
 # list in microseconds, draft_cleared:<chat> the clear's microseconds,
 # chatsync_pins a dict chat -> [{id ID at SECS}...], chatsync_pins_ts.

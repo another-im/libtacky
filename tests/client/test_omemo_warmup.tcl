@@ -1,5 +1,5 @@
 # What a sign-in asks for and when (omemo.tcl WarmBundles, sync.tcl
-# SignersIn, pte_seal.tcl CheckRecipients): the bundles nothing waits for go
+# SignersIn, seal.tcl CheckRecipients): the bundles nothing waits for go
 # after the account's catch-up, our own :2 ones as one request, while a send
 # and the sync store ask for the keys they need by themselves.
 #

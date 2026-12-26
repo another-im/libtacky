@@ -12,8 +12,8 @@
 | **Namespace** | `https://ns.another.im/drafts/0` (PEP node and plaintext payload) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
 | **Since** | v0.9.9-alpha3 (under an older prefix); `https://ns.another.im/drafts/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); sealed under `sealed:1` since v1.0.0-alpha5 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (`draft`, `PublishDraft`, `ClearDraft`, `ApplyDraftItem`, `OnDraftEvent`) |
-| **Disco feature** | `https://ns.another.im/drafts/0+notify` (`chatsync.tcl:constructor`) |
+| **Code** | Until 1.3.0: `tacky/xmpp/notify/mute.tcl` (`draft`, `PublishDraft`, `ClearDraft`, `ApplyDraftItem`, `OnDraftEvent`) |
+| **Disco feature** | `https://ns.another.im/drafts/0+notify` (`mute.tcl:constructor`) |
 | **Depends on** | XEP-0163, XEP-0223, [sealed-1.md](sealed-1.md), [drafts-1.md](drafts-1.md) (legacy envelope) |
 
 ## 1. Purpose and requirements
@@ -41,7 +41,7 @@ the device.
 
 One item per chat, the item id the chat's key as the chat list has it: a
 bare JID for a one-to-one chat or a room private message, `room@service?join`
-for a room (`chatsync.tcl:IsChatJid`). The item's payload is a
+for a room (`mute.tcl:IsChatJid`). The item's payload is a
 [sealed](sealed-1.md) PTE element whose plaintext is (`PublishDraft`):
 
 ```xml
@@ -116,7 +116,7 @@ A retraction event clears that chat's draft locally; a purge or delete event
 clears every draft locally. Neither publishes anything.
 
 Sealing again for a new own device ([sealed-1.md §5.4](sealed-1.md#54-sealing-again-for-a-new-device),
-`chatsync.tcl:ResealDraft`): when a device of ours becomes a recipient (its
+`mute.tcl:ResealDraft`): when a device of ours becomes a recipient (its
 key in and OMEMO encrypting to it: trusted, or taken by blind trust), each
 draft item on the node that lacks its key is published again under its own
 stamp, once per new device, only when it is the chat's current draft here:

@@ -19,7 +19,7 @@ Bytes in, bytes out: the shared key outlives the process, so the caller
 stores it and passes it to every call; the one object, the IGE cipher, wipes
 its state when dropped. The protocol above it (the TL objects, layers,
 sequence numbers, re-keying and what is kept on disk) is the caller's. In
-libtacky that is `tacky/xmpp/mtproto.tcl`, over the Tcl binding `ext/mtproto`
+libtacky that is `tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl`, over the Tcl binding `ext/mtproto`
 (the package `tacky::mtproto`). Random bytes and the constant-time comparison
 are `tacky-crypto`'s.
 

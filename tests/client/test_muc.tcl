@@ -1458,6 +1458,22 @@ test muc-invite-stored-in-room-chat {a relayed invite is kept in the room's own 
                              WHERE chat_jid='room@muc.example.com?join'}]
     } -result {room@muc.example.com {type invite room room@muc.example.com inviter alice@example.com reason {come join} state pending body {alice@example.com invites you to the room room@muc.example.com}} 0 0 1}
 
+test muc-invites-are-told-again-when-the-bookmarks-go \
+    {the bookmark list cleared: every invitation to a room, relayed or the inviter's own, is told again, an invite to a call is not} \
+    {*}$muc_common \
+    -body {
+        c.conn feed [muc_invite sid inv-1]
+        c.conn feed [muc_direct_invite bob@example.com/laptop]
+        c.conn feed [j message -type chat -id c1 -from carol@example.com/a -to user@test.example.com {
+            j invite -ns urn:xmpp:call-invites:0 -id c1 {
+                j muji -ns urn:xmpp:jingle:muji:0 -room call@muc.example.com
+            }
+        }]
+        muc_watch_edits
+        c emit bookmarks <Changed> -action clear
+        list [lsort $::edits] [dict get [muc_latest carol@example.com] content type]
+    } -result {{{bob@example.com pending} {room@muc.example.com?join pending}} call_invite}
+
 test muc-invite-event-stays {a relayed invite still fires <Invite> beside the stored row} \
     {*}$muc_common \
     -body {
@@ -1556,6 +1572,17 @@ proc muc_tidy_again {} {
         [c account_id] message invites_tidied]]
     c message TidyInvites
 }
+
+test muc-tidy-reads-the-password-of-an-invite-kept-without-it {an old invite whose row names no password: the one in its stanza is hidden in the body too} \
+    {*}$muc_common \
+    -body {
+        set row [muc_rc9_invite_row room@muc.example.com?join 1000001]
+        c message messagestore store [list [dict replace $row invite [dict remove [dict get $row invite] password]]]
+        muc_tidy_again
+        set kept [[[c store] db] eval {SELECT body, raw_xml FROM chat_message
+            WHERE chat_jid='room@muc.example.com?join'}]
+        list [string first roompass $kept] [regexp -all {the password is '\[hidden\]'} $kept]
+    } -result {-1 2}
 
 test muc-tidy-drops-an-rc9-room-contact {once, a 1:1 chat with a known room holding only its relayed invites is removed, told as <Remove>, and every invite's kept stanza loses the password} \
     {*}$muc_common \
@@ -1734,6 +1761,29 @@ proc muc_challenge_row {chat ts {from ""}} {
         body "Your subscription request and/or messages to $from have been blocked. To unblock your subscription request, solve the proof of work" \
         server_id "" own_id "" origin_id c$ts \
         raw_xml "<message xmlns='jabber:client' from='$from' to='user@test.example.com/r' id='c$ts'><no-store xmlns='urn:xmpp:hints'/><captcha xmlns='urn:xmpp:captcha'><x xmlns='jabber:x:data' type='form'><field type='hidden' var='FORM_TYPE'><value>urn:xmpp:captcha</value></field></x></captcha><body>blocked</body></message>"
+}
+
+foreach {how tidy} {invites muc_tidy_again room-chats {
+    c message TidyRoomChats
+    muc_tidy_info_answer room@muc.example.com conference
+}} {
+    test muc-tidy-$how-tells-the-chat-cleared-and-forgets-it {a 1:1 chat with a room taken away by the tidy is told as <Cleared>, and a message arriving there later is new, whatever its stamp} \
+        {*}$muc_common \
+        -body [string map [list @TIDY@ $tidy @KNOWN@ [expr {$how eq "invites"}]] {
+            set chat room@muc.example.com
+            c message messagestore store [list [muc_rc9_invite_row $chat 1000000]]
+            if {@KNOWN@} { c message messagestore store [list [muc_rc9_invite_row $chat?join 1000001]] }
+            c chats OnMessage $chat 2000000
+            update idletasks
+            set ::cleared {}
+            tacky listen message <Cleared> {apply {{ev} { lappend ::cleared [dict get $ev -jid] }}}
+            @TIDY@
+            set ::news 0
+            tacky listen chats <Updated> {apply {{ev} { incr ::news [string equal [dict get $ev -jid] room@muc.example.com] }}}
+            c chats OnMessage $chat 1500000
+            update idletasks
+            list $::cleared $::news
+        }] -result {room@muc.example.com 1}
 }
 
 test muc-tidy-room-chat-of-challenges-comes-back-as-the-rooms {a 1:1 chat with a room's JID holding only the room's CAPTCHA challenges (and our refused sends) asks the room's disco#info, unknown, or goes at once, bookmarked: archived and told removed} \
@@ -3057,7 +3107,7 @@ test muc-join-answered-in-time-does-not-time-out {a join the room answers is not
         list $::got [c muc is_joined -jid room@muc.example.com] [llength [c.conn get_written]]
     } -result {ok 1 0}
 
-# The join's wait runs on the link's clock (muc.tcl JoinClock): a room
+# The join's wait runs on the link's clock (join.tcl JoinClock): a room
 # has JoinTimeoutMs of a live stream to answer, a join waits for the link
 # while it is down (iq's -offline-timeout) and not at all while the host
 # has suspended the session, and a timer due on the wall clock after the

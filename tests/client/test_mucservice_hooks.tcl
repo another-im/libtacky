@@ -1,4 +1,4 @@
-# tacky::xmpp::mucservice (tacky/xmpp/mucservice/): what a backend adds to
+# tacky::xmpp::mucservice (tacky/xmpp/services/mucservice/): what a backend adds to
 # the service and gets from it -- extra disco identities of a room, the
 # requests the service does not own (a disco node, jabber:iq:register, any
 # other namespace) left to the handlers there were before serve, the

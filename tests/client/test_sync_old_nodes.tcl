@@ -25,7 +25,7 @@ set so_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
 } -extra-cleanup {
     lassign $::so_saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
         ::xmpp::client::pte_seal::RESEAL_JITTER_MS
-    catch {[$::_client cget -owner] setting set -key matrix_e2e_enabled -value ""}
+    catch {[$::_client cget -owner] setting set -key olm_enabled -value ""}
     ::drafts_h::cleanup
     unset -nocomplain ::so_saved ::so_told
 }]
@@ -232,8 +232,8 @@ test sync-old-a-full-store-does-not-hang-the-omemo-move {the verified tier has n
         foreach k {sync_moved sync_old_deleted sync_old_read} { so_set $k:omemo-chats "" }
         so_set omemo.enabled.bob@example.com 0
         so_set omemo.chats_ts [so_ago 60]
-        set [$::_client omemo info vars HeldBefore] [dict create omemo-chats 1]
-        $::_client omemo DeclareOld omemo-chats
+        set [$::_client.omemo.migrate info vars HeldBefore] [dict create omemo-chats 1]
+        $::_client.omemo.migrate DeclareOld omemo-chats
         set node https://ns.another.im/omemo-chats/0
         so_old $o $node [so_ago 90] "<chats xmlns='$node'/>"
         set most [set ::tacky_sync::MAX_ENTRIES]
@@ -335,8 +335,8 @@ test sync-old-no-matrix-seeds-are-made-over-ones-not-readable {matrix-secrets/0 
         set node https://ns.another.im/matrix-secrets/0
         set seed [binary encode base64 [string repeat s 32]]
         so_old $o $node [so_ago 100] "<secrets xmlns='$node' master='$seed' self='$seed' user='$seed'/>"
-        [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
-        $::_client matrix OnSetting matrix_e2e_enabled 1
+        [$::_client cget -owner] setting set -key olm_enabled -value 1
+        $::_client matrix OnSetting olm_enabled 1
         # In use here: a user verified on this device.
         $::_client matrix Put xsign_verified/@bob:m [dict create master MB signed "" ts 5]
         set out {}
@@ -421,7 +421,7 @@ proc so_v1311_store {t} {
     # 1.3.11's row of a decision (omemo.tcl PutDecision there).
     $c omemo PutText $::xmpp::client::omemo::DECISION_MODULE {bob@example.com 4242} \
         [dict create fp $::SO_FP1 state untrusted ts $t done 1]
-    set [$c omemo info vars DecisionsLoaded] 0
+    set [$c.omemo.decisions info vars DecisionsLoaded] 0
     $c matrix Put xsign_verified/@bob:m [dict create master MB signed "" ts $t]
 }
 
@@ -463,7 +463,7 @@ proc so_v1311_nodes {o t} {
 # Every list as this device has it, and the keys the store holds.
 proc so_all {} {
     set c $::_client
-    set decisions [lsort [lmap e [$c omemo decisionsSnapshot] {
+    set decisions [lsort [lmap e [$c.omemo.decisions decisionsSnapshot] {
         list [dict get $e jid] [dict get $e device] [dict get $e state]
     }]]
     set keys {}
@@ -482,8 +482,8 @@ proc so_all {} {
 
 test sync-old-a-1.3.11-device-keeps-every-list {a device of 1.3.11 updated straight to this version, beside a phone still on 1.3.11: a first session whose old nodes cannot be read moves and deletes nothing; the next reads each of the nine once, keeps what it had and takes what the phone added, puts all of it into the store and marks it, and only then do the nodes go; another start changes nothing} \
     {*}$so_env -constraints olmBuilt -body {
-        [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
-        $::_client matrix OnSetting matrix_e2e_enabled 1
+        [$::_client cget -owner] setting set -key olm_enabled -value 1
+        $::_client matrix OnSetting olm_enabled 1
         set o [so_other]
         set t [so_ago 100]
         dict for {type node} $SO_LISTS { ::drafts_srv refuse_read $node internal-server-error }

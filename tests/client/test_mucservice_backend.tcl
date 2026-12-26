@@ -1,4 +1,4 @@
-# tacky::xmpp::mucservice (tacky/xmpp/mucservice/): round 4, what a gateway
+# tacky::xmpp::mucservice (tacky/xmpp/services/mucservice/): round 4, what a gateway
 # serving per-account rooms needed -- eviction counting every occupant
 # without a session, the backend's own nick and room-own messages on notify
 # message, status texts on removals, extra elements in muc#admin answers, the

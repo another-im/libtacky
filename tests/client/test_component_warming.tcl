@@ -1,4 +1,4 @@
-# tacky::xmpp::component's standby and warm-up (tacky/xmpp/component/README.md:
+# tacky::xmpp::component's standby and warm-up (tacky/xmpp/services/component/README.md:
 # Standby and warming up), against fakepeer.tcl's component listener on a
 # real loopback socket: a standby handle that never dials on its own and
 # goes back to standby when closed, requests answered wait while warming

@@ -2,13 +2,12 @@
 # load the XMPP session without the client.
 #
 # Until 2026-10-07 the client (then lib/backend/backend.tcl) sourced this directory
-# by a glob, before its own modules; a component host (tacky/xmpp/component)
+# by a glob, before its own modules; a component host (tacky/xmpp/services/component)
 # has no client to do that sourcing for it. This file is the package's own
 # entry point: `package require tacky::xmpp::session` (tacky/xmpp/pkgIndex.tcl,
 # pointing in here, since Tcl's pkgUnknown scans only one directory level
 # below each auto_path entry and tacky/xmpp/session/ cannot carry its own
-# index) sources every sibling file, in the same order that glob did
-# (lsort), and the package is `provide`d once that is done. The package was
+# index) sources the session's files, and the package is `provide`d once that is done. The package was
 # `tacky::session` until 2026-10-07.
 #
 # What the session files need to load standalone, checked file by file: no
@@ -24,7 +23,10 @@ package require tacky::xmpp
 package provide tacky::xmpp::session 0.1
 
 apply {{self} {
-    foreach f [lsort [glob [file join [file dirname $self] *.tcl]]] {
-        if {[file normalize $f] ne $self} { uplevel #0 [list source $f] }
+    # Written out: proxy.tcl is the client's (tacky/xmpp/modules.tcl).
+    foreach f {
+        bind console csi eyeballs fast pipelining liveness sasl scram session sm stream
+    } {
+        uplevel #0 [list source [file join [file dirname $self] $f.tcl]]
     }
 }} [file normalize [info script]]

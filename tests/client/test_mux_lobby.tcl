@@ -929,7 +929,7 @@ test mux-lobby-a-reaction-held-for-the-mode-outlives-a-restart {a reaction made 
         set kept {{} { expr {[llength [[c store] module_prefix [c account_id] reactions_held ""]] / 2} }}
         set out [apply $kept]
         # As the next start has it.
-        set [c.message info vars HeldReactions] {}
+        set [c.message.changes info vars Kept] {}
         c message ReadHeldReactions
         set gone {{} { llength [lmap s [c conn get_written] {
             if {[dict get $s tag] ne "message" || [xsearch $s reactions -ns urn:xmpp:reactions:0 -get node] eq ""} continue
@@ -947,5 +947,34 @@ test mux-lobby-a-reaction-held-for-the-mode-outlives-a-restart {a reaction made 
         }
         lappend out [apply $gone] [apply $kept]
     } -result {1 0 1 0}
+
+test mux-lobby-with-omemo-off-gives-no-slot {a build without OMEMO, the lobby known as encrypted: upload_slot and upload_file are refused, the host's file asked of no service} \
+    {*}$::t::common -body {
+        mock_rename ::tacky_omemo IsEnabled IsEnabled.real
+        mock_proc ::tacky_omemo IsEnabled {args} { return 0 }
+        set dir [file join /tmp mux_lobby_slot_[pid]]
+        file mkdir $dir
+        set f [open $dir/a.png w]; puts -nonewline $f data; close $f
+        try {
+            ::t::people; ::t::known; ::t::up
+            ::t::joinOut; ::t::joinIn
+            ::t::roomSays omemo $::t::PRIVATE
+            c conn clear
+            set ::t::uploads {}
+            set ::slotWords {}
+            set ::slots {}
+            c message upload_slot -chat $::t::ROOM?join -name a.png -size 4 \
+                -command {apply {{d} { lappend ::slots $d }}} -onerror {apply {{w} { lappend ::slotWords $w }}}
+            set code ""
+            catch {c message upload_file -chat $::t::ROOM?join -path $dir/a.png -id -9 -command list -onerror list} - o
+            ::t::settle
+            list $::slots $::slotWords [dict getdef $o -errorcode ""] [llength $::t::uploads] \
+                [regexp urn:xmpp:http:upload [c conn get_written]]
+        } finally {
+            file delete -force $dir
+            mock_rename ::tacky_omemo IsEnabled {}
+            mock_rename ::tacky_omemo IsEnabled.real IsEnabled
+        }
+    } -result {{} {{the room is encrypted: no file goes up for it without encryption}} {TACKY MESSAGE UPLOAD_CLEAR} 0 0}
 
 cleanupTests

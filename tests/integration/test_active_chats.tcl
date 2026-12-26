@@ -1,4 +1,4 @@
-# The active chats' peek (message.tcl StartChatPeeks, libtacky#82) against a
+# The active chats' peek (chatpeek.tcl StartChatPeeks, libtacky#82) against a
 # real archive. A new account's first walk reads the account's archive newest
 # first, 20 pages of 50, every item counting: one busy chat with its markers,
 # receipts and reactions took the whole of it in hours, and every older 1:1

@@ -1,4 +1,4 @@
-# tacky::xmpp::component's bob.tcl (tacky/xmpp/component/bob.tcl): the
+# tacky::xmpp::component's bob.tcl (tacky/xmpp/services/component/component-bob.tcl): the
 # XEP-0231 Bits of Binary part over a component on fakepeer, like
 # test_component_disco.tcl -- put/get/drop/data through the public ensemble,
 # an inbound <iq type='get'><data cid=.../></iq> answered from the served

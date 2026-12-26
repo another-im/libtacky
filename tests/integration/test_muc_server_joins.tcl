@@ -438,6 +438,10 @@ namespace eval ::test::muc_server_joins_int {
                 regexp {\sid=["']([^"']+)["']} $xml -> rgot
             }
         }
+        if {$rsent eq "" || $rgot ne $rsent} {
+            puts stderr "the refused join: sent id \"$rsent\", answered \"$rgot\":"
+            foreach e [lrange $Seen($b) $m end] { puts stderr "    [lindex $e 0] [string range [lindex $e 1] 0 600]" }
+        }
         # Our leave's echo (110).
         set m [mark $a]
         $a conn writeImmediate [j presence -to $ROOM/romeo -type unavailable -id leaveprobe1]

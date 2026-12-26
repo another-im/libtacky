@@ -1,11 +1,11 @@
 # What a message of ours says is the same however it leaves: at once, as
 # `send` and its kin write it, or later, made again from its stored row
-# (message.tcl RetrySend, RowParts) -- parked for keys, behind an earlier
+# (message.tcl RetrySend, over compose.tcl) -- parked for keys, behind an earlier
 # line, after a lost stream, on the user's retry. Each kind, in the clear and
 # under each encryption: what goes inside it, what stands beside it, in which
 # order.
 #
-# Nothing is encrypted here: the sealer (SealAs) is a stand-in that keeps what
+# Nothing is encrypted here: the sealer (sealing.tcl as) is a stand-in that keeps what
 # it was given and answers the elements of the versions asked for.
 package require tcltest
 namespace import ::tcltest::*
@@ -45,13 +45,13 @@ proc ::again::under {how body} {
     $m omemo set_enabled -jid $BOB -value [expr {$how ni {clear openpgp}}]
     if {$how eq "openpgp"} { $m setting set -key openpgp.chat.$BOB -value 1 }
     set Seals $how
-    mock_rename ::tacky_message SealAs SealAs.real
-    mock_proc ::tacky_message SealAs {encMode method chatJid args} {
+    mock_rename ::tacky_message_sealing as as.real
+    mock_proc ::tacky_message_sealing as {encMode method chatJid args} {
         ::again::seal $encMode $method $chatJid {*}$args
     }
     try { uplevel 1 $body } finally {
-        mock_rename ::tacky_message SealAs {}
-        mock_rename ::tacky_message SealAs.real SealAs
+        mock_rename ::tacky_message_sealing as {}
+        mock_rename ::tacky_message_sealing as.real as
     }
 }
 
@@ -179,10 +179,10 @@ proc ::again::parked {enc} {
     $m message messagestore store [list [dict create timestamp 5000000 chat_jid $BOB from_jid $BOB from_resource x \
         body "his words" server_id s1 own_id "" origin_id o1 server_status "" encryption $enc]]
     set ::again::NoKeys 1
-    mock_rename ::tacky_message SealAs SealAs.keys
-    mock_proc ::tacky_message SealAs {args} {
+    mock_rename ::tacky_message_sealing as as.keys
+    mock_proc ::tacky_message_sealing as {args} {
         if {$::again::NoKeys} { return -code error -errorcode TACKY_OMEMO_NOT_READY "no keys yet" }
-        my SealAs.keys {*}$args
+        my as.keys {*}$args
     }
     set ts [tacky message send -acc $acc -chat $BOB -body answer -reply_to_id [row_id $acc $BOB 5000000]]
     $m message messagestore rowAt $BOB $ts
@@ -192,8 +192,8 @@ proc ::again::keysCome {} {
     $::_client message OnOmemoSessionReady -jid $::again::BOB
 }
 proc ::again::unpark {} {
-    mock_rename ::tacky_message SealAs {}
-    mock_rename ::tacky_message SealAs.keys SealAs
+    mock_rename ::tacky_message_sealing as {}
+    mock_rename ::tacky_message_sealing as.keys as
 }
 proc ::again::kept {} {
     expr {[llength [[$::_client store] module_prefix [$::_client account_id] message_quotes]] / 2}
@@ -211,7 +211,7 @@ proc ::again::said {} {
 
 foreach {what do} {
     at-once {}
-    after-a-restart { set [$::_client message info vars Quotes] - }
+    after-a-restart { set [$::_client message replies info vars Quotes] - }
     of-a-message-changed-since {
         $::_client conn feed [j message -type chat -from $::again::BOB/x -id e1 {
             j body -body "other words"
@@ -287,12 +287,12 @@ test send-again-quotes-that-cannot-be-read-are-read-again \
         ::again::under v2 {
             ::again::parked omemo
             try {
-                set [$::_client message info vars Quotes] -
+                set [$::_client message replies info vars Quotes] -
                 oo::objdefine [$::_client store] method module_prefix {acct module args} {
                     if {$module eq "message_quotes"} { error "disk I/O error" }
                     next $acct $module {*}$args
                 }
-                set out [dict size [$::_client message QuotesKept]]
+                set out [dict size [$::_client message replies kept]]
                 oo::objdefine [$::_client store] deletemethod module_prefix
                 ::again::keysCome
                 lappend out [::again::said]
@@ -421,16 +421,16 @@ test send-again-a-line-the-gate-does-not-know-as-sealed-ends \
             set oid [xsearch $stanza -get @id]
             $m message ClearWired $oid
             $m conn clear
-            mock_rename ::tacky_message EncryptsNow EncryptsNow.real
-            mock_proc ::tacky_message EncryptsNow {chat oid} { return 1 }
-            mock_rename ::tacky_message ClearIntoSealed ClearIntoSealed.real
-            mock_proc ::tacky_message ClearIntoSealed {chat stanza {oid ""}} { return 1 }
+            mock_rename ::tacky_message_sealing encryptsNow encryptsNow.real
+            mock_proc ::tacky_message_sealing encryptsNow {chat oid} { return 1 }
+            mock_rename ::tacky_message_sealing clearInto clearInto.real
+            mock_proc ::tacky_message_sealing clearInto {chat stanza {oid ""}} { return 1 }
             set ::again::Given {}
             set ::again::Seals v2
             try { catch {$m message WriteOrFail $::again::BOB $oid $stanza} e } finally {
-                foreach p {EncryptsNow ClearIntoSealed} {
-                    mock_rename ::tacky_message $p {}
-                    mock_rename ::tacky_message $p.real $p
+                foreach p {encryptsNow clearInto} {
+                    mock_rename ::tacky_message_sealing $p {}
+                    mock_rename ::tacky_message_sealing $p.real $p
                 }
             }
             set r [$m message messagestore rowByOwnId $::again::BOB $oid]
@@ -450,7 +450,7 @@ test send-again-the-gate-knows-every-envelope \
             [j encrypted -ns urn:x:else] [j openpgp -ns urn:x:else] \
             [j event -ns https://ns.another.im/megolm/0 -type m.room.message -body x] \
             [j body -body "?OTR: is what I use"] [j body -body hello]] {
-            ::tacky_message::ClearContent [j message -type chat -id g1 { j #as-is $n; j body -body words }]
+            ::ClearContent [j message -type chat -id g1 { j #as-is $n; j body -body words }]
         }
     } -result {0 0 0 0 0 0 0 1 1 1 1 1}
 

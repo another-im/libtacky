@@ -161,7 +161,7 @@ perf::case F04 "200 set_thumbnail calls of 200 bytes, the cache under its bound 
     [$c store] commit $ops
     unset ops
     # The index read again with them in it.
-    set [$c file info vars ThumbLoaded] 0
+    set [$c.file.drawnthumbs info vars ThumbLoaded] 0
     $c file get_thumbnail -path /t$n/0.png
 } {
     for {set i 0} {$i < 200} {incr i} {

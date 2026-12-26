@@ -1,4 +1,4 @@
-# The OMEMO verification a QR device link carries (omemolink.tcl) against a
+# The OMEMO verification a QR device link carries (link.tcl) against a
 # real server: device A (a store on disk, so it outlives its process as a
 # phone does) shows a link with account link_device, device B (another
 # store) signs in with it by add_from_uri and verifies A, whose key its

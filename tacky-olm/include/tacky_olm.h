@@ -251,7 +251,7 @@ int tacky_olm_verify(const char *ed25519_b64, const uint8_t *msg, size_t n, cons
 
 /* Ed25519 keypairs of their own, for the cross-signing keys (master,
  * self-signing, user-signing), which are no device's account. The one
- * addition to the design's frozen ABI (matrix-e2ee-design.md, section 3.2's
+ * addition to the design's frozen ABI (for
  * cross-signing). A keypair has no pickle: its 32-byte seed is the caller's
  * to keep (and to share with the account's own devices), and from_seed
  * makes the same keypair again. */

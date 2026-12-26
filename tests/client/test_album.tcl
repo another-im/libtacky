@@ -738,15 +738,15 @@ test album-sealed-only-the-store-fails-on-the-first-look {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         {*}[dict get [lindex $::uploads 0] -command] $::KEYED
         set row [lindex [album_rows bob@example.com] 0]
-        set marks [$::_client message info vars SealedOnlyRows]
-        set var [$::_client message info vars messagestore]
+        set marks [$::_client message httpupload info vars SealedOnlyRows]
+        set var [$::_client message httpupload info vars store]
         set store [set $var]
         set $marks -
         proc ::sealed_store_fails {args} { error "disk I/O error" }
         set out {}
         set $var ::sealed_store_fails
         try {
-            foreach _ {1 2} { lappend out [catch {$::_client message SealedOnly stops [dict get $row id] bob@example.com 0}] [set $marks] }
+            foreach _ {1 2} { lappend out [catch {$::_client message httpupload SealedRows}] [set $marks] }
         } finally {
             set $var $store
             rename ::sealed_store_fails {}
@@ -771,7 +771,7 @@ foreach what {file album} {
                     {*}[dict get [lindex $::uploads 0] -command] $::KEYED
                     set row [lindex [album_rows bob@example.com] 0]
                     lappend out [dict get $row server_status] [dict get $row fail_reason] [sealed_leaks]
-                    if {@RESTART@} { set [$::_client message info vars SealedOnlyRows] - }
+                    if {@RESTART@} { set [$::_client message httpupload info vars SealedOnlyRows] - }
                     set n [llength $::uploads]
                     tacky message retry_upload -acc $acc -chat bob@example.com -id [dict get $row id]
                     lappend out [dict get [lindex [album_rows bob@example.com] 0] server_status] [expr {[llength $::uploads] - $n}]
@@ -792,8 +792,8 @@ test album-sealed-only-file-held-after-a-wait \
             set out [list [sealed_send file $dir -require_encryption 1]]
             set row [lindex [album_rows bob@example.com] 0]
             set ::held {}
-            mock_rename ::tacky_message ClearShareStops ClearShareStops.real
-            mock_proc ::tacky_message ClearShareStops {chatJid oid ts att again} {
+            mock_rename ::tacky_message_httpupload clearStops clearStops.real
+            mock_proc ::tacky_message_httpupload clearStops {chatJid oid ts att again} {
                 if {$::held ne {}} { return 0 }
                 set ::held $again
                 return 1
@@ -806,12 +806,49 @@ test album-sealed-only-file-held-after-a-wait \
                 {*}$::held
                 lappend out [dict get [lindex [album_rows bob@example.com] 0] server_status] [sealed_leaks]
             } finally {
-                mock_rename ::tacky_message ClearShareStops {}
-                mock_rename ::tacky_message ClearShareStops.real ClearShareStops
+                mock_rename ::tacky_message_httpupload clearStops {}
+                mock_rename ::tacky_message_httpupload clearStops.real clearStops
             }
         }
         set out
     } -result {{} 1 failed {0 0}}
+
+foreach what {file album} {
+    test album-sealed-only-$what-last-look \
+        "require_encryption ($what): its row in the clear by the time its files are up, though the chat reads as encrypted and nothing else stops it: it fails and no link is written; one that goes as it should is held no longer, here and in the store" \
+        {*}$common -body [string map [list @WHAT@ $what] {
+            sealed_env {
+                $::_client omemo set_enabled -jid bob@example.com -value 1
+                set marks {llength [[$::_client store] module_prefix [$::_client account_id] message_sealed_only ""]}
+                sealed_send @WHAT@ $dir -require_encryption 1
+                set out [eval $marks]
+                set row [lindex [album_rows bob@example.com] 0]
+                set ts [dict get $row timestamp]
+                set oid [dict get [$::_client message messagestore rowAt bob@example.com $ts] own_id]
+                mock_rename ::tacky_message_sealing encryptsNow encryptsNow.real
+                mock_proc ::tacky_message_sealing encryptsNow {args} { return 0 }
+                try {
+                    if {"@WHAT@" eq "file"} {
+                        $::_client message OnUploaded bob@example.com $oid $ts \
+                            [dict create path $dir/one.jpg name one.jpg mime image/jpeg size 4] "" https://up.example/GET/plain.jpg
+                    } else {
+                        $::_client message messagestore setEncryption bob@example.com $ts ""
+                        foreach i {0 1} { $::_client message OnAlbumUploaded bob@example.com $oid $ts $i https://up.example/GET/$i.jpg }
+                    }
+                } finally {
+                    mock_rename ::tacky_message_sealing encryptsNow {}
+                    mock_rename ::tacky_message_sealing encryptsNow.real encryptsNow
+                }
+                lappend out [dict get [lindex [album_rows bob@example.com] 0] server_status] [llength [album_messages]]
+                set ::uploads {}
+                set n [eval $marks]
+                sealed_send @WHAT@ $dir -require_encryption 1
+                for {set i 0} {$i < [llength $::uploads]} {incr i} { {*}[dict get [lindex $::uploads $i] -command] $::KEYED }
+                lappend out [expr {[eval $marks] - $n}]
+            }
+            set out
+        }] -result {2 failed 0 0}
+}
 
 test album-sealed-only-off-is-as-before \
     {without the option a link with a key goes into a chat in the clear as it always did, and one asked for with 0 too} \
@@ -823,3 +860,40 @@ test album-sealed-only-off-is-as-before \
         set out
     } -result {{} {} {2 1}}
 
+test album-of-links-with-a-key-in-the-clear-names-no-file \
+    {an album the host put up encrypted, into a chat in the clear: no announcement, whose hashes and thumbnails would tell of the files; each goes as send_file sends such a link, alone in its message} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client conn clear
+        tacky message send_album -acc $acc -chat bob@example.com -files [list \
+            [dict create url $::KEYED name a.jpg size 1 mime image/jpeg hash $::H1] \
+            [dict create url $::KEYED name b.jpg size 1 mime image/jpeg hash $::H2]]
+        list [llength [album_rows bob@example.com]] \
+            [lmap m [album_messages] { expr {[xsearch $m body -get body] eq $::KEYED} }] \
+            [lsort -unique [lmap m [album_messages] {
+                list [llength [xsearch $m file-sharing]] [llength [xsearch $m sources]] \
+                    [regexp "a.jpg.*$::H1|$::H1|$::H2" [::tacky::core::xml::write $m]]
+            }]]
+    } -result {2 {1 1} {{0 0 0}}}
+
+test album-sealed-only-holds-every-file-of-one-that-goes-as-rows-of-their-own \
+    {require_encryption on an album that goes file by file as rows of their own: each row is held to it, so OMEMO switched off meanwhile fails each and puts nothing up in the clear} \
+    {*}$common -body {
+        set out {}
+        sealed_env {
+            $::_client omemo set_enabled -jid bob@example.com -value 1
+            mock_rename ::tacky_message_writers carried carried.real
+            mock_proc ::tacky_message_writers carried {chat} { return 1 }
+            try {
+                sealed_send album $dir -require_encryption 1
+            } finally {
+                mock_rename ::tacky_message_writers carried {}
+                mock_rename ::tacky_message_writers carried.real carried
+            }
+            $::_client omemo set_enabled -jid bob@example.com -value 0
+            set n [llength $::uploads]
+            foreach u $::uploads { {*}[dict get $u -command] $::KEYED }
+            set out [list $n [lmap r [album_rows bob@example.com] { dict get $r server_status }] [sealed_leaks]]
+        }
+        set out
+    } -result {2 {failed failed} {0 0}}

@@ -515,7 +515,7 @@ namespace eval ::test::stickers_int {
 
     # The same under OMEMO, in a private room (members-only, non-anonymous):
     # the sticker waits for its encrypted fallback's upload and goes by the
-    # retry path (RetrySend, RowParts), which keeps the reply.
+    # retry path (RetrySend), which keeps the reply.
     test stickers-int-omemo-room-sticker-as-a-reply {in a private OMEMO room a sticker romeo sends with -reply_to_id answers juliet's message at her side and at his after the room's reflection, encrypted} \
         {*}$common -body {
             variable ROMEO

@@ -1,6 +1,6 @@
 # Unit tests for XEP-0507 Jingle Content Category on calls (calls.tcl
 # set_screen_share, HandleDescriptionInfo, NotePeerCategory, over
-# modules/jinglecategory.tcl): our video contents marked slides or speaker
+# calls/jinglecategory.tcl): our video contents marked slides or speaker
 # in a description-info, the peer's categories read from its
 # session-initiate and its description-info into CallRow.category and
 # <ScreenShare>, and what is refused. Runs against tacky::mockrtc.

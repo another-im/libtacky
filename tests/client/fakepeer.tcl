@@ -164,7 +164,7 @@ package require tacky::xmlpeer
 # (test_session_stream, test_quit_close) load no peer.
 package require tacky::xmpp::session
 set ::tacky::xmpp::session::CLOSE_WAIT_MS 50
-# xsearch is xmpp's now (tacky/xmpp/xsearch.tcl), so a test that drives the
+# xsearch is xmpp's now (tacky/xmpp/base/xsearch.tcl), so a test that drives the
 # core without backend (tests/tcl/test_session.tcl) gets it from the
 # `package require tacky::xmpp` above, with no backend involved.
 

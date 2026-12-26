@@ -12,7 +12,7 @@
 | **Namespace** | `https://ns.another.im/profile-style/0` (node and payload; the wallpaper in `#wallpaper`) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
 | **Since** | v1.3.0 |
-| **Code** | `tacky/xmpp/modules/profilestyle.tcl` (`publish`, `clear`, `withdraw`, `refresh`, `visible`, `OnNotification`, `TakeStyle`, `OnDataResult`) |
+| **Code** | Until 1.3.0: `tacky/xmpp/profilestyle.tcl` (`publish`, `clear`, `withdraw`, `refresh`, `visible`, `OnNotification`, `TakeStyle`, `OnDataResult`) |
 | **Disco feature** | `https://ns.another.im/profile-style/0+notify` (`profilestyle.tcl:constructor`) |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0084 (whose data node it copies), XEP-0223 (the private case) |
 

@@ -289,7 +289,7 @@ proc ::tacky::media::native::TestStreams {pc} {
     return [::tacky::media::rtc::test-streams $B $pc]
 }
 
-# jlog's native log sources (tacky/xmpp/modules/jlog.tcl). An implementation
+# jlog's native log sources (tacky/xmpp/base/log.tcl). An implementation
 # has one sink and one level for all of its engines, its lines prefixed with
 # the engine's name ("rtc: " libdatachannel, "rtcma: ", "rtcmv: ", and
 # "datachannel: " the library's own, heard as libdatachannel's; "webrtc: "

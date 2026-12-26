@@ -26,7 +26,7 @@
 # A SASL2 sign-in has no restart, so what the server offered before it is
 # still the stream's: the namespaces there that are not negotiation's own
 # (TLS, SASL, SASL2, register, the IAP version), such as roster versioning
-# and pre-approval, are `carried` (sasl.tcl's Begin; iap.tcl's Features on
+# and pre-approval, are `carried` (sasl.tcl's Begin; pipelining.tcl's Features on
 # a pipelined stream), and session::Features adds them to whatever list is
 # in force, the inline one or the server's own after it. ejabberd
 # advertises those before authentication, and its own features after the

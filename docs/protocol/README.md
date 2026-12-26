@@ -21,7 +21,7 @@ only between the test suites and a test peer). **Since**: the first tag that
 carried the feature. The prefixes changed three times with no migration (an older
 prefix from v0.9.9-alpha3, `urn:libtacky:` from v0.9.9-alpha6, `urn:tacky:`
 from v1.0.0-alpha7, `https://ns.another.im/` from v1.3.0-beta4, see
-[the rename](#renamed-from-urntacky-on-2026-11-21)); old names are not read.
+[the rename](#renamed-from-urntacky-on-2026-11-21-the-old-names-are-deprecated)); old names are not read.
 
 ## The seal and the account's synced state
 

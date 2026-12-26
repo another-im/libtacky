@@ -1115,8 +1115,8 @@ proc ::mxg::makeEnv {{extra {}} {setup {}}} {
             -owner ::mxg::owner} \
         -extra-setup [string cat {
         # On (unset is on since 1.3.0; 0 in 1.2), said outright.
-        [c cget -owner] setting set -key matrix_e2e_enabled -value 1
-        c matrix OnSetting matrix_e2e_enabled 1
+        [c cget -owner] setting set -key olm_enabled -value 1
+        c matrix OnSetting olm_enabled 1
         set ::mxg::dir [makeDirectory matrix]
         file mkdir [file join $::mxg::dir e data] [file join $::mxg::dir e cache]
         tacky_client e -host capulet.lit -port 5222 -username juliet -password pass -resource tomb \
@@ -1132,7 +1132,7 @@ proc ::mxg::makeEnv {{extra {}} {setup {}}} {
         set ::_emitted {}
         } "\n" $setup] -extra-cleanup {
         catch {e destroy}
-        foreach k {matrix_e2e_enabled matrix_encrypt_dms} {
+        foreach k {olm_enabled matrix_encrypt_dms} {
             catch {[c cget -owner] setting set -key $k -value ""}
         }
         removeDirectory matrix

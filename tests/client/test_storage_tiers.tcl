@@ -4,7 +4,7 @@ package require tacky::driver
 package require tacky::xmpp::client
 package require sqlite3
 
-# The two tiers (modules/storage.tcl's header, 2026-10-20): accounts.db
+# The two tiers (store/storage.tcl's header, 2026-10-20): accounts.db
 # under the call tier's DEK and accounts.db.keys, every <jid>.aps under the
 # main tier's and data.keys. What this suite covers is the storage module's
 # part -- `split` and what it writes, the `call` state an unlock lands in
@@ -43,7 +43,7 @@ proc tierstest_unstub_tacky {} {
     catch {rename ::tacky {}}
 }
 
-# tacky_type as these tests build it. Its PromoteClients (client.tcl),
+# tacky_type as these tests build it. Its PromoteClients (installation.tcl),
 # which the unlock from `call` ends in, has no client to rebuild here: the
 # accounts are never enabled.
 proc tierstest_create {cfg data cache} {

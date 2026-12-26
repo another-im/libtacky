@@ -8,7 +8,7 @@
 #   make vendor       dist/release/libtacky-<ver>-vendor.tar.zst: those downloads, for an offline build
 #
 # dist/release/ holds, <ver> being the tree's LibraryVersion
-# (tacky/xmpp/modules/disco.tcl) and <platform> linux-x86_64:
+# (tacky/xmpp/discovery/disco.tcl) and <platform> linux-x86_64:
 #
 #   libtacky-<ver>-<platform>/       the tree tools/release/stage.py lays out,
 #   libtacky-<ver>-<platform>.tar.zst  a prefix: include/tacky/ (tacky.h, the
@@ -56,7 +56,7 @@
 # what they left in dist/ the same way.
 
 RELEASE_DIR      ?= dist/release
-RELEASE_VERSION  ?= $(shell sed -n 's/^namespace eval ::tacky { variable LibraryVersion \([^ }]*\) }.*/\1/p' $(TACKY_DIR)/tacky/xmpp/modules/disco.tcl | head -n 1)
+RELEASE_VERSION  ?= $(shell sed -n 's/^namespace eval ::tacky { variable LibraryVersion \([^ }]*\) }.*/\1/p' $(TACKY_DIR)/tacky/xmpp/discovery/disco.tcl | head -n 1)
 # In the container git cannot see a worktree's git directory: docker/run.sh
 # hands in what git says on the host (LIBTACKY_COMMIT, LIBTACKY_DESCRIBE).
 RELEASE_COMMIT   ?= $(or $(LIBTACKY_COMMIT),$(shell git -C $(TACKY_DIR) rev-parse HEAD 2>/dev/null),unknown)
@@ -150,7 +150,7 @@ wasm-core:
 # The parts, each a make of its own: the archive with the release profile
 # into RELEASE_BUILD, the media library (webrtc), the browser backend.
 release-build:
-	@test -n '$(RELEASE_VERSION)' || { echo "release: no LibraryVersion in tacky/xmpp/modules/disco.tcl" >&2; exit 1; }
+	@test -n '$(RELEASE_VERSION)' || { echo "release: no LibraryVersion in tacky/xmpp/discovery/disco.tcl" >&2; exit 1; }
 	@test -n '$(RELEASE_ABI)' -a -n '$(RELEASE_WIRE)' || { echo "release: no TACKY_ABI_VERSION in embed/tacky.h or no version in the schema" >&2; exit 1; }
 	mkdir -p $(RELEASE_BUILD)
 	$(MAKE) CARGO_PROFILE=release LIBOUT=$(RELEASE_LIB) lib

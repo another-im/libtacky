@@ -1,4 +1,4 @@
-# Tests for the OMEMO verification a device link carries (omemolink.tcl):
+# Tests for the OMEMO verification a device link carries (link.tcl):
 # the scanning device verifies the showing device when the key its server
 # serves for that device id is the one the link vouched for, and publishes
 # its claim (its id and key under an HMAC keyed by the link's one-time

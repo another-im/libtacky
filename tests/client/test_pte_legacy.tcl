@@ -1,4 +1,4 @@
-# Tests for a legacy synced list (pte_seal.tcl tacky_pte_list -legacy 1):
+# Tests for a legacy synced list (seal.tcl tacky_pte_list -legacy 1):
 # an old node an owner reads once to move its list into the sync store
 # (docs/protocol/sync-0.md section 7.5). Read only at `want` (the next
 # session's when none is up), applied under the list's rules, never

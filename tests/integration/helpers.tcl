@@ -133,7 +133,7 @@ proc server_tacky {args} {
         }
     }
     tacky_init -transient 1 {*}[server_args backend] {*}$args
-    # The chats' peeks (message.tcl StartChatPeeks) ask the archive for each
+    # The chats' peeks (chatpeek.tcl StartChatPeeks) ask the archive for each
     # roster contact with no row once a fresh store's first catch-up has
     # ended, and file what comes: rows and queries no suite here counts on
     # after its <CatchupDone> (test_file's "writes no row" found 17), on
@@ -271,6 +271,66 @@ proc server_graphql {query} {
         error "GraphQL: HTTP $code: [string range $body 0 300]"
     }
     return $body
+}
+
+# The NODES of ACC's phone at the push service SERVICE taken away, and the
+# server's word for each waited for: a registration left behind outlives the
+# suite, and the next one's messages would be pushed to it too. An account
+# whose link the case cut comes back for it.
+proc push_forget {acc service args} {
+    set c [tacky client $acc]
+    if {[$c conn state] eq "suspended"} { $c conn resume }
+    foreach node $args {
+        catch {$c push remove_target -serviceJid $service -node $node}
+        set ::test::helpers::pushForgot ""
+        set say {apply {{what args} { set ::test::helpers::pushForgot [list $what {*}$args] }}}
+        set late [after 20000 {set ::test::helpers::pushForgot "no answer"}]
+        while {![$c conn isReady] && $::test::helpers::pushForgot eq ""} {
+            after 50 {set ::test::helpers::pushTick 1}
+            vwait ::test::helpers::pushTick
+        }
+        if {$::test::helpers::pushForgot eq ""} {
+            $c push disable -serviceJid $service -node $node -command [list {*}$say ok] -onerror [list {*}$say error]
+            while {$::test::helpers::pushForgot eq ""} { vwait ::test::helpers::pushForgot }
+        }
+        after cancel $late
+        # (ejabberd has no such registration any more once remove_target's
+        # disable was taken, and says so.)
+        if {[lindex $::test::helpers::pushForgot 0] ne "ok" && ![string match "*not found*" $::test::helpers::pushForgot]} {
+            puts stderr "$acc's $node at $service is still registered: $::test::helpers::pushForgot"
+        }
+    }
+}
+
+# USER's session RESOURCE ended on the server, so the client's next stream is
+# a fresh one, not a resumption: ejabberd's mod_http_api kick_session,
+# Prosody's stand-in for it (servers/prosody/mod_rig_api.lua), MongooseIM's
+# GraphQL, Openfire's REST API (which ends every session of USER). "" when the
+# server said it did, else what it answered: a case that goes on without
+# looking passes on a resumption unseen.
+proc server_end_session {user host resource} {
+    package require http
+    set server [expr {[info exists ::env(TACKY_SERVER)] ? $::env(TACKY_SERVER) : ""}]
+    if {$server eq "mongoose"} {
+        catch {server_graphql [format {mutation { session { kickUserSession(user: "%s@%s/%s", reason: "test") { kicked } } }} \
+            $user $host $resource]} a
+        return [expr {[regexp {"kicked"\s*:\s*true} $a] ? "" : "the session was not ended on the server: $a"}]
+    }
+    if {$server eq "openfire"} {
+        if {![info exists ::env(XMPP_ADMIN_PORT)]} { return "no XMPP_ADMIN_PORT to end a session through" }
+        set call [list http://127.0.0.1:$::env(XMPP_ADMIN_PORT)/plugins/restapi/v1/sessions/$user \
+            -method DELETE -headers [list Authorization $::env(XMPP_ADMIN_SECRET)]]
+    } else {
+        set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
+            ? $::env(XMPP_HTTP_PORT) : 5280}]
+        set call [list http://127.0.0.1:$port/api/kick_session -type application/json \
+            -query [format {{"user":"%s","host":"%s","resource":"%s","reason":"test"}} $user $host $resource]]
+    }
+    if {[catch {::http::geturl {*}$call -timeout 10000} tok]} { return "the session was not ended on the server: $tok" }
+    set code [::http::ncode $tok]
+    set body [::http::data $tok]
+    ::http::cleanup $tok
+    expr {$code == 200 ? "" : "the session was not ended on the server: HTTP $code [string range $body 0 200]"}
 }
 
 # Options for a bare `conn` whose case counts its dials or its states: on

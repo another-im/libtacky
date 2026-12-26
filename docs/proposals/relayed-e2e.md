@@ -16,12 +16,12 @@ what follows is the assessment as it was written.)
 ## What is Telegram-specific today
 
 The engine is cleanly apart already: `tacky::xmpp::mtproto`
-(tacky/xmpp/mtproto.tcl, 1,421 lines: the TL codec, the layer, sequence
+(tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl, 1,421 lines: the TL codec, the layer, sequence
 numbers and Resend, re-keying, TTL actions) over `tacky::mtproto`
 (tacky-mtproto/src/lib.rs: DH checks, AES-IGE, the KDF). It knows no
 XMPP. The coupling is everywhere else:
 
-- **The device module** `tacky_mtproto` (tacky/xmpp/modules/mtproto.tcl,
+- **The device module** `tacky_mtproto` (tacky/xmpp/encryption/mtproto/mtproto.tcl,
   3,132 lines) mixes three things: the courier protocol of each mode (the
   gateway's iqs: dh-config, request, accept, send/service, file, chats,
   resume, the offer and state pushes, the owner and `elsewhere`; the direct
@@ -34,12 +34,12 @@ XMPP. The coupling is everywhere else:
   verify state), and Telegram's ids (chat id, access_hash, the file's
   id/access_hash/dc_id, random_id as the row's origin-id).
 - **The chat kind and its JIDs.** `ChatEntry.kind` `mtproto` and
-  `client privateChat` → `mtproto` (modules/client.tcl `privateChat`,
+  `client privateChat` → `mtproto` (client/client.tcl `privateChat`,
   `ToMtprotoChat`, which matches `*/e2e-*` and `*/mtproto-*`); the chat
   JIDs `<peer>@D/e2e-<id>` and `<contact>/mtproto-<n>`.
 - **The `mtproto:` URLs** of files (`mtproto:<id>/<chat tag>/<name>`):
   file.tcl knows them by name in five places (FetchMtproto,
-  OnMtprotoSource, OpenFile, KeepMtproto, the at-rest seal), and
+  OnSource, OpenFile, KeepOpened, the at-rest seal), and
   messagestore's attachment sweep matches `%mtproto:%`.
 - **Storage**: the tables `mtproto_chat` (the engine's state blob, role,
   owner) and `mtproto_file` (Telegram's file reference, the key and iv,
@@ -107,7 +107,7 @@ the device, and that is the layer:
 
 ## Effort and the call for 1.2.0-beta1
 
-- The layer itself, carved out of modules/mtproto.tcl (about 1,200 of its
+- The layer itself, carved out of mtproto.tcl (about 1,200 of its
   3,132 lines are the generic plumbing): 2 days, with the mtproto suites
   (test_mtproto, test_mtproto_direct, test_mtproto_protocol, 135 cases)
   and both integration suites as the guard.

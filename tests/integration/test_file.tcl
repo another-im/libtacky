@@ -415,7 +415,7 @@ namespace eval ::test::file_int {
     # "_", the server's choice, not ours.)
     # MongooseIM (to 6.13.0) signs a name the url must escape twice escaped,
     # and its S3 store refuses the PUT with 403: the file goes under a plain
-    # name there (file.tcl PlainNamePut), so its url does not name it.
+    # name there (uploads.tcl PlainNamePut), so its url does not name it.
     test file-int-unicode-name-survives \
         {a file sent with a Cyrillic -name reaches juliet under that name, its url naming it too, and opens to the same bytes} \
         {*}$common -constraints {withServer httpsUpload} -body {

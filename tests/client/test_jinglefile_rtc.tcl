@@ -19,7 +19,7 @@ package require tacky::media
 package require tacky::media::native
 package require tacky::omemoharness
 
-# Loopback candidates only (media_rtc.tcl, BindAddress): this host's IPv6
+# Loopback candidates only (media_native.tcl, BindAddress): this host's IPv6
 # host candidates make libjuice fail a session now and then, which is the
 # HTTP fallback's job in life but not this suite's.
 set ::tacky::media::native::BindAddress 127.0.0.1

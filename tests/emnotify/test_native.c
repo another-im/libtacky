@@ -1,6 +1,6 @@
 /*
  * test_native.c - tclemnotify.c under the machine's own Tcl 9, with
- * tests/native/emscripten.h standing in for Emscripten: emscripten_sleep
+ * tests/emnotify/native/emscripten.h standing in for Emscripten: emscripten_sleep
  * records each slice the notifier asks for and sleeps it natively. What
  * test_tclemnotify.mjs cannot see from node is checked here, every path of
  * the notifier through Tcl's public notifier calls:
@@ -16,8 +16,8 @@
  *     file handlers) are accepted and do nothing;
  *   - Tcl_Finalize finalizes it.
  *
- *   cc -I<tcl9 include> -Itests/native -I. -o test_native tests/test_native.c \
- *      tclemnotify.c -ltcl9.0
+ *   cc -I<tcl9 include> -Itests/emnotify/native -Iembed -o test_native \
+ *      tests/emnotify/test_native.c embed/tclemnotify.c -ltcl9.0
  */
 #include <limits.h>
 #include <stdio.h>

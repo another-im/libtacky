@@ -1,4 +1,4 @@
-# A Delta Chat group's id has a case (chatmail.tcl GroupKey, RoomLocal):
+# A Delta Chat group's id has a case (deltachat.tcl GroupKey, RoomLocal):
 # two ids that differ only in case are two groups, each with its record
 # and its room, whose address carries the capitals as jid escape_exact
 # writes them. A record of before 1.5.0-rc1, kept under the id's lower

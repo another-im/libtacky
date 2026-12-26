@@ -1,9 +1,9 @@
 # Tests for XEP-0439 Quick Responses (urn:xmpp:tmp:quick-response,
-# message.tcl ParseQuick, select_action, QuickOnlyEdit; messagestore.tcl
+# quickresponses.tcl ParseQuick, message.tcl select_action, QuickOnlyEdit; revisions.tcl
 # applyQuickAt): the actions and responses a received message offers, their
 # fallback lines left out of the body, kept across a reload, replaced by the
 # sender's corrections, and an action pressed as a body-less message; since
-# 1.3.0 the sending side (QuickFromArgs, QuickWire, QuickRoute, RowParts, edit;
+# 1.3.0 the sending side (QuickFromArgs, QuickWire, QuickRoute, edit;
 # messagestore ownActionRow): send -responses/-actions with their fallback
 # lines, in the clear and inside the OMEMO 2 envelope, a retry, an edit's
 # keep/replace/take-away, the refusals, and a peer's press told as
@@ -378,7 +378,7 @@ test quickresponse-send-refused-in-secret-chats {an OTR and an MTProto secret ch
         set out {}
         foreach kind {otr mtproto} {
             set ::_qr_kind $kind
-            qr_stub tacky_message PrivateChat {chatJid} { return $::_qr_kind } {
+            qr_stub tacky_message_writers private {chatJid} { return $::_qr_kind } {
                 lappend out [catch {tacky message send -acc $acc -chat bob@x.example/s -body hi \
                     -actions {{id a label A}}} err opts] [lrange [dict get $opts -errorcode] 0 2]
                 lappend out [catch {tacky message edit -acc $acc -chat bob@x.example/s -id 1 -body hi \
@@ -391,7 +391,7 @@ test quickresponse-send-refused-in-secret-chats {an OTR and an MTProto secret ch
 test quickresponse-send-matrix-gets-the-fallback-lines {an encrypted Matrix chat is handed the body with the button lines and no buttons} \
     {*}$qr_common -body {
         set ::_qr_mx {}
-        qr_stub tacky_message MatrixRoutes {chatJid} { return 1 } {
+        qr_stub tacky_message_writers of {chatJid} { return matrix } {
             qr_stub tacky_matrix Send {args} { set ::_qr_mx $args; return 7 } {
                 tacky message send -acc $acc -chat "!r@matrix.example" -body "Go?" \
                     -responses {Yes No}

@@ -71,8 +71,8 @@ proc ::po::client {{before ""}} {
     return $cl
 }
 
-# The module's variable $name of client $cl, by name.
-proc ::po::var {cl name} { $cl omemo info vars $name }
+# The module's variable $name of client $cl, by name, or that of its part $part.
+proc ::po::var {cl name {part ""}} { $cl.omemo[if {$part ne ""} {string cat . $part}] info vars $name }
 
 # Commands run by $script, in the caller's frame.
 proc ::po::cost {script} {
@@ -467,15 +467,15 @@ test perf-o02-a-jids-decisions-are-judged-without-walking-everyones \
             $cl omemo ApplyDevicelist $::po::ROMEO legacy [list $::po::RDEV]
             $cl omemo ApplyDevicelist $::po::ROMEO v2 {}
             update
-            set retry [::po::var $cl DecisionRetry]
+            set retry [$cl.omemo.decisions info vars DecisionRetry]
             set compact [::po::cost { $cl omemo CompactDecisions $::po::ROMEO }]
             set retried [::po::cost { $cl omemo RetryDecisions $::po::ROMEO }]
-            set kept [lsort [lmap e [$cl omemo decisionsSnapshot] {
+            set kept [lsort [lmap e [$cl.omemo.decisions decisionsSnapshot] {
                 if {[dict get $e jid] ne $::po::ROMEO} continue
                 dict get $e device
             }]]
             lappend out [list $compact $retried] [list $kept [lsort [dict keys [set $retry]]] \
-                [llength [$cl omemo decisionsSnapshot]]]
+                [llength [$cl.omemo.decisions decisionsSnapshot]]]
             update
         }
         lassign $out costSmall small costBig big
@@ -491,17 +491,17 @@ test perf-o02-a-jids-refusals-are-dropped-without-walking-everyones \
         foreach n {20 2000} {
             set cl [::po::client]
             for {set i 0} {$i < $n} {incr i} {
-                $cl omemo KeepRefusal other$i@verona.lit 1 legacy bad_signature
+                $cl.omemo.bundling KeepRefusal other$i@verona.lit 1 legacy bad_signature
             }
-            $cl omemo KeepRefusal $::po::ROMEO 5 legacy bad_signature
-            $cl omemo KeepRefusal $::po::ROMEO $::po::RDEV legacy bad_signature
-            $cl omemo KeepRefusal $::po::ROMEO 5 v2 bad_signature
+            $cl.omemo.bundling KeepRefusal $::po::ROMEO 5 legacy bad_signature
+            $cl.omemo.bundling KeepRefusal $::po::ROMEO $::po::RDEV legacy bad_signature
+            $cl.omemo.bundling KeepRefusal $::po::ROMEO 5 v2 bad_signature
             lappend out [::po::cost {
                 $cl omemo DropUnlistedRefusals $::po::ROMEO legacy [list $::po::RDEV]
-            }] [list [$cl omemo RefusedRecently $::po::ROMEO 5 legacy] \
-                     [$cl omemo RefusedRecently $::po::ROMEO $::po::RDEV legacy] \
-                     [$cl omemo RefusedRecently $::po::ROMEO 5 v2] \
-                     [$cl omemo RefusedRecently other0@verona.lit 1 legacy]]
+            }] [list [$cl.omemo.bundling RefusedRecently $::po::ROMEO 5 legacy] \
+                     [$cl.omemo.bundling RefusedRecently $::po::ROMEO $::po::RDEV legacy] \
+                     [$cl.omemo.bundling RefusedRecently $::po::ROMEO 5 v2] \
+                     [$cl.omemo.bundling RefusedRecently other0@verona.lit 1 legacy]]
         }
         lassign $out costSmall small costBig big
         list [expr {$costSmall == $costBig}] $small $big
@@ -544,9 +544,9 @@ test perf-o02-a-rooms-occupant-ids-go-without-walking-every-rooms \
         foreach n {20 2000} {
             set cl [::po::client]
             for {set i 0} {$i < $n} {incr i} {
-                $cl omemo LearnOccupant room$i@chat.verona.lit occ$i member$i@verona.lit
+                $cl.omemo.roomsender LearnOccupant room$i@chat.verona.lit occ$i member$i@verona.lit
             }
-            $cl omemo LearnOccupant lab@chat.capulet.lit occ-r $::po::ROMEO
+            $cl.omemo.roomsender LearnOccupant lab@chat.capulet.lit occ-r $::po::ROMEO
             lappend out [::po::cost { $cl omemo ForgetOccupants lab@chat.capulet.lit }] \
                 [list [$cl omemo OccupantJid lab@chat.capulet.lit occ-r] \
                       [$cl omemo OccupantJid room1@chat.verona.lit occ1]]
@@ -635,7 +635,7 @@ test perf-o03-devices-a-sender-names-do-not-grow-the-missing-session-memo \
         set ::xmpp::client::omemo::NO_SESSION_MAX 50
         try {
             for {set i 0} {$i < 400} {incr i} { $cl omemo Session $::po::ROMEO [expr {1000 + $i}] v2 }
-            set size [dict size [set [::po::var $cl NoSession]]]
+            set size [dict size [set [::po::var $cl NoSession deviceRows]]]
             set newest [::po::calls [$cl store] "* module_get * session/*" {
                 $cl omemo Session $::po::ROMEO 1399 v2
             }]
@@ -654,7 +654,7 @@ test perf-o03-a-failed-gateway-read-is-not-remembered \
         ::t::up
         ::t::join $::t::PRIVATE [::t::bigRoom 2]
         set known [c omemo GatewayMemory $::t::ROOM]
-        set v [c omemo info vars GatewayOf]
+        set v [c.omemo.roomrule info vars GatewayOf]
         set $v {}
         set fail [list apply {{line op} {
             if {[string match "* module_get_text * omemo_muc gateway/*" $line]} {
@@ -744,12 +744,12 @@ test perf-o04-a-message-keyed-counts-in-place \
         set cl [::po::client]
         for {set i 0} {$i < 50} {incr i} { $cl omemo NoteWritten other$i@verona.lit 1 }
         $cl omemo NoteWritten $::po::ROMEO $::po::RDEV
-        set v [::po::var $cl Unheard]
+        set v [::po::var $cl Unheard alive]
         set a [::po::object $v]
         $cl omemo NoteWritten $::po::ROMEO $::po::RDEV
         $cl omemo NoteHeard other3@verona.lit 1
         set b [::po::object $v]
-        set u [$cl omemo UnheardRead]
+        set u [$cl.omemo.alive UnheardRead]
         list [expr {$a eq $b}] [dict get $u [list $::po::ROMEO $::po::RDEV] n] [dict size $u] \
             [dict exists $u [list other3@verona.lit 1]]
     } -result {1 2 50 0}
@@ -763,7 +763,7 @@ test perf-o05-urgent-fetches-go-first-without-copying-the-queue \
         $cl clear
         set max $::xmpp::client::omemo::MAX_BUNDLE_FETCHES
         for {set i 0} {$i < $max + 3} {incr i} { $cl omemo FetchBundle q$i@verona.lit 1 legacy }
-        set v [::po::var $cl BundleQueue]
+        set v [::po::var $cl BundleQueue bundling]
         set a [::po::object $v]
         $cl omemo FetchBundle u1@verona.lit 1 legacy {} 1
         $cl omemo FetchBundle u2@verona.lit 1 legacy {} 1
@@ -793,7 +793,7 @@ test perf-o05-urgent-asks-again-do-not-grow-the-queue \
             $cl omemo FetchBundle $a 1 legacy {} 1
             $cl omemo FetchBundle $b 1 legacy {} 1
         }
-        set held [llength [set [::po::var $cl BundleUrgent]]]
+        set held [llength [set [::po::var $cl BundleUrgent bundling]]]
         ::po::settle $cl
         set order [lmap s [$cl written] {
             if {[dict get $s tag] ne "iq"

@@ -35,7 +35,7 @@ namespace eval ::mg {
 proc ::mg::implemented {} {
     if {![catch {package require tacky::xmpp::megolm}]} { return 1 }
     set root [file dirname [file dirname [file dirname [file normalize [info script]]]]]
-    set f [file join $root tacky xmpp modules matrix.tcl]
+    set f [file join $root tacky xmpp encryption olm matrix.tcl]
     if {![file exists $f]} { return 0 }
     set ch [open $f]
     set text [read $ch]

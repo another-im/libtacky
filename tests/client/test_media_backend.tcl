@@ -78,18 +78,21 @@ test media-backend-explicit-datachannel {naming datachannel selects it} -setup {
     set got
 } -cleanup mb_restore -result datachannel
 
-test media-backend-is-required {a tacky_type with no backend named does not construct} -body {
-    catch {tacky_type create ::tacky_mb -transient 1} err
-    catch {::tacky_mb destroy}
-    set err
-} -match glob -result {*-media-backend is required: webrtc, datachannel, host, remote, auto}
+test media-backend-unnamed-is-auto \
+    {a host that names no backend has the one this build carries, as with auto; -media native names none either} -body {
+    lmap args {{} {-media native}} {
+        tacky_type create ::tacky_mb -transient 1 {*}$args
+        set got [dict get [::tacky_mb media status] requested]
+        ::tacky_mb destroy
+        set got
+    }
+} -cleanup mb_restore -result {auto auto}
 
-test media-backend-native-alone-is-not-a-choice \
-    {-media native says nothing about the backend, so it is still required} -body {
-    catch {tacky_type create ::tacky_mb -transient 1 -media native} err
+test media-backend-unknown-does-not-construct {a name that is no backend's is an error} -body {
+    catch {tacky_type create ::tacky_mb -transient 1 -media-backend no-such} err
     catch {::tacky_mb destroy}
     set err
-} -match glob -result {*-media-backend is required: webrtc, datachannel, host, remote, auto}
+} -match glob -result {*not a media backend (one of webrtc, datachannel, host, remote, auto)*}
 
 test media-backend-remote-spelling {-media remote is -media-backend remote} -body {
     tacky_type create ::tacky_mb -transient 1 -media remote

@@ -6,7 +6,7 @@
 # identity, one two-stage ad-hoc command ("greet": a form asking a name,
 # then a note greeting it), and every message it receives echoed straight
 # back to its sender with the roles swapped (to <-> from). It is here to be
-# read, not to be a real bot; tacky/xmpp/component/README.md is the contract
+# read, not to be a real bot; tacky/xmpp/services/component/README.md is the contract
 # for everything it calls.
 #
 # Run it against a rig (examples/component/README.md says how):

@@ -1,5 +1,5 @@
-# Unit tests for XEP-0298 Coin on calls (calls.tcl OnFocus, OnConferenceIq,
-# MergeConference, conference_info, over modules/coin.tcl): a peer saying
+# Unit tests for XEP-0298 Coin on calls (mixer.tcl OnFocus, OnConferenceIq,
+# MergeConference, conference_info, over calls/coin.tcl): a peer saying
 # it mixes the call, its RFC 4575 documents (the XEP's own example) taken
 # only from it and merged by version and state, and what conference_info
 # and <ConferenceInfo> say. Runs against tacky::mockrtc.
@@ -295,3 +295,33 @@ test coin-a-user-uri-with-a-control-character-is-dropped \
         list [coin::user_uri "sip:alice@example.com"] [coin::user_uri "sip:alice@example.com\r\nBob"] \
             [coin::user_uri "tel:+1\n555"] [coin::user_uri "sip:a\x01b@x"]
     } -result {1 0 0 0}
+
+test coin-a-partial-document-first-is-the-conference \
+    {a partial document with nothing before it stands as the conference, its deleted users left out; so does a full one's} \
+    {*}$coin_env -body {
+        coin_callee tk-k11
+        c.conn feed [coin_doc tk-k11 1 partial {<user entity="xmpp:a@x" state="full"/><user entity="xmpp:b@x" state="deleted"/>}]
+        set out [list [lmap u [coin_users tk-k11] { lindex $u 0 }]]
+        c.conn feed [coin_doc tk-k11 2 full {<user entity="xmpp:c@x" state="deleted"/><user entity="xmpp:d@x" state="full"/>}]
+        lappend out [lmap u [coin_users tk-k11] { lindex $u 0 }]
+    } -result {xmpp:a@x xmpp:d@x}
+
+test coin-the-same-focus-again-is-told-to-nobody \
+    {the peer saying again that it mixes the call is acked and tells the host nothing} \
+    {*}$coin_env -body {
+        coin_callee tk-k13
+        c.conn feed [coin_focus_info tk-k13 1]
+        c.conn feed [coin_focus_info tk-k13 1]
+        list [xsearch [calls_last_written] -get @type] [llength [coin_events]]
+    } -result {result 1}
+
+test coin-a-partial-user-takes-a-new-name \
+    {a partial user's display text replaces the one there was; one without keeps it} \
+    {*}$coin_env -body {
+        coin_callee tk-k12
+        c.conn feed [coin_doc tk-k12 1 full {<user entity="xmpp:a@x" state="full"><display-text>Ann</display-text></user>}]
+        c.conn feed [coin_doc tk-k12 2 partial {<user entity="xmpp:a@x" state="partial"><display-text>Anna</display-text></user>}]
+        set out [list [coin_users tk-k12]]
+        c.conn feed [coin_doc tk-k12 3 partial {<user entity="xmpp:a@x" state="partial"/>}]
+        lappend out [coin_users tk-k12]
+    } -result {{{xmpp:a@x Anna {}}} {{xmpp:a@x Anna {}}}}

@@ -1,4 +1,4 @@
-# tacky::xmpp::megolm (tacky/xmpp/megolm.tcl): the rules of
+# tacky::xmpp::megolm (tacky/xmpp/encryption/olm/megolm-rules.tcl): the rules of
 # https://ns.another.im/megolm/0 that need no XMPP. The user id of a JID
 # (escaping, A-labels, the JIDs that have none), the device id (its inputs
 # each change it, the strong rule), the room and event ids, a device item

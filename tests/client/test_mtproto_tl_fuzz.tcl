@@ -1,4 +1,4 @@
-# ::tacky::xmpp::mtproto::tl (tacky/xmpp/mtproto.tcl) under mutation: the
+# ::tacky::xmpp::mtproto::tl (tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl) under mutation: the
 # codec's seeds (every constructor with every field, and whole envelopes
 # carrying text, media, a sticker and the re-keying actions) with bytes
 # flipped, cut short, lengths edited and words duplicated decode to a dict

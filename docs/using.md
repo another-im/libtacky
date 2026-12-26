@@ -18,10 +18,11 @@ native part in one archive. Link the host with a C++ linker (`g++`,
   `"-data-dir", path`. The default profile is throwaway; an app that keeps
   its data passes `"-transient", "0"` and an `-app-name`, and turns the
   store's encryption on ([Storage layout](#storage-layout)).
-- `-media-backend` is required: `webrtc`, `datachannel`, `host` (your app's
-  own stack), `remote` (a browser page's), or `auto`, the one of the first
-  two this build has. Where none opens, calls are off and the rest works;
-  `media status` says why.
+- Calls need a media backend, `-media-backend`: `webrtc`, `datachannel`,
+  `host` (your app's own stack), `remote` (a browser page's), or `auto`, the
+  one of the first two this build has. Without the option it is `auto`
+  (since 1.5.0; an older library does not start without it). Where none
+  opens, calls are off and the rest works; `media status` says why.
 - `tacky_send` queues one JSON request. It copies the bytes and may be
   called from any thread.
 - `emit` receives one JSON reply or event on the backend's thread. Copy the
@@ -43,7 +44,7 @@ stdin and stdout. Each message is a byte count, a newline, then the UTF-8
 payload:
 
     msg='["account", "list", {}, 1]'
-    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json --media-backend auto; echo
+    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json; echo
 
 Options are passed as `--name value`, for example `--transient 0` or
 `--data-dir DIR`. Logs go to stderr or `--debug-file`, never to stdout. EOF,
@@ -51,6 +52,8 @@ SIGTERM or SIGINT closes every session and exits.
 
 ### Tcl, in process
 
+    # from a built checkout, ROOT
+    lappend auto_path ROOT/tacky ROOT/tests/driver {*}[glob -type d ROOT/_build/ext/*]
     package require tacky::driver
     tacky_init {*}$backendArgs
     tacky listen  ?-tag T? module <Event> ?-field value ...? command
@@ -76,9 +79,9 @@ with the same dial, proxy and certificate checks:
     $ws send -text hello
     $ws close
 
-`opened` gets `{ok 1 ...}` or `{ok 0 kind K error E}`; `heard` gets each
-text or binary message, pongs, and last a `close` with its code. Messages
-are limited to 1 MiB. In the browser build the page's own WebSocket is
+Both are called with the handle first. `opened` then gets `{ok 1 ...}` or
+`{ok 0 kind K error E}`; `heard` gets each text or binary message, pongs,
+and last a `close` with its code. Messages are limited to 1 MiB. In the browser build the page's own WebSocket is
 used, and extra headers and pings are not available.
 
 ### Headless: tackyd
@@ -94,16 +97,18 @@ links `dist/tackyd_main.o`, as it is, beside the archive (`embed/tackyd.h`):
     extern int Mine_Init(Tcl_Interp *);
     const TackydPackage tackyd_packages[] = {{"Mine", Mine_Init}, {NULL, NULL}};
 
+    cc -c -I_build/local/include -Iembed packages.c mine.c
     c++ -o program packages.o mine.o dist/tackyd_main.o dist/libtacky.a \
         -pthread -ldl -lz -lm -lrt
 
-`dist/embed-cflags` holds the flags the archive was compiled with, for a host
+`make lib` writes the object. `tcl.h` is the one the build made, in
+`_build/local/include`. `dist/embed-cflags` holds the flags the archive was compiled with, for a host
 that compiles an entry point of its own over `embed/extensions.h`.
 
 ### Parts for a gateway
 
 A gateway is a component (`tacky::xmpp::component`,
-tacky/xmpp/component/README.md). Since 1.5.0 the library has the parts most of
+tacky/xmpp/services/component/README.md). Since 1.5.0 the library has the parts most of
 them need, none of which loads a client or a store:
 
 - `jid nick-safe NAME` makes a foreign name into a nick every server routes,
@@ -192,7 +197,7 @@ To ask the user something first, or to set a proxy, Tor or I2P before the
 first connection, restore with `enable` 0 (since 1.5.0):
 
 1. `storage import` with `enable` 0. Every account is restored disabled, and
-   none connects. The reply's `enabled` lists the accounts that were enabled
+   none connects or makes an HTTP request. The reply's `enabled` lists the accounts that were enabled
    in the backup. Nothing else says it, so store the list until step 3 is
    done.
 2. `account set` with the route, for each account that needs one.
@@ -348,7 +353,8 @@ Events arrive on their own:
 
     ["event", "message", "New", {"acc": "me@host", "jid": "peer@host", "message": {...}}]
 
-Per-account events carry `acc`. To get the current state instead of waiting
+Per-account events carry `acc`. In the `message` events `jid` is the chat,
+what the methods take as `chat`. To get the current state instead of waiting
 for a change, call a getter or the module's `pull`:
 
     ["conn", "pull", {"acc": "me@host", "event": "State"}]
@@ -402,6 +408,26 @@ or its `id` where it has none. Do so as the app starts, before
 `account enable`, so that it comes before what the archive brings. A message
 that is not here yet may be named too. Do not name a push that only woke
 the app and showed nothing.
+
+Can your app be killed, or its notifications be off, while the main tier is
+shut? Then say `notify confirms` at each start. A message given by
+`<Sealed>` counts as told only when you say so, after the notice stands:
+`notify told` with `shown` `words`, `name` (who wrote, not what) or
+`nothing`. One you never spoke of is given again at the next start. One shown
+by `name` comes as a silent `<Notify>` after the unlock, with `told` `name`:
+put its words into the notice, unless the person swiped it away.
+
+- A host that never says `confirms` finds everything as before, but that it
+  may now call `notify told` while the main tier is shut.
+- What is given again comes after the archive's walk and before its
+  `<CatchupDone>`, fifty at most in one run of your app. The rest waits for
+  the unlock.
+- `more` is there only where something was left out, never as 0.
+- The unlock waits for no word: `<Notify>` may ring at once for what you have
+  not spoken of. Say what you showed before the unlock. A word that comes
+  after that `<Notify>` still counts, for every later start.
+- An id the library does not know yet, of a notice your push made, is kept
+  and matched when the message comes, whether the main tier is shut or open.
 
 ## Large messages
 

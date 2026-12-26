@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/spans/0` (an element on a `<message/>`) |
 | **Status** | Implemented (read only: libtacky's composer writes none) |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`content::parse_spans`; XEP-0394's `parse_markup` beside it), `tacky/xmpp/modules/message.tcl` (ParseMessage's hook: the fallback range stripped, offsets moved), `tacky/xmpp/modules/messagestore.tcl` (Message.spans) |
+| **Code** | `tacky/xmpp/messages/content.tcl` (`content::parse_spans`; XEP-0394's `parse_markup` beside it), `tacky/xmpp/messages/message.tcl` (ParseMessage's hook: the fallback range stripped, offsets moved), `tacky/xmpp/messages/messagestore.tcl` (Message.spans) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0428, XEP-0393 (beside it) |
 

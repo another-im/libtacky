@@ -1,4 +1,4 @@
-# Anonymous accounts (tacky/xmpp/modules/account.tcl's "Anonymous
+# Anonymous accounts (tacky/xmpp/account/account.tcl's "Anonymous
 # accounts", since 1.3.0-rc1; the guests of 2026-11-23): `account add -acc
 # DOMAIN -anonymous 1 -nick N` keeps its row in memory only, builds a client
 # over a temporary store that signs in with SASL ANONYMOUS, tells the JID

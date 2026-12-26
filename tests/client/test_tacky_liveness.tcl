@@ -1,4 +1,4 @@
-# What the backend remembers of the host's lifecycle words (tacky/xmpp/client/client.tcl `conn
+# What the backend remembers of the host's lifecycle words (tacky/xmpp/client/installation.tcl `conn
 # set_active` / `conn set_online` with no -acc): `active` and `online` read the
 # last word back, and it is what a client built later starts from.
 # test_lifecycle.tcl shows the fan-out to the live accounts.

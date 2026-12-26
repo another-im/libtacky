@@ -147,6 +147,11 @@ export XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST"
 # and authenticated by dialback, as the other rigs do it. Without
 # XMPP_S2S_PEERS: no s2s at all.
 S2S_PORT_HOST="${XMPP_S2S_PORT:-$((PORT_HOST + 47))}"
+# The admin port with the REST API, published on the loopback for the cases
+# that end a session from the server's side (helpers.tcl end_session):
+# XMPP_ADMIN_PORT, else the HTTP port plus 110.
+ADMIN_PORT_HOST="${XMPP_ADMIN_PORT:-$((HTTP_PORT_HOST + 110))}"
+export XMPP_ADMIN_PORT="$ADMIN_PORT_HOST" XMPP_ADMIN_SECRET="$RESTAPI_SECRET"
 # The XEP-0065 streamhost of Openfire's file-transfer proxy (proxy.<domain>,
 # loopback): XMPP_PROXY65_PORT, else the client port plus 555 (or less
 # 100 past 65535), as with_ejabberd.sh derives its own.
@@ -154,7 +159,8 @@ PROXY65_PORT_HOST="${XMPP_PROXY65_PORT:-$((PORT_HOST + 555 > 65535 ? PORT_HOST -
 export XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
 lib_check_ports XMPP_PORT="$PORT_HOST" XMPP_HTTP_PORT="$HTTP_PORT_HOST" \
   XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST" XMPP_UPLOAD_PORT="$UPLOAD_PORT_HOST" \
-  XMPP_S2S_PORT="$S2S_PORT_HOST" XMPP_PROXY65_PORT="$PROXY65_PORT_HOST"
+  XMPP_S2S_PORT="$S2S_PORT_HOST" XMPP_PROXY65_PORT="$PROXY65_PORT_HOST" \
+  XMPP_ADMIN_PORT="$ADMIN_PORT_HOST"
 S2S_PROPS="xmpp.server.socket.active=false"
 S2S_NET=()
 S2S_PUBLISH=()
@@ -314,6 +320,7 @@ fi
   -p "127.0.0.1:${UPLOAD_PORT_HOST}:${UPLOAD_PORT_HOST}" \
   -p "127.0.0.1:${COMPONENT_PORT_HOST}:${COMPONENT_PORT_HOST}" \
   -p "127.0.0.1:${PROXY65_PORT_HOST}:${PROXY65_PORT_HOST}" \
+  -p "127.0.0.1:${ADMIN_PORT_HOST}:9090" \
   -v "${TEST_DIR}/conf":/rig:ro \
   "${IMAGE}" >/dev/null
 fi

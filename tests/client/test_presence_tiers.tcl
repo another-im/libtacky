@@ -1,4 +1,4 @@
-# Our own presence across the two tiers (presencemod.tcl, "The two-tier
+# Our own presence across the two tiers (presence.tcl, "The two-tier
 # store"; client.tcl CALL_MODULES): the show, status and priority set in
 # either tier are kept in accounts.db as well, so a call-tier client -- its
 # own store a throwaway, the account's settings shut with the main tier --

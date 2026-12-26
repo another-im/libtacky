@@ -244,6 +244,7 @@ tacky_test account-proxy-a-route-that-cannot-be-made-refuses-the-transfer {an ac
     -modes direct \
     -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         tacky account set -acc user@example.com -proxy socks5://127.0.0.1:1080
         rename ::tacky::xmpp::proxy::route ::tacky::xmpp::proxy::route_saved
         proc ::tacky::xmpp::proxy::route {args} { error "no randomness" }

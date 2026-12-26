@@ -14,6 +14,7 @@ namespace eval ::pm {}
 
 # The qualified name of the message module's instance variable $name.
 proc pm_var {name} { lindex [$::_client message info vars $name] 0 }
+proc pm_signals {name} { lindex [$::_client message sealedsignals info vars $name] 0 }
 
 # Run $body counting the calls of the procs in $procs (a list of qualified
 # names); returns {name count ...} in their order.
@@ -288,7 +289,7 @@ test perf-m02-an-item-resolves-whichever-way-its-row-came \
         # Stored by the store's own `store` (any module's path).
         $::_client message messagestore store [list [pm_msg chat_jid bob@example.com \
             from_jid bob@example.com/pc timestamp 2000000 server_id b1]]
-        # Handed over by another device of ours (history.tcl): no messagestore:<Inserted>, and a transfer that
+        # Handed over by another device of ours (devicehistory.tcl): no messagestore:<Inserted>, and a transfer that
         # fails midway sends no <CatchupDone> either.
         $::_client message messagestore adoptAllTransferred [list [dict merge \
             [::tacky_backup::EmptyRow] [dict create chat_jid carol@example.com timestamp 3000000 \
@@ -343,14 +344,14 @@ proc pm_from_start {rows anchorTs} {
     set w1 [list apply {{cmd op} { incr ::pm::inside }}]
     set w2 [list apply {{args} { incr ::pm::inside -1 }}]
     set w3 [list apply {{cmd op} { if {$::pm::inside} { incr ::pm::below } }}]
-    mock_trace add ::tacky_message StoredCursorBelow enter $w1
-    mock_trace add ::tacky_message StoredCursorBelow leave $w2
+    mock_trace add ::tacky_message_walkstarts storedBelow enter $w1
+    mock_trace add ::tacky_message_walkstarts storedBelow leave $w2
     mock_trace add ::tacky_messagestore archivedIdsBelow enter $w3
     try {
         set acc [$::_client message CatchupFromStart [dict create anchorTs $anchorTs newest $newest]]
     } finally {
-        mock_trace remove ::tacky_message StoredCursorBelow enter $w1
-        mock_trace remove ::tacky_message StoredCursorBelow leave $w2
+        mock_trace remove ::tacky_message_walkstarts storedBelow enter $w1
+        mock_trace remove ::tacky_message_walkstarts storedBelow leave $w2
         mock_trace remove ::tacky_messagestore archivedIdsBelow enter $w3
     }
     list [dict getdef $acc after ""] [dict getdef $acc sweepFloor ""] $::pm::below
@@ -403,16 +404,16 @@ test perf-m03-the-stored-cursor-is-the-one-every-chat-gives \
 # SealedSignal answering {wait keys} for the chats in ::pm::waiting, clear
 # for the rest, counting its calls per chat.
 proc pm_stub_seal {} {
-    mock_rename ::tacky_message SealedSignal SealedSignal.real
-    mock_proc ::tacky_message SealedSignal {chatJid content} {
+    mock_rename ::tacky_message_sealedsignals form form.real
+    mock_proc ::tacky_message_sealedsignals form {chatJid content} {
         dict incr ::pm::sealAsked $chatJid
         if {$chatJid in $::pm::waiting} { return {wait keys} }
         return clear
     }
 }
 proc pm_unstub_seal {} {
-    mock_rename ::tacky_message SealedSignal {}
-    mock_rename ::tacky_message SealedSignal.real SealedSignal
+    mock_rename ::tacky_message_sealedsignals form {}
+    mock_rename ::tacky_message_sealedsignals form.real form
 }
 proc pm_markers_to {chat} {
     set out {}
@@ -439,16 +440,40 @@ test perf-m05-a-peer-s-keys-try-that-peer-s-held-signals-alone \
             $::_client conn clear
             set ::pm::sealAsked {}
             set ::pm::waiting {bob@example.com}
-            set n [pm_count {{::tacky_message ArmSignalTimer}} {
+            set n [pm_count {{::tacky_message_sealedsignals ArmTimer}} {
                 $::_client message OnOmemoSessionReady -jid alice@example.com/phone
             }]
-            set held [lmap h [set [pm_var HeldSignals]] { lindex $h 0 }]
+            set held [lmap h [set [pm_signals Held]] { lindex $h 0 }]
         } finally {
             pm_unstub_seal
         }
-        list $::pm::sealAsked [dict get $n {::tacky_message ArmSignalTimer}] \
+        list $::pm::sealAsked [dict get $n {::tacky_message_sealedsignals ArmTimer}] \
             [pm_markers_to alice@example.com] [llength $held] [lsort -unique $held]
     } -result {{alice@example.com 3} 1 {a0 a1 a2} 10 bob@example.com}
+
+foreach {why wrote} {keys {} disco {b0 b1}} {
+    test perf-m05-the-oldest-held-signal-goes-at-the-limit-$why \
+        "of more signals than MaxHeldSignals waiting for $why the oldest is given up on, as at its deadline: one waiting for keys is dropped, one waiting for the servers' word goes in the clear; the newest stay held, in their order, and the timer runs for them" \
+        {*}$pm_common -body [string map [list @WHY@ $why] {
+            set max $::tacky_message::MaxHeldSignals
+            set ::tacky_message::MaxHeldSignals 3
+            mock_rename ::tacky_message_sealedsignals form form.real
+            mock_proc ::tacky_message_sealedsignals form {chatJid content} { return {wait @WHY@} }
+            $::_client conn clear
+            try {
+                for {set i 0} {$i < 5} {incr i} {
+                    $::_client message SendMarker bob@example.com displayed urn:xmpp:chat-markers:0 b$i bob@example.com
+                }
+                list [pm_markers_to bob@example.com] \
+                    [lmap h [set [pm_signals Held]] { regexp -inline {b[0-9]} [lindex $h 1] }] \
+                    [expr {[set [pm_signals Timer]] ne ""}]
+            } finally {
+                set ::tacky_message::MaxHeldSignals $max
+                mock_rename ::tacky_message_sealedsignals form {}
+                mock_rename ::tacky_message_sealedsignals form.real form
+            }
+        }] -result [list $wrote {b2 b3 b4} 1]
+}
 
 test perf-m05-our-own-keys-and-the-timer-try-every-held-signal \
     {omemo saying our own account's keys came, and the servers' answers, still try every held signal, in the order they were held} \
@@ -466,7 +491,7 @@ test perf-m05-our-own-keys-and-the-timer-try-every-held-signal \
             pm_unstub_seal
         }
         list $::pm::sealAsked [pm_markers_to bob@example.com] [pm_markers_to alice@example.com] \
-            [llength [set [pm_var HeldSignals]]]
+            [llength [set [pm_signals Held]]]
     } -result {{bob@example.com 2 alice@example.com 1} {b0 b1} a0 0}
 
 test perf-m05-a-send-that-throws-mid-flush-leaves-the-rest-timed \
@@ -478,21 +503,21 @@ test perf-m05-a-send-that-throws-mid-flush-leaves-the-rest-timed \
             $::_client message SendMarker bob@example.com displayed urn:xmpp:chat-markers:0 b0 bob@example.com
             $::_client message SendMarker alice@example.com displayed urn:xmpp:chat-markers:0 a0 alice@example.com
             # No timer, as when the flush starts from it.
-            after cancel [set [pm_var SignalTimer]]
-            set [pm_var SignalTimer] ""
-            mock_rename ::tacky_message SendSignal SendSignal.real
-            mock_proc ::tacky_message SendSignal args { error "write failed" }
+            after cancel [set [pm_signals Timer]]
+            set [pm_signals Timer] ""
+            mock_rename ::tacky_message_sealedsignals send send.real
+            mock_proc ::tacky_message_sealedsignals send args { error "write failed" }
             try {
                 set failed [catch {$::_client message FlushHeldSignals alice@example.com}]
             } finally {
-                mock_rename ::tacky_message SendSignal {}
-                mock_rename ::tacky_message SendSignal.real SendSignal
+                mock_rename ::tacky_message_sealedsignals send {}
+                mock_rename ::tacky_message_sealedsignals send.real send
             }
-            set held [lmap h [set [pm_var HeldSignals]] { lindex $h 0 }]
-            set armed [expr {[set [pm_var SignalTimer]] ne ""}]
+            set held [lmap h [set [pm_signals Held]] { lindex $h 0 }]
+            set armed [expr {[set [pm_signals Timer]] ne ""}]
         } finally {
             pm_unstub_seal
-            after cancel [set [pm_var SignalTimer]]
+            after cancel [set [pm_signals Timer]]
         }
         list $failed $held $armed
     } -result {1 bob@example.com 1}
@@ -582,7 +607,7 @@ test perf-m07-a-run-of-punctuation-is-trimmed-in-one-pass \
 test perf-m08-provisional-ids-are-appended-in-place \
     {an archive id taken on trust is appended to the list kept for its archive in place: the list stays the same object} \
     {*}$pm_common -body {
-        set v [pm_var ProvisionalSids]
+        set v [lindex [$::_client message stanzaids info vars ProvisionalSids] 0]
         set ptrs {}
         for {set i 0} {$i < 4} {incr i} {
             $::_client message ArchiveStanzaId [j message -type chat -from alice@example.com/x {
@@ -600,7 +625,7 @@ test perf-m08-a-stranger-dropped-again-moves-in-place \
         foreach who {carol dave erin} {
             $::_client conn feed [j message -type chat -from $who@example.org/pc { j body -body hi }]
         }
-        set v [pm_var StrangerList]
+        set v [lindex [$::_client message strangers info vars Dropped] 0]
         set before [pm_ptr [set $v]]
         $::_client conn feed [j message -type chat -from carol@example.org/pc { j body -body again }]
         list [expr {[pm_ptr [set $v]] eq $before}] [$::_client message StrangerDropped list] \
@@ -617,7 +642,7 @@ test perf-m08-bounded-memories-drop-their-oldest \
         } finally {
             set ::tacky_message::MaxChatStatesSeen $max
         }
-        dict keys [set [pm_var ChatStatesSeen]]
+        dict keys [set [lindex [$::_client.message.chatstates info vars ChatStatesSeen] 0]]
     } -result {c@example.com a@example.com d@example.com}
 
 # ---- M10: own_read without the count ------------------------------------

@@ -673,7 +673,7 @@ proc tiers_romeo {} {
     foreach {p dev} [list $r1 4242 $r2 5151] {
         ::drafts_srv put $romeo [::xmpp::client::omemo::bundlesNode v2 $dev] $dev \
             [::xmpp::client::omemo::bundleToNode [$p bundle v2]]
-        $::_client omemo SetBundle $romeo $dev [$p bundle v2]
+        $::_client.omemo.bundling SetBundle $romeo $dev [$p bundle v2]
     }
     $::_client omemo FetchDevicelist $romeo v2 [list apply {args {}}]
     tiers_settle

@@ -1,5 +1,5 @@
 # A room's XEP-0158 challenge on a join, against a real server
-# (tacky/xmpp/modules/captcha.tcl, hashcash.tcl).
+# (tacky/xmpp/rooms/captcha.tcl, hashcash.tcl).
 #
 # Proof of work. ejabberd 26.09's own rooms never put one in a join's
 # challenge: mod_muc_room calls ejabberd_captcha:create_captcha, which builds

@@ -56,7 +56,7 @@ test catchup-fuzz-moderated-anchor-loses-nothing {with the newest rows moderated
 # stamped below the bound, and its complete settle swept the holes
 # (RVL-TCL M1). These seeds lost messages so before the walk continued
 # after a stored row (message.tcl CatchupFromStart) or bounded on the
-# server's clock (ServerBound); the default events never reached that
+# server's clock (serverBound); the default events never reached that
 # walk at all (fromStart counts it).
 test catchup-fuzz-walks-from-a-stamp-lose-nothing {with sleeps, lost sends and room trims and the server an hour behind, the seeds that lost messages to a start bound on our clock lose none, and their walks did start from a stamp} -body {
     set lost {}
@@ -90,6 +90,12 @@ test catchup-fuzz-rows-with-no-archive-id-lose-nothing {with live messages that 
         [::catchupFuzz::losses {58 79 210} {-idless 1 -fail 0.3 -sec 1}]
 } -result {}
 
+# An account that says mam:2 and not sid:0: its walks go on from what its
+# own pages named.
+test catchup-fuzz-ids-nobody-vouches-for-lose-nothing {with live ids that are not the archive's, on an account that does not vouch for its ids, no message is lost} -body {
+    ::catchupFuzz::losses {5} {-loose 1 -sec 1}
+} -result {}
+
 # Openfire's archive: a page is `id past the cursor, ordered by the
 # millisecond, the first N`, so a page's end inside a burst left out a
 # message with a lower id than the last one's, and the walk after the last
@@ -98,6 +104,26 @@ test catchup-fuzz-rows-with-no-archive-id-lose-nothing {with live messages that 
 test catchup-fuzz-an-archive-of-milliseconds-loses-nothing {with an archive that gives one millisecond's messages in any order, the seeds that lost messages at a page's edge lose none} -body {
     concat [::catchupFuzz::losses {1 4 28 42 67 101 141 162 304 328} {-ms 20}] \
         [::catchupFuzz::losses {31 42 66 101 162 273} {-ms 8}]
+} -result {}
+
+# The same archive, not vouching for its ids, its pages held to the place
+# their cursor was given for (mam.tcl Astray): the account's and the room's.
+# 452 has pages by the stamp that begin below the walk's own cursor, 334 a
+# room read on from a place kept beside a hole (unreadspans.tcl AskSeam), the
+# last three a cursor refused.
+test catchup-fuzz-an-archive-that-goes-on-elsewhere-loses-nothing {an archive that does not vouch for its ids and answers some cursors from another place: no message is lost} -body {
+    concat [::catchupFuzz::losses {4 7 8 9 13 21 22 24 32 36 42 52 53 156 195} {-ms 10 -loose 1 -astray 1}] \
+        [::catchupFuzz::losses {452} {-ms 20 -loose 1 -astray 1 -wake 1}] \
+        [::catchupFuzz::losses {334 1029 1037 1050} {-ms 10 -loose 1 -astray 1 -fail 0.3}]
+} -result {}
+
+# Its <count/> the size of each page, or none, and a page cut below what was
+# asked for (mam.tcl Ends): the first are seeds that lost some to a count
+# believed.
+test catchup-fuzz-a-count-of-the-page-is-not-the-end {such an archive whose <count/> is its page's own size, or left out, and whose pages are cut at fifty: no message is lost} -body {
+    concat [::catchupFuzz::losses {3001 3003 3004 3008 3010 3014} {-ms 10 -loose 1 -astray 1 -count own}] \
+        [::catchupFuzz::losses {3601 3602} {-ms 100 -loose 1 -astray 1 -count own -cap 50}] \
+        [::catchupFuzz::losses {4101 4102} {-ms 60 -loose 1 -astray 1 -count none -cap 50 -fail 0.3}]
 } -result {}
 
 # What the overlap costs: 100 messages a minute apart come in as many pages

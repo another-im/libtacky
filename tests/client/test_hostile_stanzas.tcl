@@ -29,15 +29,26 @@ proc hs_each {n var script} {
     for {set v 0} {$v < $n} {incr v} { append out [uplevel 1 [list subst $script]] }
     return $out
 }
+# What the process has spent of the processor so far, in ms (in steps of 10):
+# what a loaded machine takes from it by letting others run is not its own.
+# (Not the commands run, `info cmdcount`: half of what is held here to its
+# bounds is one command over a long text.) By the clock where the system does
+# not say.
+proc hs_cpu {} {
+    if {[catch {open /proc/self/stat} f]} { return [clock milliseconds] }
+    set v [split [lindex [split [read $f] )] end]]
+    close $f
+    expr {([lindex $v 12] + [lindex $v 13]) * 10}
+}
 # Feed a stanza as text; 1 when it and what it left on the event loop took
-# no longer than $max, else the milliseconds.
+# no more than $max ms of the processor, else how many.
 proc hs_quick {xml {max ""}} {
     if {$max eq ""} { set max $::HOLD_MS }
     set node [::tacky::core::xml::parse $xml]
-    set t [clock milliseconds]
+    set t [hs_cpu]
     $::_client conn feed $node
     update
-    set ms [expr {[clock milliseconds] - $t}]
+    set ms [expr {[hs_cpu] - $t}]
     expr {$ms <= $max ? 1 : $ms}
 }
 proc hs_rows {{chat alice@example.com}} { $::_client message messagestore rows $chat }

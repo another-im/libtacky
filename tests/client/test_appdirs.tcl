@@ -1,4 +1,4 @@
-# Where a profile lives (tacky/xmpp/modules/appdirs.tcl): tacky's three roots
+# Where a profile lives (tacky/xmpp/store/appdirs.tcl): tacky's three roots
 # per platform, and the product's leaf under them once backend is given an
 # -app-name: ~/.config/libtacky/<name> and its siblings, so two
 # products on one machine share nothing. The platform and the environment

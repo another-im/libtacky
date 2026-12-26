@@ -5,14 +5,14 @@ places, and this module reads all three the way they route:
 
   tacky/core/wire.tcl                `::tacky::core::wire::dispatch`: every frame becomes
                                    `tacky_call ::tacky::backend <module> <method> -k v ...`
-  tacky/xmpp/client/client.tcl       tacky_type: a `component X -public X` is a
+  tacky/xmpp/client/installation.tcl       tacky_type: a `component X -public X` is a
                                    process-wide module (account, storage, ...);
                                    `method conn` fans five verbs out over the
                                    accounts and routes the rest; every
                                    other module goes through `delegate method
                                    *` to `_routeToClient`, i.e. to
                                    `[tacky::backend client -acc] <module> <method>`
-  tacky/xmpp/modules/client.tcl
+  tacky/xmpp/client/client.tcl
                                    tacky_client: its `mods` list (each a
                                    tacky_<mod> component) plus conn, iq and bus
 
@@ -26,7 +26,7 @@ would receive "-acc". `delegate method {m x} to c as y` adds `x` to module
 `m`.
 
 The reply kind is read off the body: a `tackymethod` answers -command itself
-(tacky/xmpp/client/client.tcl's macro), a plain method that reads its caller's -command or
+(tacky/xmpp/client/installation.tcl's macro), a plain method that reads its caller's -command or
 -onerror (`dict get $args -command`, `$opts(-command)`, ...) answers it by
 hand, and one that only forwards `{*}$args` answers the way its target does.
 A `-command [mymethod ...]` the body hands an iq of its own is not an answer:
@@ -188,17 +188,40 @@ class TclTree:
     def __init__(self, tacky_dir):
         self.root = tacky_dir
         self.types = {}
-        mod_dir = os.path.join(tacky_dir, 'tacky', 'xmpp', 'modules')
-        files = [os.path.join(tacky_dir, 'tacky', 'xmpp', 'client', 'client.tcl')]
-        files += sorted(os.path.join(mod_dir, f) for f in os.listdir(mod_dir)
-                        if f.endswith('.tcl'))
+        xmpp = os.path.join(tacky_dir, 'tacky', 'xmpp')
+        first = os.path.join(xmpp, 'client', 'installation.tcl')
+        files = [first] + sorted(
+            (os.path.join(d, f) for d, _dirs, names in os.walk(xmpp) for f in names
+             if f.endswith('.tcl') and os.path.join(d, f) != first
+             and not d.startswith(os.path.join(xmpp, 'services'))),
+            key=os.path.basename)
         self.sources = {}
         for path in files:
             src = open(path, encoding='utf-8').read()
             self.sources[path] = src
             for tname, body in type_bodies(src).items():
                 self.types[tname] = TclType(tname, path, body)
+        self._parts()
         self.modules = self._route()
+
+    def _parts(self):
+        """A module's verb that is one of its parts' (`install COMP using
+        TYPE`): handed on whole, by a delegate or by a tackymethod whose body
+        is `$COMP NAME {*}$args`, it takes and answers what the part's does."""
+        for t in list(self.types.values()):
+            installs = dict(INSTALL_RE.findall(t.body))
+            for name, (comp, target, _using) in t.delegates.items():
+                part = self.types.get(installs.get(comp))
+                info = part and part.methods.get(target or name)
+                if info and name[0].islower() and ' ' not in name and name not in t.methods:
+                    t.methods[name] = info
+            for name, info in t.methods.items():
+                m = re.match(r'\s*\w+ \S+ \{args\} \{ \$(\w+) (\w+) \{\*\}\$args \}\n', info['text'])
+                part = m and self.types.get(installs.get(m.group(1)))
+                there = part and part.methods.get(m.group(2))
+                if there:
+                    t.methods[name] = dict(info, args=there['args'], comment=there['comment'],
+                                           answers=info['answers'] or there['answers'])
 
     def rel(self, path):
         return os.path.relpath(path, self.root)
@@ -206,7 +229,7 @@ class TclTree:
     def _route(self):
         """-> {wire module: [(scope, TclType)]} in routing order."""
         backend = self.types['tacky_type']
-        tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
+        tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'installation.tcl')]
         installs = {}
         for m in INSTALL_RE.finditer(tacky_src):
             installs[m.group(1)] = m.group(2)
@@ -273,7 +296,7 @@ class TclTree:
         # The backend's own fan-out verbs of `conn` (no -acc) answer nothing
         # (they return a count, which no -command ever hears); with -acc they
         # reach the connection's own method of the same name.
-        tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'client.tcl')]
+        tacky_src = self.sources[os.path.join(self.root, 'tacky', 'xmpp', 'client', 'installation.tcl')]
         m = re.search(r'method conn \{method args\} \{\s*if \{\$method ni \{([^}]*)\}',
                       tacky_src)
         self.conn_fanout = m.group(1).split() if m else []
@@ -281,7 +304,7 @@ class TclTree:
             key = ('conn', verb)
             base = out.get(key, {'macro': 'method', 'args': [], 'forwards': [],
                                  'comment': '', 'text': '', 'owners': ['tacky_type'],
-                                 'path': 'tacky/xmpp/client/client.tcl'})
+                                 'path': 'tacky/xmpp/client/installation.tcl'})
             out[key] = dict(base, answers=False, scope='both', fanout=True)
         # `_routeToClient`'s own detour: the host's answers to `file
         # <Transfer>` (`file transfer_progress|transfer_done`) carry no -acc and

@@ -1,4 +1,4 @@
-# One clock (message.tcl LiveStamp's header, since 1.2.23) on a real
+# One clock (message/stamps.tcl, since 1.2.23) on a real
 # server: this process's clock is set two minutes ahead of the server's --
 # the user's iPhone of 2026-11-18 -- by remapping the clock ensemble's
 # seconds, milliseconds and microseconds for the suite (every client in

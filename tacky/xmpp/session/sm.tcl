@@ -416,7 +416,7 @@ proc ::tacky::xmpp::session::sm::IsStanza {node} {
 # timeout -- in the rooms too, where the ghost holds the guest's nick and
 # its join again is refused with <conflict/>. Not resumable, the old
 # session ends with its connection and the guest comes back at once
-# (muc.tcl GuestRejoin).
+# (streams.tcl GuestRejoin).
 proc ::tacky::xmpp::session::sm::EnableNode {S} {
     set cfg [Get $S config]
     if {$cfg ne "" && [dict getdef $cfg -anonymous 0]} { return [Node enable {}] }

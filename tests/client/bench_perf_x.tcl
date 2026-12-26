@@ -170,7 +170,7 @@ perf::case X06 "Matrix key backup: a second pump and the status, every session a
         lappend ops [$c matrix PutOp megolm_in/!r[expr {$i % 500}]:x.org/S$i [dict create first_index 0]]
     }
     [$c store] commit $ops
-    set B [set [lindex [c.matrix info vars Backup] 0]]
+    set B [set [lindex [c.matrixgateway info vars Backup] 0]]
     set ops [list [$B PutOp backup [dict create version 1 public PUB secret "" off 0]]]
     for {set i 0} {$i < $n} {incr i} {
         lappend ops [$B PutOp up/!r[expr {$i % 500}]:x.org/S$i [dict create v 1 first 0]]

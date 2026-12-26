@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/service/0` (an element on a `<message/>`) |
 | **Status** | Implemented (read only: a gateway writes them) |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`content::parse_service`, `service_body`), `tacky/xmpp/modules/message.tcl` (ParseMessage's hook, `ServiceFromChat`, `ServiceCall`), `tacky/xmpp/modules/messagestore.tcl` (the `notice` column, content `service`) |
+| **Code** | `tacky/xmpp/messages/content.tcl` (`content::parse_service`, `service_body`), `tacky/xmpp/messages/message/content/parse.tcl` (`Service`), `tacky/xmpp/messages/message/content/owncontent.tcl` (`ServiceCall`), `tacky/xmpp/messages/message.tcl` (`ServiceFromChat`), `tacky/xmpp/messages/messagestore.tcl` (the `notice` column, content `service`) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0428, XEP-0461 (a pin's target) |
 

@@ -237,7 +237,7 @@ test perf-r02-members-leaving-change-the-roster-of-the-absent-in-place \
         for {set i 0} {$i < 120} {incr i} {
             c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r]
         }
-        upvar #0 [pr_var muc Absent] A
+        upvar #0 [pr_var muc.absentees Absent] A
         set ptrs {}
         for {set i 0} {$i < 120} {incr i} {
             c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r \
@@ -257,7 +257,7 @@ test perf-r02-a-failed-change-of-the-absent-leaves-the-roster-as-it-was \
             c.conn feed [pr_presence $pr_room m$i affiliation member jid m$i@example.com/r \
                 type unavailable]
         }
-        upvar #0 [pr_var muc Absent] A
+        upvar #0 [pr_var muc.absentees Absent] A
         set failed [catch {c.muc AbsentPut $pr_room [dict create jid m3@example.com \
             affiliation none subscribed bogus]}]
         list $failed [dict size $A($pr_room)] [dict get $A($pr_room) m3@example.com affiliation]
@@ -386,10 +386,10 @@ test perf-r04-the-sorts-match-the-comparators-ties-and-all \
                 lappend as [dict create i $i nick [expr {rand() < 0.3 ? "" : [pr_nick 0 3]}] \
                     jid [expr {rand() < 0.2 ? "" : "[pr_nick 0 2]@x"}]]
             }
-            if {[::tacky_muc::SortPeople $ps] ne [lsort -command pr_compare_people $ps]} {
+            if {[::tacky_muc_peoplelist::SortPeople $ps] ne [lsort -command pr_compare_people $ps]} {
                 lappend bad people $ps
             }
-            if {[::tacky_muc::SortAbsent $as] ne [lsort -command pr_compare_absent $as]} {
+            if {[::tacky_muc_peoplelist::SortAbsent $as] ne [lsort -command pr_compare_absent $as]} {
                 lappend bad absent $as
             }
         }

@@ -140,4 +140,17 @@ test driver-a-removed-driver-claims-nothing \
         list [lindex [::drv::jmi [calls_last_written]] 0] $::drv::Log
     } -result {propose {}}
 
+test driver-hears-what-the-module-refused \
+    {a Jingle action the driver feeds that the module will not take goes back to it as Refused with the condition, and nothing is written to the stream} \
+    {*}$drv_env -body {
+        c.calls OnMessage [::drv::propose s6 bob@far.example 30000]
+        set ::drv::Log {}
+        set iq [j iq -type set -from bob@far.example -to user@test.example.com/res -id x1 {
+            j jingle -ns urn:xmpp:jingle:1 -action session-initiate -sid s6
+        }]
+        dict set iq driver_call far
+        c.calls OnJingleIq $iq
+        list $::drv::Log [llength [lsearch -all -inline -index 1 [lmap w [c.conn get_written] { list [dict get $w tag] [xsearch $w -get @type] }] error]]
+    } -result {{{Refused s6 out-of-order}} 0}
+
 cleanupTests

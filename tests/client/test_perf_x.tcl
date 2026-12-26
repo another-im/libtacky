@@ -193,7 +193,7 @@ test perf-x01-c-the-device-an-omemo-device-is-bound-to-is-found-by-an-index \
     {BoundMegolm's index over the devx/ rows: a row made, bound to another OMEMO device, unbound and deleted, two of one OMEMO device, one that is bound to none and one that does not read; it names what the walk names, and a new module's Load builds the same} \
     {*}$::mxg::common -body {
         proc ::perfx::bound {m} {
-            set by [set [lindex [{*}$m info vars Bind] 0]]
+            set by [set [lindex [$m.rows info vars Bind] 0]]
             set out {}
             foreach u {@ann:x.org @amy:x.org} {
                 foreach od {11 12 13} { lappend out [lsort [dict keys [dict getdef $by "$u $od" {}]]] }
@@ -226,7 +226,7 @@ test perf-x01-c-the-device-an-omemo-device-is-bound-to-is-found-by-an-index \
             {Put devx/@amy:x.org/C {omemo {device 13 sig s ed_sig e}}}
         } {
             c matrix {*}$step
-            lappend out [expr {[::perfx::bound {c matrix}] eq [::perfx::walked]}]
+            lappend out [expr {[::perfx::bound c.matrix] eq [::perfx::walked]}]
         }
         set was [::perfx::walked]
         c matrix destroy
@@ -327,7 +327,7 @@ test perf-x06-a-backup-pump-with-every-session-up-looks-at-none-of-them \
         set room [::mxg::dm]
         ::mxg::peer::say BOBPHONEAA $room "hello"
         ::mxg::pump
-        set B [set [lindex [c.matrix info vars Backup] 0]]
+        set B [set [lindex [c.matrixgateway info vars Backup] 0]]
         set v [dict get [c matrix backup_status] version]
         set mops {}
         set bops {}

@@ -8,8 +8,8 @@
 > describes the feature as 1.2.0 to 1.3.10 used it.
 
 Status: Removed in 1.4.0 (implemented since 1.2.0). Code:
-`tacky/xmpp/modules/otr.tcl` (`NS_CAPS`: XEP-0378's feature only),
-`tacky/xmpp/modules/chatlist.tcl` (the row's `otr_capable`).
+`tacky/xmpp/encryption/otr/otr.tcl` (`NS_CAPS`: XEP-0378's feature only),
+`tacky/xmpp/messages/chatlist.tcl` (the row's `otr_capable`).
 
 ## XEP-0378
 

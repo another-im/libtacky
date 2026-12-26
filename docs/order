@@ -6,7 +6,6 @@ conn
 setting
 chatlist
 chats
-tags
 roster
 blocking
 presence
@@ -18,8 +17,6 @@ mam
 notify
 omemo
 avatar
-cover
-profilestyle
 nick
 vcard
 file

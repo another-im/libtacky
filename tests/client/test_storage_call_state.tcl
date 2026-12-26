@@ -1,5 +1,5 @@
 # tacky_type in storage's `call` state (the two-tier store of 2026-10-20;
-# tacky/xmpp/client/client.tcl, "the call tier"): while accounts.db alone is
+# tacky/xmpp/client/installation.tcl, "the call tier"): while accounts.db alone is
 # open each account gets a call-tier client over a throwaway store, an
 # unlock of the main tier promotes them -- at once, or once a call that is up
 # has ended -- and the calls the call tier saw reach the history then.
@@ -7,7 +7,7 @@
 # Two halves. The first runs the backend over a plaintext store whose
 # `state` answers what a suite says (callstate_fake), so what tacky_type
 # does with each state is proven on this tree alone. The second is the
-# integration with the storage module's split (modules/storage.tcl `split`,
+# integration with the storage module's split (store/storage.tcl `split`,
 # `unlock -key` into `call`, `unlock -mainKey`): the real store, split,
 # opened by K1 and then by K2.
 package require tcltest
@@ -57,7 +57,7 @@ set callstate_env {
         lassign [callstate_dirs] cfg data cache
         tacky_type create ::t -media-backend remote -transient 0 \
             -config-dir $cfg -data-dir $data -cache-dir $cache
-        # The mock server reflects no presence: no gap query (message.tcl
+        # The mock server reflects no presence: no gap query (accountwalk.tcl
         # AskGap), as in the fixtures (helpers.tcl).
         set ::tacky_message::GapCheck 0
     }
@@ -324,7 +324,7 @@ test callstate-ledger-carries-the-settled-sids \
         t PromoteClients
         set full [t client bob@example.com]
         set settled 0
-        foreach v [$full.calls info vars] {
+        foreach v [$full.calls record info vars] {
             if {[string match *::Settled $v]} { set settled [dict exists [set $v] tk-l9] }
         }
         list [$full tier] $settled [callstate_logged bob@example.com peer@example.com]
@@ -531,7 +531,7 @@ test callstate-tiers-lock-from-call-destroys-the-call-clients \
 #
 # The host drops the main tier's key when the device locks: the clients go
 # back to their call tier, and what comes meanwhile is sealed in accounts.db
-# (modules/callinbox.tcl) for the next full client to file.
+# (notify/lockedinbox.tcl) for the next full client to file.
 
 # What tacky_type emits, kept as {module event args...}.
 proc closetest_capture {} {
@@ -1684,7 +1684,7 @@ test walk-pages-on-until-complete-and-goes-on-from-the-cursor \
         list $second $inbox $third
     } -result {{b1 {}} 2 {b2 {}}}
 
-# One clock (message.tcl LiveStamp's header): the cursor the full tier
+# One clock (message/stamps.tcl): the cursor the full tier
 # writes is a row's stamp, on our clock; the call tier's page stamp is the
 # server's, moved by the offset it knows before it is kept beside it.
 test walk-the-call-tier-cursor-stamp-is-on-our-clock \
@@ -2784,6 +2784,449 @@ proc told_relayed {room inviter {id i1}} {
         j x -ns http://jabber.org/protocol/muc#user { j invite -from $inviter }
     }
 }
+
+# -- A host that says what it showed (`notify confirms`, since 1.5-rc3) --------
+
+# Message $n of $from in alice's archive, live.
+proc said_live {n from} {
+    j message -from $from/x -to alice@example.com -type chat -id o$n {
+        j body -body "line $n"
+        j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id S$n
+    }
+}
+# What was given since the capture: {server_id again more} of each <Sealed>,
+# `more` - where the event has none.
+proc said_given {} {
+    lmap e [closetest_events notify <Sealed>] {
+        list [dict get $e -server_id] [dict getdef $e -again 0] [dict getdef $e -more -]
+    }
+}
+# The next process of the locked host: its walk brings nothing new, and what
+# is given again is read from PAGE ({archive-id stamp message ...}). Answers
+# whether <CatchupDone> had come before, and after.
+proc said_next {page} {
+    closetest_capture
+    set c [callstate_ready alice@example.com]
+    set q [walktest_query $c]
+    walktest_answer $c $q {}
+    set out [llength [closetest_events message <CatchupDone>]]
+    set again [walktest_query $c]
+    if {$again ne $q} { walktest_answer $c $again $page }
+    lappend out [llength [closetest_events message <CatchupDone>]]
+}
+proc said_open {on} {
+    uplevel 1 {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t setting set -key messages_from_strangers -value 1
+        t setting set -key notify_delay_ms -value 0
+    }
+    t notify set -acc alice@example.com -chat muted@example.com -muted 1
+    t storage close_main
+    if {$on} { t notify confirms -value 1 }
+    closetest_capture
+}
+proc said_page {args} {
+    set out {}
+    foreach {n from} $args {
+        lappend out S$n [told_stamp $n] [walktest_msg $from/x alice@example.com o$n "line $n"]
+    }
+    return $out
+}
+# The unlock's notices: {server_id told quiet}.
+proc said_unlocked {K2} {
+    closetest_capture
+    t storage unlock -mainKey $K2
+    callstate_ready alice@example.com
+    set ::closetest_wait 0
+    after 200 {set ::closetest_wait 1}
+    vwait ::closetest_wait
+    lsort [lmap e [closetest_events notify <Notify>] {
+        list [dict get $e -server_id] [dict getdef $e -told ""] [dict get $e -quiet]
+    }]
+}
+
+# The app killed as it stands: its files as they are now, and a new process.
+proc said_kill {} {
+    uplevel 1 {
+        file copy $cfg $cfg.kill
+        t destroy
+        file delete -force $cfg
+        file rename $cfg.kill $cfg
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+    }
+}
+
+test said-a-message-counts-as-told-once-the-host-says-so \
+    {given while locked: shown with its words, by its sender's name, not at all, and never said; the next process gives the last alone again, before its walk is told as done, and the one after it nothing once said; the unlock brings the words of the second with no sound and rings for the third and the fourth, but not in a muted chat} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        set froms {1 a@example.com 2 b@example.com 3 c@example.com 4 d@example.com 5 muted@example.com 6 e@example.com}
+        foreach {n from} $froms { $c conn feed [said_live $n $from] }
+        set out [list [llength [said_given]]]
+        foreach {chat ids shown} {
+            a@example.com S1 words b@example.com o2 name c@example.com S3 nothing muted@example.com S5 nothing
+        } { lappend out [t notify told -acc alice@example.com -chat $chat -ids $ids -shown $shown] }
+        lappend out [t notify told -acc alice@example.com -chat a@example.com -ids S1]
+        $c destroy
+        lappend out [said_next [said_page {*}$froms]] [said_given]
+        t notify told -acc alice@example.com -chat e@example.com -ids S6 -shown words
+        [t client alice@example.com] destroy
+        said_next [said_page {*}$froms]
+        lappend out [said_given] [said_unlocked $K2]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {6 1 1 1 1 0 {0 1} {{S4 1 -} {S6 1 -}} {{S4 1 -}} {{S2 name 1} {S3 {} 0} {S4 {} 0}}}
+
+test said-a-host-that-says-nothing-is-taken-to-have-shown-it \
+    {without `notify confirms` a message given while locked is told: not given again, not told of after the unlock, as ever} \
+    {*}$tiers_env -body {
+        said_open 0
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        $c destroy
+        list [said_next [said_page 1 a@example.com]] [said_given] [said_unlocked $K2]
+    } -result {{1 1} {} {}}
+
+test said-what-was-read-elsewhere-is-not-given-again \
+    {given and never said, then read on another device while no process ran, or live: not given again} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        foreach {n from} {1 a@example.com 2 b@example.com 3 c@example.com} { $c conn feed [said_live $n $from] }
+        $c conn feed [told_wrote a@example.com]
+        $c destroy
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] [list \
+            S9 [told_stamp 9] [walktest_msg alice@example.com/laptop b@example.com o9 "mine elsewhere"]]
+        walktest_answer $c [walktest_query $c] [said_page 1 a@example.com 2 b@example.com 3 c@example.com]
+        said_given
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" -result {{S3 1 -}}
+
+test said-again-is-bounded-and-leaves-no-chat-out \
+    {sixty never said, fifty-eight of them one chat's: fifty are given again, in their order, the two other chats' among them though they are the oldest, and the last says ten were left out} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        set froms {1 a@example.com 2 b@example.com}
+        for {set n 3} {$n <= 60} {incr n} { lappend froms $n loud@example.com }
+        foreach {n from} $froms { $c conn feed [said_live $n $from] }
+        $c destroy
+        said_next [said_page {*}$froms]
+        set got [said_given]
+        list [llength $got] [lrange $got 0 2] [lindex $got end]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {50 {{S1 1 -} {S2 1 -} {S13 1 -}} {S60 1 10}}
+
+test said-by-name-and-then-with-its-words \
+    {a message shown by its sender's name and later with its words is told: the unlock says nothing of it, whichever of its ids the host names} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        foreach {n from} {1 a@example.com 2 b@example.com} { $c conn feed [said_live $n $from] }
+        foreach {chat id shown} {a@example.com S1 name b@example.com S2 name a@example.com S1 words} {
+            t notify told -acc alice@example.com -chat $chat -ids $id -shown $shown
+        }
+        $c destroy
+        list [said_next [said_page 1 a@example.com 2 b@example.com]] [said_given] [said_unlocked $K2]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{1 1} {} {{S2 name 1}}}
+
+test said-too-late-is-said-all-the-same \
+    {the host is slow and the unlock comes first: <Notify> rings at once, waiting for no word; the word that comes after it counts: with the app killed while unlocked, neither the next locked process nor the next unlock tells of the message again} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        set out [list [said_unlocked $K2]]
+        lappend out [t notify told -acc alice@example.com -chat a@example.com -ids S1 -shown words]
+        said_kill
+        t storage unlock -key $K1
+        t notify confirms -value 1
+        lappend out [said_next [said_page 1 a@example.com]] [said_given] [said_unlocked $K2]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{{S1 {} 0}} 0 {1 1} {} {}}
+
+test said-nothing-and-the-app-killed-open \
+    {given while locked and never said a word of, in a muted chat too; the unlock's catch-up ends and the app is killed: they were the open client's to judge, and the next locked process gives none again} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        $c conn feed [said_live 5 muted@example.com]
+        t storage unlock -mainKey $K2
+        walktest_run_complete [callstate_ready alice@example.com]
+        said_kill
+        t storage unlock -key $K1
+        t notify confirms -value 1
+        list [said_next [said_page 1 a@example.com 5 muted@example.com]] [said_given]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{1 1} {}}
+
+test said-of-a-push-before-the-message-is-here \
+    {ids the library does not know yet, of notices a push made: kept, locked or open, and matched when the message comes, by its archive id or its sender's: shown with its words nothing tells of it, by name <Notify> brings the words silently, `nothing` leaves it; the sender's id said once speaks for one message} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        foreach {chat id shown} {a@example.com S1 words b@example.com o2 words c@example.com S3 name d@example.com S4 nothing} {
+            t notify told -acc alice@example.com -chat $chat -ids $id -shown $shown
+        }
+        foreach {n from} {1 a@example.com 2 b@example.com 3 c@example.com 4 d@example.com} { $c conn feed [said_live $n $from] }
+        # (another message, by the id its sender used before)
+        $c conn feed [j message -from b@example.com/x -to alice@example.com -type chat -id o2 {
+            j body -body again
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id S22
+        }]
+        set out [list [said_given] [said_unlocked $K2]]
+        set f [t client alice@example.com]
+        foreach {chat id shown} {a@example.com S6 words b@example.com o7 name} {
+            t notify told -acc alice@example.com -chat $chat -ids $id -shown $shown
+        }
+        closetest_capture
+        foreach {n from} {6 a@example.com 7 b@example.com} { $f conn feed [said_live $n $from] }
+        set ::closetest_wait 0
+        after 200 {set ::closetest_wait 1}
+        vwait ::closetest_wait
+        lappend out [lmap e [closetest_events notify <Notify>] {
+            list [dict get $e -server_id] [dict getdef $e -told ""] [dict get $e -quiet]
+        }]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{{S4 0 -} {S22 0 -}} {{S22 {} 0} {S3 name 1} {S4 {} 0}} {{S7 name 1}}}
+
+# The next process of the locked host, its walk ended empty: its client, and
+# the query it reads the archive again with ("" for none).
+proc said_restart {} {
+    closetest_capture
+    set c [callstate_ready alice@example.com]
+    set q [walktest_query $c]
+    walktest_answer $c $q {}
+    set again [walktest_query $c]
+    list $c [if {$again ne $q} { string cat $again }]
+}
+# Bounds of a query's form, {start end}, as microseconds.
+proc said_span {iq} {
+    set out {}
+    foreach name {start end} {
+        set v ""
+        foreach f [xsearch $iq query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+            if {[xsearch $f -get @var] eq $name} { set v [xsearch $f value -get body] }
+        }
+        lappend out [expr {$v eq "" ? "" : [clock scan [string range $v 0 18] -format %Y-%m-%dT%H:%M:%S -gmt 1]}]
+    }
+    return $out
+}
+
+test said-again-cut-short-is-tried-with-the-next-stream \
+    {the archive's answer to the second reading is an error: the walk's end is told all the same, and the next session of the same process reads again and gives it, once} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        $c destroy
+        lassign [said_restart] c q
+        walktest_refuse $c $q internal-server-error
+        set out [list [said_given] [llength [closetest_events message <CatchupDone>]]]
+        lassign [said_restart] c q
+        walktest_answer $c $q [said_page 1 a@example.com]
+        lappend out [said_given]
+        lassign [said_restart] c q
+        lappend out [said_given] $q
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{} 1 {{S1 1 -}} {} {}}
+
+test said-again-never-answered-and-the-next-session \
+    {the second reading is never answered and a new session comes: it does not begin with the last one's <CatchupDone>, which stops a host a push woke; its own walk ends, reads again and tells one end} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        $c destroy
+        lassign [said_restart] c q
+        set out [list [expr {$q ne ""}] [llength [closetest_events message <CatchupDone>]]]
+        set c [callstate_ready alice@example.com]
+        lappend out [llength [closetest_events message <CatchupDone>]]
+        set q [walktest_query $c]
+        walktest_answer $c $q {}
+        set again [walktest_query $c]
+        lappend out [llength [closetest_events message <CatchupDone>]] [said_given]
+        if {$again ne $q} { walktest_answer $c $again [said_page 1 a@example.com] }
+        lappend out [llength [closetest_events message <CatchupDone>]] [said_given]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {1 0 0 0 {} 1 {{S1 1 -}}}
+
+test said-of-one-given-live-with-no-archive-id-and-met-by-a-walk \
+    {given live with no archive id, met by a later walk of the same process: not given again to the same host, and confirmed by the id it was given with} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] {}
+        $c conn feed [j message -from a@example.com/x -to alice@example.com -type chat -id o1 { j body -body "line 1" }]
+        set c [callstate_ready alice@example.com]
+        set q [walktest_query $c]
+        walktest_answer $c $q [said_page 1 a@example.com]
+        set out [list [llength [said_given]] [expr {[walktest_query $c] ne $q}]]
+        lappend out [t notify told -acc alice@example.com -chat a@example.com -ids o1 -shown words]
+        $c destroy
+        said_restart
+        lappend out [said_given]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {1 0 1 {}}
+
+test said-the-names-of-those-given-are-cut-whole \
+    {one more than twice what the record holds given by a process: it knows as many as the record holds, the newest, by their ids alone; the newest is confirmed, and none of them is asked for again} \
+    {*}$tiers_env -body {
+        set max $::tacky::callinbox::TOLD_MAX
+        set ::tacky::callinbox::TOLD_MAX 3
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        for {set n 1} {$n <= 7} {incr n} { $c conn feed [said_live $n a@example.com] }
+        foreach {name var} {keys CallGivenKeys ids CallGivenIds told CallTold} {
+            set $name [set [info object namespace $c]::$var]
+        }
+        set out [list [llength [said_given]] [dict size $keys] [lsort -unique [dict values $keys]] \
+            [lsort [lmap name [dict keys $ids] { lindex $name 1 }]] \
+            [expr {[lsort [dict keys $keys]] eq [lsort [dict keys [dict get $told given]]]}]]
+        lappend out [t notify told -acc alice@example.com -chat a@example.com -ids o7 -shown words] \
+            [$c CallAgainSpan]
+    } -cleanup "set ::tacky::callinbox::TOLD_MAX \$max\ncatch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {7 3 1 {S5 S6 S7 o5 o6 o7} 1 1 {{} {}}}
+
+test said-a-call-waits-for-the-walk-alone \
+    {the walk is over for a caller who waits for it before what was given is read again} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        $c destroy
+        set over {}
+        lassign [said_restart] c q
+        set walking [set [$c info vars CallWalking]]
+        list [expr {$q ne ""}] $walking [llength [closetest_events message <CatchupDone>]]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {1 0 0}
+
+test said-the-time-is-the-servers \
+    {a message our server held for an hour before it came: the second reading starts before the time the server had it, and ends shortly after it} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [j message -from a@example.com/x -to alice@example.com -type chat -id o1 {
+            j body -body "line 1"
+            j delay -ns urn:xmpp:delay -from example.com -stamp [told_stamp -3600]
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id S1
+        }]
+        $c destroy
+        lassign [said_restart] c q
+        lassign [said_span $q] from to
+        set now [clock seconds]
+        list [expr {$from <= $now - 3600}] [expr {$to < $now - 3000}]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {1 1}
+
+test said-read-elsewhere-before-it-came-here \
+    {the walk's page has the read of a chat after two messages of it, one given by an earlier process and one it brings: neither is given again, now or by the next process; what came after the read is} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        $c destroy
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [set q [walktest_query $c]] [list \
+            S1 [told_stamp -4] [walktest_msg a@example.com/x alice@example.com o1 "line 1"] \
+            S2 [told_stamp -3] [walktest_msg a@example.com/x alice@example.com o2 "line 2"] \
+            S9 [told_stamp -2] [walktest_msg alice@example.com/laptop a@example.com o9 "mine elsewhere"] \
+            S3 [told_stamp -1] [walktest_msg a@example.com/x alice@example.com o3 "line 3"]]
+        set out [list [said_given] [string equal $q [walktest_query $c]]]
+        $c destroy
+        lassign [said_restart] c q
+        walktest_answer $c $q [said_page 1 a@example.com 2 a@example.com 3 a@example.com]
+        lappend out [said_given]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{{S3 0 -}} 1 {{S3 1 -}}}
+
+test said-a-read-point-counts-up-to-its-own-message \
+    {three given and never confirmed, the read point on the second as the next process comes: the third alone is given again} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        foreach n {1 2 3} { $c conn feed [said_live $n a@example.com] }
+        $c destroy
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        readpts_answer $c [readpts_ask $c] [list a@example.com S2 alice@example.com]
+        set q [walktest_query $c]
+        walktest_answer $c $q {}
+        walktest_answer $c [walktest_query $c] [said_page 1 a@example.com 2 a@example.com 3 a@example.com]
+        said_given
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{S3 1 -}}
+
+test said-not-in-the-archive-is-left-to-the-unlock \
+    {a reading that went through without the message: the next process asks no more for it, and the unlock rings} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        foreach {n from} {1 a@example.com 2 b@example.com} { $c conn feed [said_live $n $from] }
+        $c destroy
+        lassign [said_restart] c q
+        walktest_answer $c $q [said_page 2 b@example.com]
+        set out [list [said_given]]
+        t notify told -acc alice@example.com -chat b@example.com -ids S2
+        $c destroy
+        lassign [said_restart] c q
+        lappend out $q [said_unlocked $K2]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {{{S2 1 -}} {} {{S1 {} 0}}}
+
+test said-again-reads-three-pages-before-the-end-is-told \
+    {an archive that goes on: after three pages the walk's end is told, what those pages would have had and did not is asked for no more} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        $c conn feed [said_live 1 a@example.com]
+        $c destroy
+        lassign [said_restart] c q
+        set pages 0
+        while {![llength [closetest_events message <CatchupDone>]] && $pages < 9} {
+            incr pages
+            walktest_answer $c $q [list P$pages [told_stamp 7200] [walktest_msg alice@example.com/x z@example.com p$pages mine]] false
+            set q [walktest_query $c]
+        }
+        $c destroy
+        list $pages [said_given] [lindex [said_restart] 1]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {3 {} {}}
+
+test said-those-past-fifty-wait-for-the-unlock \
+    {sixty never confirmed: fifty are given again, and the ten left out by no later process} \
+    {*}$tiers_env -body {
+        said_open 1
+        set c [callstate_ready alice@example.com]
+        set froms {}
+        for {set n 1} {$n <= 60} {incr n} { lappend froms $n c$n@example.com }
+        foreach {n from} $froms { $c conn feed [said_live $n $from] }
+        $c destroy
+        said_next [said_page {*}$froms]
+        set first [llength [said_given]]
+        [t client alice@example.com] destroy
+        said_next [said_page {*}$froms]
+        list $first [llength [said_given]] [lindex [said_given] 0] [lindex [said_given] end]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {50 50 {S11 1 -} {S60 1 -}}
+
+test said-shown-has-three-words {any other is refused, locked or not, and changes nothing} \
+    {*}$tiers_env -body {
+        said_open 1
+        callstate_ready alice@example.com
+        set out [list [catch {t notify told -acc alice@example.com -chat a@example.com -ids S1 -shown loud} e o] [dict get $o -errorcode]]
+        t storage unlock -mainKey $K2
+        lappend out [catch {t notify told -acc alice@example.com -chat a@example.com -ids S1 -shown loud} e o] [dict get $o -errorcode]
+    } -cleanup "catch {t notify confirms -value 0}\n[dict get $tiers_env -cleanup]" \
+    -result {1 {TACKY NOTIFY ARGS} 1 {TACKY NOTIFY ARGS}}
+
 
 test hints-whom-we-wrote-to-outlives-the-call-tiers-client \
     {we wrote to a stranger from another device, by a live carbon or on the walk's page; the call tier's process is killed and a new client tells of the answer, as the unlock's full tier files it with no <Blocked>} \
@@ -4511,13 +4954,13 @@ test kill-no-cursor-past-a-message-held-for-its-senders-list \
         killtest_wait 150
         walktest_run_complete $a
         killtest_wait 300
-        mock_rename ::tacky_omemo holdsUnlisted holdsUnlisted.real
-        mock_proc ::tacky_omemo holdsUnlisted {} { return 1 }
+        mock_rename ::tacky_omemo_incoming holdsUnlisted holdsUnlisted.real
+        mock_proc ::tacky_omemo_incoming holdsUnlisted {} { return 1 }
         $a conn feed [killtest_live 1 s1]
         killtest_wait 400
         set out [lindex [walktest_cursor alice@example.com] 0]
-        mock_rename ::tacky_omemo holdsUnlisted {}
-        mock_rename ::tacky_omemo holdsUnlisted.real holdsUnlisted
+        mock_rename ::tacky_omemo_incoming holdsUnlisted {}
+        mock_rename ::tacky_omemo_incoming holdsUnlisted.real holdsUnlisted
         $a conn feed [killtest_live 2 s2]
         killtest_wait 400
         lappend out [lindex [walktest_cursor alice@example.com] 0]

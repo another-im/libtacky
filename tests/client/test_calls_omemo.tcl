@@ -1040,7 +1040,7 @@ test calls-omemo-direct-start-proceed-then-accept-before-the-ack {the same devic
 test calls-omemo-no-direct-start-before-the-identity-is-loaded {with OMEMO here and its identity not loaded, nothing says which devices are verified: no direct start} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
-        foreach v [c.omemo info vars] { if {[string match *::Keys $v]} { set k $v } }
+        foreach v [c.omemo.identity info vars] { if {[string match *::Keys $v]} { set k $v } }
         set save [set $k]
         set out [list [c.calls DirectForbidden $::test::callsomemo::ROMEO]]
         set $k ""
@@ -1054,7 +1054,7 @@ test calls-omemo-no-direct-start-by-the-stored-record {the record is the account
         ::test::callsomemo::up
         set first [c.calls DirectForbidden $::test::callsomemo::ROMEO]
         c.calls NoteSealed $::test::callsomemo::ROMEO
-        foreach v [c.calls info vars] { if {[string match *::SealedPeers $v]} { set $v {} } }
+        foreach v [c.calls.fingerprints info vars] { if {[string match *::SealedPeers $v]} { set $v {} } }
         set stored [c.calls DirectForbidden $::test::callsomemo::RFULL]
         list $first [string match "*sealed before" $stored]
     } -result {{} 1}
@@ -1544,6 +1544,27 @@ test calls-sas-commitment-caller-backend-without-certificates {a backend that ma
         set sid [c.calls start -to $::test::callsomemo::ROMEO]
         ::test::callsomemo::sentSas propose commit
     } -result {}
+
+test calls-sas-commitment-that-does-not-read-is-none {a proceed whose nonce or fingerprint is not one, a propose whose commitment is no hash, a backend that fails to make the certificate: the older SAS, the call going on} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set out {}
+        foreach {nB fp} [list notanonce $::test::callsomemo::FPB [string repeat b 64] AA:BB] {
+            set sid [::test::callsomemo::juliet_calls_bound $nB $fp]
+            lappend out [xsearch [::test::callsomemo::jingleSent session-initiate] reveal -ns $::test::callsomemo::NS_SAS -get node] \
+                [dict get [calls_state] $sid sas_committed]
+            c.calls hangup -sid $sid
+        }
+        c conn clear
+        c conn feed [::test::callsomemo::jmiSas propose tk-sasn commit nothex]
+        c.calls accept -sid tk-sasn
+        lappend out [::test::callsomemo::sentSas proceed nonce] [dict get [calls_state] tk-sasn state]
+        c.calls hangup -sid tk-sasn
+        c conn clear
+        mockrtc::fail generate-certificate "no entropy"
+        set sid [c.calls start -to $::test::callsomemo::ROMEO]
+        lappend out [::test::callsomemo::sentSas propose commit] [dict get [calls_state] $sid state]
+    } -result {{} 0 {} 0 {} proceeded {} proposed}
 
 # Romeo rings juliet with a commitment to nonce $nA and fingerprint $fpA;
 # she accepts with certificates made ahead ($mine).

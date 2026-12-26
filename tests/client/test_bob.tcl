@@ -1,5 +1,5 @@
-# ::tacky::bob::* (tacky/xmpp/bob.tcl): the XEP-0231 primitives an entity's
-# bob module (tacky/xmpp/modules/bob.tcl) is built over -- cid, valid, check,
+# ::tacky::bob::* (tacky/xmpp/base/bob-element.tcl): the XEP-0231 primitives an entity's
+# bob module (tacky/xmpp/base/bob.tcl) is built over -- cid, valid, check,
 # data, the served store and answer -- against the package alone, no client.
 package require tcltest
 namespace import ::tcltest::*

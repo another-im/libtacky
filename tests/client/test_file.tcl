@@ -1133,7 +1133,7 @@ test file-thumbnail-cap-drops-oldest {over the cap, the least recently used thum
             $store commit [list [::tacky::core::storage::op_module_put_text $accId thumbnail_meta $hash "10 $stamp"]]
         }
         # Re-read the index with those stamps; then a is used, so b is oldest.
-        set [$::_client file info vars ThumbLoaded] 0
+        set [$::_client.file.drawnthumbs info vars ThumbLoaded] 0
         $::_client file get_thumbnail -url https://h/cap/a
         $::_client file set_thumbnail -url https://h/cap/d -data dddddddddd
         lmap name {a b c d} {
@@ -1616,7 +1616,7 @@ test file-autofetch-foreign-manual-not-gated {a download without -auto ignores t
     } -result {idle active}
 
 # The final audit of 2026-10-27, M5: with foreign hosts on, a contact's
-# share is fetched from anywhere on the public internet only (transfer.tcl
+# share is fetched from anywhere on the public internet only (httptransfer.tcl
 # -public: https, no address of this machine or the LAN); our own server's
 # keeps the plain dial (it may be on the LAN or this machine); a tap is never
 # gated.
@@ -1732,7 +1732,7 @@ test file-download-plain-on-the-fly {a plain (non-OMEMO) download is plaintext o
 
 proc keep_decrypted {v} { tacky setting set -key keep_attachments_decrypted -value $v }
 
-# The at-rest walk runs in steps on the event loop (file.tcl SweepStep):
+# The at-rest walk runs in steps on the event loop (sweep.tcl SweepStep):
 # let the clients' walks finish.
 proc drain_sweeps {args} {
     for {set i 0} {$i < 10000} {incr i} {
@@ -3473,7 +3473,7 @@ test sfs-unreadable-share-takes-a-later-source {a <sources/> attached later fill
 
 # --- XEP-0448 aes-256-cbc-pkcs7 (Kaidan, QXmpp), since 1.2.5 ------------------
 #
-# The source becomes an aescbc:// url of ours (file.tcl aescbc_parse): the
+# The source becomes an aescbc:// url of ours (urls.tcl aescbc_parse): the
 # https source and hex(iv) || hex(key) in the fragment. Kaidan 0.16 sends a
 # 32-byte iv where XEP-0448 says 128 bits; its first 16 bytes are the iv.
 
@@ -3777,7 +3777,7 @@ test sfs-encrypted-share-nodes-round-trip {the envelope's share names the key, t
         set aes [aesgcm_url https://up.example/GET/pic.png $::sfs_iv $::sfs_key]
         set share [dict create url $aes path "" type image name pic.png size 1234 \
             mime image/png thumb $thumb_uri thumb_width 160 thumb_height 90 kind "" duration 0]
-        set nodes [$::_client message EncryptedShareNodes $share]
+        set nodes [$::_client message shares sealed $share]
         set m [j message -from me@example.com { j body -body $aes; foreach n $nodes { j #as-is $n } }]
         set enc [lindex [xsearch $m file-sharing sources encrypted -ns urn:xmpp:esfs:0] 0]
         set back [lindex [ExtractAttachments $m $aes] 0]
@@ -3790,7 +3790,7 @@ test sfs-encrypted-share-nodes-round-trip {the envelope's share names the key, t
 
 test sfs-encrypted-share-nodes-need-a-key {a plain https url has no key to carry and yields no envelope nodes} \
     {*}$file_env -body {
-        $::_client message EncryptedShareNodes [dict create url https://up.example/GET/pic.png \
+        $::_client message shares sealed [dict create url https://up.example/GET/pic.png \
             path "" type image name pic.png size 1 mime image/png thumb "" thumb_width 0 thumb_height 0 kind "" duration 0]
     } -result {}
 
@@ -3832,7 +3832,7 @@ test sfs-encrypted-share-nodes-carry-a-data-thumbnail {the share inside the enve
         set aes [aesgcm_url https://up.example/GET/pic.png $::sfs_iv $::sfs_key]
         set share [dict create url $aes path "" type image name pic.png size 1234 \
             mime image/png thumb $thumb_uri thumb_width 160 thumb_height 90 kind "" duration 0]
-        set nodes [$::_client message EncryptedShareNodes $share]
+        set nodes [$::_client message shares sealed $share]
         set fs [lindex $nodes 0]
         # Without the XEP-0231 bytes (a reader that skips them, or loses
         # them) the inline one is what is drawn.
@@ -3950,7 +3950,7 @@ test sfs-encrypted-share-names-the-png-first {inside the envelope the host PNG c
         set share [dict create url $aes path "" type image name pic.png size 1234 \
             mime image/png thumb data:image/jpeg\;base64,$big thumb_width 160 thumb_height 90 \
             kind "" duration 0 thumb_png $::dino_thumb]
-        set nodes [$::_client message EncryptedShareNodes $share]
+        set nodes [$::_client message shares sealed $share]
         set fs [lindex $nodes 0]
         set m [j message -from me@example.com { j body -body $aes; j #as-is $fs }]
         set back [lindex [ExtractAttachments $m $aes] 0]
@@ -3996,17 +3996,17 @@ test message-sendfile-keeps-the-png-off-the-host-view {send_file -thumb-png is k
 #
 # Before 2026-09-28 neither `kind` nor `duration` reached the stanza, so a
 # voice note from us arrived at another client as a bare audio file, and a
-# clip from anyone had no length to draw. Now `SfsNode` writes the length
+# clip from anyone had no length to draw. Now the share (shares.tcl `sfs`) writes the length
 # and `MergeMediaKind` reads it back, with the kind from the disposition.
 
 test file-sfs-writes-length {a share with a duration carries <length/> in milliseconds, and a note is inline} {*}$file_env -body {
-    set node [$::_client message SfsNode [dict create url https://dl.example/GET/v.ogg \
+    set node [$::_client message shares sfs [dict create url https://dl.example/GET/v.ogg \
         name v.ogg mime audio/ogg size 10 kind voice duration 2300]]
     list [xsearch $node -get @disposition] [xsearch $node file length -get body]
 } -result {inline 2300}
 
 test file-sfs-no-length-without-duration {a share without a duration writes no <length/>} {*}$file_env -body {
-    set node [$::_client message SfsNode [dict create url https://dl.example/GET/doc.pdf \
+    set node [$::_client message shares sfs [dict create url https://dl.example/GET/doc.pdf \
         name doc.pdf mime application/pdf size 10]]
     list [xsearch $node -get @disposition] [llength [xsearch $node file length]]
 } -result {attachment 0}
@@ -4049,14 +4049,14 @@ test file-sfs-reads-length-and-note-kinds {an inbound inline SFS share: audio is
     }
 } -result {{v.ogg voice 2300} {v.mp4 video_note 4100} {film.mp4 {} 90000}}
 
-# Beside a legacy ciphertext the share is SIMS (LegacySimsNode), which has
+# Beside a legacy ciphertext the share is SIMS (shares.tcl simsBare), which has
 # no disposition: our reader takes a sourceless SIMS with a <length/> as a
 # note. So only a note may carry one there -- a plain clip or song sent
 # with its length (the hosts measure every video's) came back to our own
 # readers as a video note or a voice note.
 proc legacy_sims_back {share} {
     set aes [aesgcm_url https://up.example/GET/[dict get $share name] $::sfs_iv $::sfs_key]
-    set node [$::_client message LegacySimsNode [dict replace $share url $aes]]
+    set node [$::_client message shares simsBare [dict replace $share url $aes]]
     set m [j message -from bob@example.com -type chat { j body -body $aes; j #as-is $node }]
     set att [lindex [ExtractSimsAttachments $m $aes] 0]
     list [llength [xsearch $node media-sharing file length]] [dict get $att kind] [dict get $att duration]
@@ -4218,8 +4218,8 @@ test file-share-nodes-carry-the-animation-hint {SfsNode (in the clear, the OMEMO
         set a [dict create url https://dl.example/GET/g.mp4 name g.mp4 mime video/mp4 size 9 kind animation]
         set v [dict replace $a kind ""]
         lmap share [list $a $v] {
-            list [llength [xsearch [$::_client message SfsNode $share] file animation -ns https://ns.another.im/animation/0]] \
-                [llength [xsearch [$::_client message LegacySimsNode $share] media-sharing file animation -ns https://ns.another.im/animation/0]]
+            list [llength [xsearch [$::_client message shares sfs $share] file animation -ns https://ns.another.im/animation/0]] \
+                [llength [xsearch [$::_client message shares simsBare $share] media-sharing file animation -ns https://ns.another.im/animation/0]]
         }
     } -result {{1 1} {0 0}}
 
@@ -4400,7 +4400,7 @@ test file-download-checks-the-advertised-hash {a download whose bytes do not has
     list [dict get $bad -state]/[dict get $bad -error] $badKept [dict get $good -state]
 } -result {{failed/hash mismatch} 0 done}
 
-# What a forward tells of a file (issue #131, message.tcl WithShareHash).
+# What a forward tells of a file (issue #131, shares.tcl withHash).
 test file-forward-hashes {the hashes told of a file forwarded: before a download the share's own sender's, sha-1 too, less a function named twice, an unknown one and one of the wrong length; none that a download did not match, until one does; once here the SHA-256 of the plaintext, sealed at rest or not, leaving no plaintext behind} \
     {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
     lassign [image_share] png ct url
@@ -4492,7 +4492,7 @@ test file-forward-hash-of-an-older-file-is-read-once {a file kept before its has
             [fh_counted { $::_client file ForwardHashes $url "" $path }] \
             [expr {$row eq [$::_client file AttachKeyRow $hash] && ($path ne "" || [up_readb $full] eq $before)}]
     }
-    lappend out [set [$::_client file info vars ScratchDir]]
+    lappend out [set [$::_client.file.reading info vars ScratchDir]]
 } -result {1 0 1 1 0 1 1 0 1 1 0 1 {}}
 
 # Attachment.verified: the <Update>, `file describe` and `message media`
@@ -4713,7 +4713,7 @@ test file-log-url-shows-scheme-and-host-only {a URL in a log line is its scheme,
 } -result {https://tg.example.org:5444/… https://up.example.org/… https://h.example https://h.example/… mxc://matrix.org/… <url> <url>}
 
 # One redaction serves the log lines, the traces and the stanza dumps
-# (log_redact, jlog.tcl), so it ends where the URL does in each of them: in
+# (log_redact, log.tcl), so it ends where the URL does in each of them: in
 # XML text and attributes, a JSON string, a Tcl list. The text after the URL
 # is kept, and a URL already redacted is not redacted again.
 test file-log-redact-ends-with-the-url {the fragment is cut at the end of the URL in XML, JSON and a list, and redacting twice changes nothing} -body {
@@ -5620,10 +5620,174 @@ test file-sims-and-sfs-size-is-a-byte-count {a SIMS or SFS <size/> of -1, 2^64 o
     set out
 } -result {{} {} {} {} {} {} 0 0 9223372036854775807 9223372036854775807 42 42}
 
+# --- branches no suite entered (the coverage of 2026-12-25) ----------------
+
+# What `file CMD ...` raises, "" for nothing.
+proc file_error {args} {
+    if {[catch {$::_client file {*}$args} e]} { return $e }
+    return ""
+}
+proc put_file {path bytes} {
+    file mkdir [file dirname $path]
+    set fh [open $path wb]; puts -nonewline $fh $bytes; close $fh
+    return $path
+}
+
+test file-a-direct-files-url-is-never-fetched {a p2p: url with no file here fails its download in words, at once; one whose file is here is served, and -auto fetches neither} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set none p2p:[string repeat ab 32]/none.txt
+        set here p2p:[string repeat cd 32]/here.txt
+        put_file [$::_client file AttachPath $here] words
+        set out {}
+        foreach u [list $none $here] {
+            foreach auto {0 1} {
+                set ::_done {}
+                $::_client file download -url $u -auto $auto -from bob@example.com \
+                    -command {apply {{p} {lappend ::_done [file tail $p]}}} \
+                    -onerror {apply {{e} {lappend ::_done $e}}}
+                lappend out [lindex $::_done 0]
+            }
+        }
+        lappend out [file_error describe -url $none] [dict get [$::_client file describe -url $none] downloaded]
+        string map [list [$::_client file UrlHash $here] HASH] $out
+    } -result {{not received on this device} {not received on this device} HASH.txt HASH.txt {} 0}
+
+test file-a-waiter-that-fails-keeps-no-other-waiting {a download's -command that raises is logged, and the next waiter still hears of the file} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set url https://up.test.example.com/x/two.txt
+        set id [$::_client file NewTransfer download $url]
+        set ::_done {}
+        $::_client file AddWaiter $id {error "no such window"} ""
+        $::_client file AddWaiter $id {lappend ::_done} ""
+        set full [put_file [$::_client file AttachPath $url] words]
+        $::_client file Finish $id $full
+        list [expr {$::_done eq [list $full]}] [$::_client file live_count]
+    } -result {1 0}
+
+test file-our-own-file-by-its-path {describe, plain_copy, read, PlainSize and export take a file of ours by its path as it lies, and prefer it to the url beside it} \
+    {*}$file_env -body {
+        set mine [put_file [file join $::_upcache mine.txt] "my words"]
+        set url https://up.test.example.com/x/other.txt
+        put_file [$::_client file AttachPath $url] "other words"
+        set to [file join $::_upcache saved.txt]
+        set d [$::_client file describe -url $url -path $mine]
+        $::_client file export -url $url -path $mine -to $to
+        set a [list [dict get $d downloaded] [dict get $d verified] [expr {[dict get $d localpath] eq $mine}] \
+            [expr {[$::_client file plain_copy -url $url -path $mine] eq $mine}] \
+            [$::_client file read -url $url -path $mine] [$::_client file PlainSize $url $mine] [up_readb $to]]
+        # The path gone, the url's copy answers.
+        file delete $mine
+        $::_client file export -url $url -path $mine -to $to
+        lappend a [$::_client file read -url $url -path $mine] [$::_client file PlainSize $url $mine] [up_readb $to] \
+            [$::_client file PlainSize https://up.test.example.com/x/none.txt ""] \
+            [$::_client file PlainSize data:text/plain,x ""] \
+            [file_error export -url $url] [file_error export -url https://up.test.example.com/none -to $to] \
+            [file_error plain_copy -url https://up.test.example.com/none]
+    } -result {1 1 1 1 {my words} 8 {my words} {other words} 11 {other words} -1 -1 {file export: -to is required} {file is not on disk} {file is not on disk}}
+
+test file-read-cache-bounds {the read cache drops the file read longest ago past its count and past its bytes, and a file larger than all of it is read and not kept} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        unset -nocomplain plain link
+        set names {a b c}
+        foreach n $names {
+            set plain($n) [string repeat $n 100]
+            set enc [::tacky::omemo::media_encrypt $plain($n)]
+            set link($n) [aesgcm_url https://up.test.example.com/s/$n.bin [dict get $enc iv] [dict get $enc key]]
+            land $link($n) [dict get $enc ct]
+        }
+        set held {{} {
+            lmap h [$::_client file ReadOrderList] {
+                lindex $::names [lsearch -exact $::hashes $h]
+            }
+        }}
+        set ::names $names
+        set ::hashes [lmap n $names { $::_client file UrlHash $link($n) }]
+        set keepC $::tacky_file::FILE_READ_CACHE_COUNT
+        set keepB $::tacky_file::FILE_READ_CACHE_BYTES
+        set out {}
+        try {
+            set ::tacky_file::FILE_READ_CACHE_COUNT 2
+            foreach n {a b a c} { $::_client file read -url $link($n) }
+            lappend out [apply $held]
+            set ::tacky_file::FILE_READ_CACHE_COUNT 32
+            set ::tacky_file::FILE_READ_CACHE_BYTES 250
+            $::_client file read -url $link(b)
+            lappend out [apply $held]
+            set ::tacky_file::FILE_READ_CACHE_BYTES 50
+            $::_client file ReadCacheClear
+            lappend out [expr {[$::_client file read -url $link(a)] eq $plain(a)}] [apply $held]
+        } finally {
+            set ::tacky_file::FILE_READ_CACHE_COUNT $keepC
+            set ::tacky_file::FILE_READ_CACHE_BYTES $keepB
+            unset plain link
+        }
+        set out
+    } -result {{a c} {c b} 1 {}}
+
+test file-cbc-file-sealed-again-when-the-mode-goes-back {an aes-256-cbc file kept decrypted is sealed under a key of its own once the mode is on the fly again; one whose bytes no longer match its share's hash is no plaintext we know, and is left} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set out {}
+        foreach spoil {0 1} {
+            keep_decrypted 1
+            lassign [kaidan_cbc_share $::png8 [tacky::crypto::random 32] [tacky::crypto::random 32]] m ct url
+            lassign [kaidan_land $m $ct] p ev
+            set u [dict get [lindex [dict get $p attachments] 0] url]
+            set full [$::_client file AttachPath $u]
+            if {$spoil} { put_file $full "something else" }
+            set was [up_readb $full]
+            keep_decrypted 0
+            drain_sweeps $::_client
+            set d [$::_client file describe -url $u]
+            lappend out enc=[dict get $d encrypted] same=[expr {[up_readb $full] eq $was}] \
+                read=[expr {[$::_client file read -url $u] eq $was}]
+        }
+        set out
+    } -result {enc=1 same=0 read=1 enc=0 same=1 read=1}
+
+test file-a-sealed-file-its-row-does-not-open-stays {keeping decrypted, a file sealed under a row that is not its url's and does not open it is an error to read, its row and its bytes left as they are} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [image_share odd.png] png ct url
+        set full [put_file [$::_client file AttachPath $url] "sealed by nobody we know"]
+        set hash [$::_client file UrlHash $url]
+        $::_client file StoreAttachKey $hash [string repeat i 12] [string repeat k 32]
+        keep_decrypted 1
+        drain_sweeps $::_client
+        list [expr {[file_error describe -url $url] ne ""}] [up_readb $full] \
+            [$::_client file AttachKeyRow $hash]
+    } -result {1 {sealed by nobody we know} {iiiiiiiiiiii kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk}}
+
+test file-trusted-senders-are-bounded {past SENDERS_MAX trusted senders one more is an error, and one another device adds is not taken; a sender untrusted elsewhere who is not here changes nothing} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set saved $::tacky_file::SENDERS_MAX
+        set ::tacky_file::SENDERS_MAX 2
+        try {
+            $::_client file trust_sender -jid a@example.com
+            $::_client file trust_sender -jid b@example.com
+            set e [file_error trust_sender -jid c@example.com]
+            set list [$::_client file TrustedSenders]
+            list $e [lindex [$::_client file SendersTake $list sender/d@example.com {del 0 value {{}}}] 1] \
+                [lindex [$::_client file SendersTake $list sender/d@example.com {del 1 value {}}] 1] \
+                [lindex [$::_client file SendersTake $list sender/a@example.com {del 1 value {}}] 0] \
+                [string match "*too long" [file_error trust_sender -room r@muc.example.com \
+                    -occupant_id [string repeat x 200]]]
+        } finally { set ::tacky_file::SENDERS_MAX $saved }
+    } -result {{file trust_sender: at most 2 trusted senders} 0 0 {{jid b@example.com}} 1}
+
+test file-hash-records-are-bounded {a url named by many senders keeps the first sixteen's hashes; what is no pair of a function and a value is left out} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set url https://up.test.example.com/x/many.bin
+        for {set i 0} {$i < 20} {incr i} {
+            $::_client file ExpectHashes -url $url -from u$i@example.com \
+                -hashes [list [list sha-256 v$i] {lonely} {SHA-512 " w "}]
+        }
+        set recs [$::_client file HashRecords $url]
+        list [dict size $recs] [dict get $recs u0@example.com] [dict exists $recs u16@example.com]
+    } -result {16 {{sha-256 v0} {sha-512 w}} 0}
+
 # --- a seal cut short -------------------------------------------------------
 
 # An encrypted Matrix file's {url plaintext}: the url carries no at-rest key,
-# so the file is sealed under one of its own (KeepMtproto).
+# so the file is sealed under one of its own (KeepOpened).
 proc seal_share {name} {
     set key [string repeat K 32]
     set iv [string repeat I 16]
@@ -5708,6 +5872,170 @@ test file-url-hash-is-the-sha-1-of-its-utf-8 {the hash a file is kept under is t
         ""
     } { attachment_url_hash [subst -nocommands -novariables $u] }
 } -result {50dc946e86b05267b39be4a3a022b0bed9d052d3 427d51d2036f6f1a6179b80d06864a7c21ab2b64 73d03c052e1515e8368ed807ac6c8d980e62aad8 8124a18a527b0a1f3210cc5a831b20289e84205c da39a3ee5e6b4b0d3255bfef95601890afd80709}
+
+test file-a-plain-copy-with-no-owner-to-judge-it-is-sealed {a picture of a Matrix or a Telegram chat kept decrypted is sealed once files are to lie sealed, also where the module that could say it is the plaintext is not there; and reads as before} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set out {}
+        foreach {owner url} [list matrix mxc://test.example.com/pic#[string repeat ab 80] mtproto mtproto:1/2/pic.png] {
+            keep_decrypted 1
+            set full [put_file [$::_client file AttachPath $url] "a readable picture"]
+            $::_client ask forget $owner
+            keep_decrypted 0
+            set got [$::_client file read -url $url]
+            lappend out [expr {[string first readable [up_readb $full]] < 0 ? "sealed" : "readable"}] $got
+        }
+        set out
+    } -result {sealed {a readable picture} sealed {a readable picture}}
+
+# --- what a download that lands badly says ------------------------------------
+
+proc land_owned {url answer} {
+    list owner [$::_client ask of fileSource $url] answer $answer
+}
+
+# The download of $kind's file landed, its .part holding what $bad makes of
+# it: `bytes` (they do not open), `hash` (another file's hash was advertised)
+# or `disk` (a directory stands where the file goes). Answers {state words
+# what is left}, a cause after the words' first part as `*`. A sealed copy
+# left with its key (.seal.part, key) is put in place at the next access.
+proc land_badly {kind bad mode} {
+    set key [string repeat K 32]
+    set host https://up.test.example.com/$kind-$bad$mode
+    set words "words of a file, sixteen and more"
+    set bytes $words
+    set fields {}
+    switch -- $kind {
+        https { set url $host/a.png }
+        aesgcm {
+            set enc [::tacky::omemo::media_encrypt $words]
+            set url [aesgcm_url $host/a.png [dict get $enc iv] [dict get $enc key]]
+            set bytes [dict get $enc ct]
+            set fields [list mediakey [dict get $enc key] mediaiv [dict get $enc iv]]
+        }
+        aescbc {
+            set iv [string repeat I 16]
+            set url [aescbc_url $host/a.png $iv $key]
+            set bytes [::tacky::crypto::aes_cbc_encrypt $key $iv $words]
+            set fields [list cbckey $key cbciv $iv]
+        }
+        mtproto  { set url mtproto:$kind$bad$mode; set fields [land_owned $url {}] }
+        secret   { set url mtproto:$kind$bad$mode; set fields [land_owned $url {opens 1 key k iv i size 9}] }
+        mxc      { set url mxc://test.example.com/$kind$bad$mode; set fields [land_owned $url {asis 1}] }
+        mxckeyed { set url mxc://test.example.com/$kind$bad$mode; set fields [land_owned $url {opens 1 key k iv i sha256 s}] }
+    }
+    set of [if {$bad eq "hash"} {string cat "another file"} else {string cat $words}]
+    $::_client file ExpectHashes -url $url -from bob@example.com -hashes \
+        [list [list sha-256 [binary encode base64 [hash_digest sha-256 $of]]]]
+    set ::land_opens [expr {$bad ne "bytes"}]
+    if {$bad eq "bytes"} { set bytes [string range $bytes 0 end-1] }
+    set full [$::_client file AttachPath $url]
+    file mkdir [file dirname $full]
+    if {$bad eq "disk"} {
+        foreach part {part plain plain.part seal.part tmp} {
+            put_file [file join $full [file tail $full].$part in-the-way] x
+        }
+    }
+    put_file $full.part $bytes
+    set id [$::_client file NewTransfer download $url]
+    $::_client file SetTransfer $id from bob@example.com
+    $::_client file SetTransfer $id tmpfile $full.part
+    foreach {k v} $fields { $::_client file SetTransfer $id $k $v }
+    $::_client file OnDownloaded $id $full t1 {status ok code 200}
+    lassign [af_last] state why
+    set left [lmap f [glob -nocomplain -directory [file dirname $full] [file tail $full]*] {
+        if {$f eq $full && $bad eq "disk"} continue
+        string range [file tail $f] [string length [file tail $full]] end
+    }]
+    if {[$::_client file AttachKeyRow [$::_client file UrlHash $url]] ne ""} { lappend left key }
+    file delete -force -- $full
+    list $state [regsub {^(at rest|decrypt|read): .*} $why {\1: *}] $left
+}
+
+test file-words-of-a-download-that-lands-badly {each kind of file whose bytes do not open, whose advertised hash is another's, or that cannot be put to rest, in both modes at rest: its state, its words, and what is left of it} \
+    -constraints mtprotoBuilt {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set out {}
+        foreach m {matrix mtproto} {
+            mock_rename ::tacky_$m OpenFile OpenFile.real
+            mock_proc ::tacky_$m OpenFile {part args} {
+                if {!$::land_opens} { error "not its key" }
+                read_file $part
+            }
+        }
+        try {
+            foreach mode {0 1} {
+                keep_decrypted $mode
+                foreach kind {https aesgcm aescbc mtproto secret mxc mxckeyed} {
+                    foreach bad {bytes hash disk} {
+                        # Written decrypted under a name of its own, which
+                        # nothing here can stand in the way of.
+                        if {$mode && $bad eq "disk" && $kind ni {https aesgcm mxc}} continue
+                        lassign [land_badly $kind $bad $mode] state why left
+                        dict lappend out "$kind $bad" [string trim "$state $why $left"]
+                    }
+                }
+            }
+        } finally {
+            foreach m {matrix mtproto} {
+                mock_rename ::tacky_$m OpenFile {}
+                mock_rename ::tacky_$m OpenFile.real OpenFile
+            }
+        }
+        join [lmap {k v} $out { string cat "$k: " [join [lsort -unique $v] " | "] }] \n
+    } -result [join {
+        {https bytes: failed hash mismatch}
+        {https hash: failed hash mismatch}
+        {https disk: failed at rest: *}
+        {aesgcm bytes: failed decrypt: *}
+        {aesgcm hash: failed hash mismatch}
+        {aesgcm disk: failed at rest: *}
+        {aescbc bytes: failed decrypt: *}
+        {aescbc hash: failed hash mismatch}
+        {aescbc disk: failed at rest: * .seal.part key}
+        {mtproto bytes: done  {} | done  {} key}
+        {mtproto hash: done  {} | done  {} key}
+        {mtproto disk: failed at rest: * .seal.part key}
+        {secret bytes: failed decrypt: *}
+        {secret hash: done  {} | done  {} key}
+        {secret disk: failed decrypt: * .seal.part key}
+        {mxc bytes: done  {}}
+        {mxc hash: done  {}}
+        {mxc disk: failed at rest: *}
+        {mxckeyed bytes: failed decrypt: *}
+        {mxckeyed hash: done  {} | done  {} key}
+        {mxckeyed disk: failed decrypt: * .seal.part key}
+    } \n]
+
+# --- what a url is ------------------------------------------------------------
+
+# Each row: the url, its kind, and the questions of old that say yes to it.
+test file-url-kinds {the kind of a file's url goes by its scheme, in any letter case, and every question asked of a url (is it OMEMO's, one we fetch, one kept on disk ...) answers by it; what is no file's url has none} -body {
+    set asks {aesgcm aescbc media_key remote_attachment mxc megolm_https p2p cached_attachment}
+    lmap {url want yes} {
+        https://h/a.png          https   {remote_attachment cached_attachment}
+        HTTP://h/a.png           https   {remote_attachment cached_attachment}
+        AESGCM://h/a.png#00      aesgcm  {aesgcm media_key remote_attachment cached_attachment}
+        aescbc://h/a.png#00      aescbc  {aescbc media_key remote_attachment cached_attachment}
+        mxc://h/a                mxc     {remote_attachment mxc cached_attachment}
+        Megolm+https://h/a#00    mxc     {remote_attachment mxc megolm_https cached_attachment}
+        mtproto:1:2              mtproto cached_attachment
+        P2P:00/a.png             p2p     {p2p cached_attachment}
+        https:/h/a               {}      {}
+        https                    {}      {}
+        aesgcm:h                 {}      {}
+        " https://h/a"           {}      {}
+        file:///etc/passwd       {}      {}
+        data:image/png,x         {}      {}
+        //h/share                {}      {}
+        ://h                     {}      {}
+        /home/a.png              {}      {}
+        ftp://h/a                {}      {}
+        {}                       {}      {}
+    } {
+        set got [lmap q $asks { if {![is_${q}_url $url]} continue; set q }]
+        if {[file_url_kind $url] eq $want && $got eq $yes} continue
+        list $url [file_url_kind $url] $got
+    }
+} -result {}
 
 # --- an opened file that never reached its place ------------------------------
 

@@ -448,7 +448,7 @@ test messagestore-upgrade-a-1.2-unread-index-gains-transferred-from {a store who
         $db eval {UPDATE chat_message SET transferred_from = 777 WHERE timestamp = 20}
         list [expr {[string first transferred_from [$db onecolumn {SELECT sql FROM sqlite_master
                         WHERE type = 'index' AND name = 'chat_message_unread'}]] >= 0}] \
-            [up_ms unreadCount alice@example.com] [dict get [up_ms unreadCounts] alice@example.com]
+            [up_ms unreadCount alice@example.com] [dict get [up_ms unreadTallies] alice@example.com unread]
     } -result {1 1 1}
 
 

@@ -1,5 +1,5 @@
 # The call tier of tacky_client and tacky_calls (the two-tier store of
-# 2026-10-20; calls.tcl's header, "The call tier", and modules/client.tcl's
+# 2026-10-20; calls.tcl's header, "The call tier", and client/client.tcl's
 # CALL_MODULES): a client built with -tier call over mock_conn carries the
 # modules a call needs and nothing that reads the account's own store, signs
 # in and says who it is, and takes a call end to end with no OMEMO, no
@@ -13,9 +13,9 @@ package require tacky::mockrtc
 # The owner a call-tier client hands its call records to (tacky_type
 # NoteCallRecord); everything else it asks of its owner (the audio
 # preferences a call's media is attached with) goes to the fixture's.
-proc ::calltier_owner {args} {
+proc ::tier_owner {args} {
     if {[lindex $args 0] eq "NoteCallRecord"} {
-        lappend ::calltier_records [lrange $args 1 end]
+        lappend ::tier_records [lrange $args 1 end]
         return
     }
     ::tacky {*}$args
@@ -24,9 +24,9 @@ proc ::calltier_owner {args} {
 set tier_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
-    -tier call -owner ::calltier_owner
+    -tier call -owner ::tier_owner
 } -bound-jid user@test.example.com/res -extra-setup {
-    set ::calltier_records {}
+    set ::tier_records {}
     mockrtc::reset
 }]
 
@@ -158,7 +158,7 @@ proc tier_delayed_propose {sid from by age} {
 
 # The records the owner was handed, as {acc chat state reason}.
 proc tier_records {} {
-    lmap r $::calltier_records {
+    lmap r $::tier_records {
         lassign $r acc chat call
         list $acc $chat [dict get $call state] [dict get $call reason]
     }
@@ -166,7 +166,7 @@ proc tier_records {} {
 
 # -- What the client is built with --
 
-test calltier-client-carries-the-call-modules-alone {a call-tier client installs caps, presence, extdisco, calls and disco, mam for its archive walk (which keeps nothing), push for the device's targets, and nothing that reads the account's store} \
+test tier-client-carries-the-call-modules-alone {a call-tier client installs caps, presence, extdisco, calls and disco, mam for its archive walk (which keeps nothing), push for the device's targets, and nothing that reads the account's store} \
     {*}$tier_env -body {
         set installed [lsort [lmap m {pubsub caps message mam roster presence muc
                 extdisco calls groupcall omemo file jinglefile disco notify push} {
@@ -176,22 +176,22 @@ test calltier-client-carries-the-call-modules-alone {a call-tier client installs
         list [c tier] $installed [c has calls] [c has message] [c has omemo]
     } -result {call {calls caps disco extdisco mam presence push} 1 0 0}
 
-test calltier-full-client-has-everything {a client built without -tier is full and has every module} \
+test tier-full-client-has-everything {a client built without -tier is full and has every module} \
     {*}$full_env -body {
         list [c tier] [c has message] [c has omemo] [c has calls] \
             [expr {[info commands c.message] ne ""}]
     } -result {full 1 1 1 1}
 
-test calltier-tier-is-full-or-call {-tier takes full or call and nothing else} \
+test tier-tier-is-full-or-call {-tier takes full or call and nothing else} \
     -setup {mockconn::install} -cleanup {mockconn::uninstall} -body {
-        catch {tacky_client ::calltier_bad -host test.example.com -username u \
+        catch {tacky_client ::tier_bad -host test.example.com -username u \
             -password p -tier half} err
-        list [info commands ::calltier_bad] $err
+        list [info commands ::tier_bad] $err
     } -match glob -result {{} {*-tier must be full or call, got "half"}}
 
 # The last presence the call tier wrote: what its <Ready> asks (the
 # XEP-0490 node, client.tcl CallReadPointsAsk) goes out after it.
-proc calltier_last_presence {} {
+proc tier_last_presence {} {
     set p ""
     foreach st [c.conn get_written] {
         if {[dict get $st tag] eq "presence"} { set p $st }
@@ -199,18 +199,18 @@ proc calltier_last_presence {} {
     return $p
 }
 
-test calltier-initial-presence-carries-the-caps {the call tier's bind sends an available presence with no priority (0, left out) and its caps node} \
+test tier-initial-presence-carries-the-caps {the call tier's bind sends an available presence with no priority (0, left out) and its caps node} \
     {*}$tier_env -body {
         c.conn clear
         c.conn fire_ready 0
-        set p [calltier_last_presence]
+        set p [tier_last_presence]
         set ver [xsearch $p c -ns http://jabber.org/protocol/caps -get @ver]
         list [dict get $p tag] [xsearch $p -get @type] [xsearch $p show -get body] \
             [xsearch $p priority -get body] [expr {$ver ne ""}] \
             [expr {$ver eq [c caps HashDiscoQuery [c disco query]]}]
     } -result {presence {} {} {} 1 1}
 
-test calltier-asks-the-read-points-after-the-presence {a fresh call-tier session asks the XEP-0490 node once, after its initial presence, as the full tier's <Ready> requests wait for it} \
+test tier-asks-the-read-points-after-the-presence {a fresh call-tier session asks the XEP-0490 node once, after its initial presence, as the full tier's <Ready> requests wait for it} \
     {*}$tier_env -body {
         c.conn clear
         c.conn fire_ready 0
@@ -224,10 +224,10 @@ test calltier-asks-the-read-points-after-the-presence {a fresh call-tier session
         set order
     } -result {presence mds}
 
-test calltier-disco-info-names-the-call-features {disco#info on our caps node answers with Jingle, the XEP-0490 +notify (a room read on another device reaches the call tier as a PEP event, for notify <SealedRead>) and no OMEMO-verified DTLS, and hashes to the ver the presence carries} \
+test tier-disco-info-names-the-call-features {disco#info on our caps node answers with Jingle, the XEP-0490 +notify (a room read on another device reaches the call tier as a PEP event, for notify <SealedRead>) and no OMEMO-verified DTLS, and hashes to the ver the presence carries} \
     {*}$tier_env -body {
         c.conn fire_ready 0
-        set p [calltier_last_presence]
+        set p [tier_last_presence]
         set node [xsearch $p c -ns http://jabber.org/protocol/caps -get @node]
         set ver [xsearch $p c -ns http://jabber.org/protocol/caps -get @ver]
         c.conn clear
@@ -245,7 +245,7 @@ test calltier-disco-info-names-the-call-features {disco#info on our caps node an
 
 # -- A call, end to end --
 
-test calltier-incoming-call-end-to-end {a propose rings, is answered without an OMEMO device, the plaintext offer is answered, and the call connects and ends with encryption none} \
+test tier-incoming-call-end-to-end {a propose rings, is answered without an OMEMO device, the plaintext offer is answered, and the call connects and ends with encryption none} \
     {*}$tier_env -body {
         c.conn clear
         c.conn feed [calls_jmi_in propose tk-t1 $::PEER]
@@ -293,7 +293,7 @@ proc tier_shown {} {
         [llength [dict get $row sas_emoji]] [dict get $row gateway]
 }
 
-test calltier-a-gateways-user-shows-no-sas-of-ours {a gateway's user rings the locked phone: no emoji of ours, which would cover the leg to the gateway alone, but the gateway's when they come, whichever comes first, they or its domain's answer} \
+test tier-a-gateways-user-shows-no-sas-of-ours {a gateway's user rings the locked phone: no emoji of ours, which would cover the leg to the gateway alone, but the gateway's when they come, whichever comes first, they or its domain's answer} \
     {*}$tier_env -body {
         set out {}
         foreach {sid first} {tk-g1 domain tk-g2 emoji} {
@@ -314,7 +314,7 @@ test calltier-a-gateways-user-shows-no-sas-of-ours {a gateway's user rings the l
         set out
     } -result {{0 0 {} 0 {}} {0 0 telegram 0 telegram} {0 4 telegram 4 telegram} {0 0 {} 0 {}} {0 0 {} 0 {}} {0 4 telegram 4 telegram}}
 
-test calltier-no-sas-while-nobody-says-what-the-peer-is {the caller's domain has not answered, or answers that it cannot now: no emoji; it says it is a server, or refuses the question for good: ours} \
+test tier-no-sas-while-nobody-says-what-the-peer-is {the caller's domain has not answered, or answers that it cannot now: no emoji; it says it is a server, or refuses the question for good: ours} \
     {*}$tier_env -body {
         lmap what {none wait server cancel} {
             calls_forget_domains
@@ -326,7 +326,7 @@ test calltier-no-sas-while-nobody-says-what-the-peer-is {the caller's domain has
         }
     } -result {{0 0 {} 0 {}} {0 0 {} 0 {}} {7 7 {} 7 {}} {7 7 {} 7 {}}}
 
-test calltier-a-domain-that-did-not-answer-is-asked-at-the-next-call {its server away, whoever says so, or no answer in time: the call has no emoji, the next one asks the domain again and has them; a domain that answered is not asked again} \
+test tier-a-domain-that-did-not-answer-is-asked-at-the-next-call {its server away, whoever says so, or no answer in time: the call has no emoji, the next one asks the domain again and has them; a domain that answered is not asked again} \
     {*}$tier_env -body {
         set n 0
         lmap what {timeout wait {cancel remote-server-not-found} {wait remote-server-timeout} {cancel internal-server-error} {cancel undefined-condition} {cancel feature-not-implemented} server} {
@@ -349,7 +349,7 @@ test calltier-a-domain-that-did-not-answer-is-asked-at-the-next-call {its server
         }
     } -result {{1 0 1 7} {1 0 1 7} {1 0 1 7} {1 0 1 7} {1 0 1 7} {1 0 1 7} {1 7 0 7} {1 7 0 7}}
 
-test calltier-live-count-counts-every-call-not-over {live_count is 1 while a call rings and is answered, and 0 once it is over} \
+test tier-live-count-counts-every-call-not-over {live_count is 1 while a call rings and is answered, and 0 once it is over} \
     {*}$tier_env -body {
         set out [c calls live_count]
         c.conn feed [calls_jmi_in propose tk-t2 $::PEER]
@@ -360,7 +360,7 @@ test calltier-live-count-counts-every-call-not-over {live_count is 1 while a cal
         lappend out [c calls live_count]
     } -result {0 1 1 0}
 
-test calltier-peer-device-is-answered-with-none {a peer that announced an OMEMO device in its propose gets a proceed announcing none, and its device is not kept} \
+test tier-peer-device-is-answered-with-none {a peer that announced an OMEMO device in its propose gets a proceed announcing none, and its device is not kept} \
     {*}$tier_env -body {
         set m [calls_jmi_in propose tk-t3 $::PEER]
         set p [xsearch $m propose -ns $::NS_JMI -get node]
@@ -372,14 +372,14 @@ test calltier-peer-device-is-answered-with-none {a peer that announced an OMEMO 
         list [tier_jmi_written] [dict get [calls_state] tk-t3 omemo_device]
     } -result {{{proceed tk-t3 0}} {}}
 
-test calltier-our-propose-announces-no-device {a call placed from the call tier announces no OMEMO device} \
+test tier-our-propose-announces-no-device {a call placed from the call tier announces no OMEMO device} \
     {*}$tier_env -body {
         c.conn clear
         set sid [c.calls start -to peer@example.com]
         string map [list $sid SID] [tier_jmi_written]
     } -result {{propose SID 0}}
 
-test calltier-sealed-only-fingerprint-fails-closed {a session-initiate whose fingerprint came only sealed fails the call with security-error: nothing here can open it} \
+test tier-sealed-only-fingerprint-fails-closed {a session-initiate whose fingerprint came only sealed fails the call with security-error: nothing here can open it} \
     {*}$tier_env -body {
         c.conn feed [calls_jmi_in propose tk-t4 $::PEER]
         c.calls accept -sid tk-t4
@@ -392,7 +392,7 @@ test calltier-sealed-only-fingerprint-fails-closed {a session-initiate whose fin
             [dict exists [calls_state] tk-t4] [llength [mockrtc::calls create-peer]]
     } -result {<Failed> {cannot open a sealed DTLS fingerprint without the message store} session-terminate security-error 0 0}
 
-test calltier-plain-beside-sealed-is-read-as-plain {a fingerprint sent both plain and sealed is taken as the plaintext, as from any peer we announced no device to} \
+test tier-plain-beside-sealed-is-read-as-plain {a fingerprint sent both plain and sealed is taken as the plaintext, as from any peer we announced no device to} \
     {*}$tier_env -body {
         c.conn feed [calls_jmi_in propose tk-t5 $::PEER]
         c.calls accept -sid tk-t5
@@ -406,16 +406,60 @@ test calltier-plain-beside-sealed-is-read-as-plain {a fingerprint sent both plai
 
 # A full client drops the same propose (test_message_strangers.tcl,
 # strangers-call-propose-is-blocked).
-test calltier-a-camera-that-does-not-open-is-a-warning {a native backend that opens no camera in a video call answered on the call tier, which has no group calls: our video off, a <Warning>, no error} \
+test tier-a-camera-that-does-not-open-is-a-warning {a native backend that opens no camera in a video call answered on the call tier, which has no group calls: our video off, a <Warning>, no error} \
     {*}$tier_env -body {
         c.conn feed [calls_jmi_in propose tk-cam $::PEER]
-        set call [c.calls NewCallDict $::PEER 0 active 1]
-        dict set [lindex [lsearch -all -inline [c.calls info vars] *::Calls] 0] tk-cam $call
+        set call [c.calls record fresh $::PEER in active video_local 1]
+        dict set [lindex [lsearch -all -inline [c.calls.record info vars] *::Calls] 0] tk-cam $call
         list [catch {c.calls CameraLost tk-cam "no camera"} err] $err \
             [dict get [calls_state] tk-cam video_muted] [lsearch -all -inline -index 0 [calls_events] <Warning>]
     } -result {0 {} 1 {{<Warning> -sid tk-cam -reason {no camera}}}}
 
-test calltier-stranger-rings {with messages_from_strangers and calls_from_strangers off, a propose from someone not in any roster still rings: the roster is in the store that is shut} \
+# The hints name nobody and may lack someone, until ::tier_known is 1.
+proc tier_unnamed {script} {
+    set ::tier_known 0
+    set ::tier_unsure {}
+    oo::objdefine [c.calls cget -client] {
+        method CallStranger {from} { expr {!$::tier_known} }
+        method CallersSure {} { return 0 }
+        method CallUnsure {bare sid video at} { lappend ::tier_unsure $sid }
+        method CallUnsureDrop {sid} {}
+        export CallStranger CallersSure CallUnsure CallUnsureDrop
+    }
+    foreach v [c.calls.callers info vars] { if {[string match *::RosterPending $v]} { set $v 0 } }
+    uplevel 1 $script
+}
+
+test tier-refused-callers-are-kept-to-a-bound {of the calls turned away for a caller the hints do not name REFUSED_MAX are remembered: one of those is not told a second time, one pushed out is; and each told is <Blocked> once} \
+    {*}$tier_env -body {
+        tier_unnamed {
+            set max $::tacky_calls::REFUSED_MAX
+            for {set i 0} {$i <= $max} {incr i} { c.conn feed [calls_jmi_in propose rf$i $::PEER] }
+            set told [list apply {{} { llength [lsearch -all -index 1 $::_emitted <Blocked>] }}]
+            set first [{*}$told]
+            c.conn feed [calls_jmi_in propose rf$max $::PEER]
+            set again [{*}$told]
+            c.conn feed [calls_jmi_in propose rf0 $::PEER]
+            list [expr {$first - $max}] [expr {$again - $first}] [expr {[{*}$told] - $again}] [calls_state]
+        }
+    } -result {1 0 1 {}}
+
+test tier-a-caller-named-later-rings-for-what-is-left {a call turned away for want of a name rings once the hints name its caller; one whose ring is over by then does not} \
+    {*}$tier_env -body {
+        set ::tacky_calls::RING_TIMEOUT_MS 200
+        try {
+            tier_unnamed {
+                c.conn feed [calls_jmi_in propose late1 $::PEER]
+                after 260 {set ::tier_t 1}; vwait ::tier_t
+                c.conn feed [calls_jmi_in propose late2 $::PEER]
+                set ::tier_known 1
+                c.calls Rejudge
+                list $::tier_unsure [dict keys [calls_state]]
+            }
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS "" }
+    } -result {{late1 late2} late2}
+
+test tier-stranger-rings {with messages_from_strangers and calls_from_strangers off, a propose from someone not in any roster still rings: the roster is in the store that is shut} \
     {*}$tier_env -body {
         tacky setting set -key messages_from_strangers -value 0
         tacky setting set -key calls_from_strangers -value 0
@@ -423,7 +467,7 @@ test calltier-stranger-rings {with messages_from_strangers and calls_from_strang
         list [dict get [calls_state] tk-t6 state] [tier_events]
     } -result {ringing <Incoming>}
 
-test calltier-room-occupant-propose-is-dropped {a propose from a room's occupant, known by the muc#user x the room adds, rings nothing and is not answered} \
+test tier-room-occupant-propose-is-dropped {a propose from a room's occupant, known by the muc#user x the room adds, rings nothing and is not answered} \
     {*}$tier_env -body {
         set m [calls_jmi_in propose tk-t8 room@muc.example.com/mallory]
         dict lappend m children [j x -ns http://jabber.org/protocol/muc#user]
@@ -432,7 +476,7 @@ test calltier-room-occupant-propose-is-dropped {a propose from a room's occupant
         list [c.conn get_written] [dict exists [calls_state] tk-t8] [tier_events]
     } -result {{} 0 {}}
 
-test calltier-room-call-initiate-is-refused {a group call's initiate (muji) is an unknown session in the call tier} \
+test tier-room-call-initiate-is-refused {a group call's initiate (muji) is an unknown session in the call tier} \
     {*}$tier_env -body {
         c.conn clear
         c.conn feed [tier_initiate tk-t9 room@muc.example.com/bob [list [tier_plain_fp]] \
@@ -443,7 +487,7 @@ test calltier-room-call-initiate-is-refused {a group call's initiate (muji) is a
             [dict exists [calls_state] tk-t9]
     } -result {error unknown-session 0}
 
-test calltier-file-transfer-initiate-is-refused {a Jingle file transfer's initiate is refused service-unavailable in the call tier, as jinglefile refuses one it will not take: there is no jinglefile to take it} \
+test tier-file-transfer-initiate-is-refused {a Jingle file transfer's initiate is refused service-unavailable in the call tier, as jinglefile refuses one it will not take: there is no jinglefile to take it} \
     {*}$tier_env -body {
         c.conn clear
         c.conn feed [j iq -type set -from $::PEER -to user@test.example.com/res -id ft1 {
@@ -461,7 +505,7 @@ test calltier-file-transfer-initiate-is-refused {a Jingle file transfer's initia
             [xsearch $r error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
     } -result {error {} service-unavailable}
 
-test calltier-a-chat-message-goes-nowhere {a chat message to the call tier is dropped quietly: no answer, no event, no call} \
+test tier-a-chat-message-goes-nowhere {a chat message to the call tier is dropped quietly: no answer, no event, no call} \
     {*}$tier_env -body {
         c.conn clear
         c.conn feed [j message -from $::PEER -to user@test.example.com/res -type chat -id m1 {
@@ -474,14 +518,14 @@ test calltier-a-chat-message-goes-nowhere {a chat message to the call tier is dr
 # keep it (receipts, markers on a server archiving bodies only: review of
 # 2026-10-20), so the client says, when it goes, how many it dropped and how
 # many had no body; a JMI message, which calls takes, is not counted.
-test calltier-dropped-messages-are-counted-when-the-client-goes {the destructor logs how many messages the call tier dropped and how many had no body} \
+test tier-dropped-messages-are-counted-when-the-client-goes {the destructor logs how many messages the call tier dropped and how many had no body} \
     {*}$tier_env -body {
-        set ::calltier_log {}
+        set ::tier_log {}
         set saved [jlog cget -logproc]
         set savedLevel [jlog cget -defaultlevel]
         jlog configure -defaultlevel info -logproc {apply {{opts} {
             if {[string match "call tier: *dropped*" [dict get $opts -text]]} {
-                lappend ::calltier_log [list [dict get $opts -level] [dict get $opts -text]]
+                lappend ::tier_log [list [dict get $opts -level] [dict get $opts -text]]
             }
         }}}
         try {
@@ -502,10 +546,10 @@ test calltier-dropped-messages-are-counted-when-the-client-goes {the destructor 
         } finally {
             jlog configure -defaultlevel $savedLevel -logproc $saved
         }
-        set ::calltier_log
+        set ::tier_log
     } -result [list [list info {call tier: 3 message(s) dropped, 2 without a body (receipts, markers: the server's archive may not keep them)}]]
 
-test calltier-presence-is-not-tracked {a contact's presence, vCard hash and caps included, changes nothing in the call tier} \
+test tier-presence-is-not-tracked {a contact's presence, vCard hash and caps included, changes nothing in the call tier} \
     {*}$tier_env -body {
         c.conn clear
         c.conn feed [j presence -from $::PEER -to user@test.example.com/res {
@@ -517,7 +561,7 @@ test calltier-presence-is-not-tracked {a contact's presence, vCard hash and caps
 
 # -- Stale proposes --
 
-test calltier-stale-propose-is-missed-without-ringing {a propose our server held longer than a ring is missed, rings nobody, tells the caller nothing, and goes to the owner as missed} \
+test tier-stale-propose-is-missed-without-ringing {a propose our server held longer than a ring is missed, rings nobody, tells the caller nothing, and goes to the owner as missed} \
     {*}$tier_env -body {
         c.conn clear
         c.conn feed [tier_delayed_propose tk-t10 $::PEER test.example.com 600]
@@ -525,13 +569,20 @@ test calltier-stale-propose-is-missed-without-ringing {a propose our server held
             [dict get [lrange [lindex [calls_events] end] 1 end] -outcome] [tier_records]
     } -result {{} <Ended> 0 missed {{user@test.example.com peer@example.com missed stale}}}
 
-test calltier-sender-stamp-is-not-trusted {a propose whose delay the sender stamped itself rings as a live one} \
+test tier-no-call-starts-unsealed-and-no-invite-rings {the store being shut, no call may start without a seal, for whether the contact's were sealed before cannot be read; and a row of the message store saying it is an invite rings nothing} \
+    {*}$tier_env -body {
+        c.conn clear
+        list [c.calls DirectForbidden $::PEER] [c.calls OnInviteRing peer@example.com 1] \
+            [c.calls list] [calls_events] [c.conn get_written]
+    } -result {{whether calls with peer@example.com were sealed before cannot be read} {} {} {} {}}
+
+test tier-sender-stamp-is-not-trusted {a propose whose delay the sender stamped itself rings as a live one} \
     {*}$tier_env -body {
         c.conn feed [tier_delayed_propose tk-t11 $::PEER peer@example.com 600]
         dict get [calls_state] tk-t11 state
     } -result ringing
 
-test calltier-server-stamp-after-a-live-message-is-not-trusted {once a live message closed the offline window, a propose stamped with our domain rings: the stamp is the caller's claim} \
+test tier-server-stamp-after-a-live-message-is-not-trusted {once a live message closed the offline window, a propose stamped with our domain rings: the stamp is the caller's claim} \
     {*}$tier_env -body {
         c.conn feed [j message -from $::PEER -to user@test.example.com/res -type chat {
             j body -body "closing the offline window"
@@ -540,14 +591,14 @@ test calltier-server-stamp-after-a-live-message-is-not-trusted {once a live mess
         dict get [calls_state] tk-t12 state
     } -result ringing
 
-test calltier-offline-window-closes-by-itself {the call tier's offline window ends once the stream has been quiet, and a server-looking stamp then rings} \
+test tier-offline-window-closes-by-itself {the call tier's offline window ends once the stream has been quiet, and a server-looking stamp then rings} \
     {*}$tier_env -body {
         set was $::tacky_message::OfflineWindowMs
         try {
             set ::tacky_message::OfflineWindowMs 20
             c.conn fire_ready 0
-            after 80 {set ::calltier_waited 1}
-            vwait ::calltier_waited
+            after 80 {set ::tier_waited 1}
+            vwait ::tier_waited
             c.conn feed [tier_delayed_propose tk-t13 $::PEER test.example.com 600]
             dict get [calls_state] tk-t13 state
         } finally {
@@ -579,7 +630,7 @@ proc tier_answer_time {offset} {
 # fresh <Ready> and reads the copy the full tier kept in accounts.db. The
 # user's iPhone of 2026-11-18, two minutes fast, read a propose the server
 # had held ten seconds as 130 s old at a lock-screen wake and never rang.
-test calltier-asks-the-server-its-time-at-a-fresh-stream {a call-tier client asks our server its XEP-0202 time at each fresh <Ready>} \
+test tier-asks-the-server-its-time-at-a-fresh-stream {a call-tier client asks our server its XEP-0202 time at each fresh <Ready>} \
     {*}$tier_env -body {
         c.conn clear
         c.conn fire_ready 0
@@ -589,14 +640,14 @@ test calltier-asks-the-server-its-time-at-a-fresh-stream {a call-tier client ask
         }]
     } -result 1
 
-test calltier-propose-age-is-read-on-the-servers-clock {with the device's clock two minutes fast and this session's server time in, a propose our server stamped 130 s ago by our reading waited ten seconds by its own, and rings} \
+test tier-propose-age-is-read-on-the-servers-clock {with the device's clock two minutes fast and this session's server time in, a propose our server stamped 130 s ago by our reading waited ten seconds by its own, and rings} \
     {*}$tier_env -body {
         tier_answer_time -120
         c.conn feed [tier_delayed_propose tk-t30 $::PEER test.example.com 130]
         dict get [calls_state] tk-t30 state
     } -result ringing
 
-test calltier-stale-verdict-forgives-the-skew-until-the-server-time-is-in {a propose our server stamped 127 s ago rings while the server's time was not answered this session; once an answer of no offset makes the age exact, the same propose is missed as stale} \
+test tier-stale-verdict-forgives-the-skew-until-the-server-time-is-in {a propose our server stamped 127 s ago rings while the server's time was not answered this session; once an answer of no offset makes the age exact, the same propose is missed as stale} \
     {*}$tier_env -body {
         c.conn feed [tier_delayed_propose tk-t31 $::PEER test.example.com 127]
         set first [dict get [calls_state] tk-t31 state]
@@ -606,7 +657,7 @@ test calltier-stale-verdict-forgives-the-skew-until-the-server-time-is-in {a pro
         list $first [dict exists [calls_state] tk-t32] [lindex [tier_records] end]
     } -result {ringing 0 {user@test.example.com peer@example.com missed stale}}
 
-test calltier-offset-kept-in-accounts-db-is-read-and-written {a call-tier client over accounts.db takes the offset the full tier kept there (the server 120 s behind us: a propose stamped 130 s ago by our reading is ten seconds old and rings), and writes the one it measures itself back for the next wake} \
+test tier-offset-kept-in-accounts-db-is-read-and-written {a call-tier client over accounts.db takes the offset the full tier kept there (the server 120 s behind us: a propose stamped 130 s ago by our reading is ten seconds old and rings), and writes the one it measures itself back for the next wake} \
     {*}$tier_env -body {
         tacky_store ::ct_calls
         set acc [::ct_calls account_id user@test.example.com]
@@ -616,7 +667,7 @@ test calltier-offset-kept-in-accounts-db-is-read-and-written {a call-tier client
             catch {c destroy}
             tacky_client c -host test.example.com -port 5222 \
                 -username user -password pass -resource res \
-                -tier call -call-store ::ct_calls -owner ::calltier_owner
+                -tier call -call-store ::ct_calls -owner ::tier_owner
             c.conn configure -bound-jid user@test.example.com/res
             c.conn fire_ready 0
             c.conn feed [tier_delayed_propose tk-t33 $::PEER test.example.com 130]
@@ -630,7 +681,7 @@ test calltier-offset-kept-in-accounts-db-is-read-and-written {a call-tier client
         }
     } -result {ringing 1}
 
-test calltier-resumed-queue-stamp-before-the-session-is-not-trusted {in the resume window a stamp from before the session began is a peer's} \
+test tier-resumed-queue-stamp-before-the-session-is-not-trusted {in the resume window a stamp from before the session began is a peer's} \
     {*}$tier_env -body {
         c.conn fire_interrupted "link lost"
         c.conn fire_ready 1
@@ -639,7 +690,7 @@ test calltier-resumed-queue-stamp-before-the-session-is-not-trusted {in the resu
         dict get [calls_state] tk-t14 state
     } -result ringing
 
-test calltier-resumed-queue-stamp-is-trusted {in the resume window our server's stamp on a propose it queued since the session began is believed, and with this session's server time in the age is exact} \
+test tier-resumed-queue-stamp-is-trusted {in the resume window our server's stamp on a propose it queued since the session began is believed, and with this session's server time in the age is exact} \
     {*}$tier_env -body {
         set ::tacky_calls::RING_TIMEOUT_MS 1000
         try {
@@ -656,7 +707,7 @@ test calltier-resumed-queue-stamp-is-trusted {in the resume window our server's 
 
 # -- History --
 
-test calltier-records-go-to-the-owner {a missed, a declined and an outgoing call each reach the owner as the record the message store would have logged} \
+test tier-records-go-to-the-owner {a missed, a declined and an outgoing call each reach the owner as the record the message store would have logged} \
     {*}$tier_env -body {
         c.conn feed [calls_jmi_in propose tk-t16 $::PEER]
         c.conn feed [calls_jmi_in retract tk-t16 $::PEER]
@@ -664,24 +715,24 @@ test calltier-records-go-to-the-owner {a missed, a declined and an outgoing call
         c.calls reject -sid tk-t17
         set sid [c.calls start -to peer@example.com]
         c.calls hangup -sid $sid
-        set calls [lmap r $::calltier_records { lindex $r 2 }]
+        set calls [lmap r $::tier_records { lindex $r 2 }]
         list [tier_records] [lmap call $calls { dict get $call direction }] \
             [lmap call $calls { expr {[dict get $call sid] ne ""} }]
     } -result {{{user@test.example.com peer@example.com missed {}} {user@test.example.com peer@example.com declined {}} {user@test.example.com peer@example.com unanswered {}}} {in in out} {1 1 1}}
 
-test calltier-history-is-refused {calls history in the call tier is an error: the rows are the message store's} \
+test tier-history-is-refused {calls history in the call tier is an error: the rows are the message store's} \
     {*}$tier_env -body {
         list [catch {c calls history} err] $err
     } -result {1 {history: the call history is in the account's store, which is not open}}
 
-test calltier-full-client-logs-to-its-store {the full tier still logs its calls in the chat and hands the owner nothing} \
+test tier-full-client-logs-to-its-store {the full tier still logs its calls in the chat and hands the owner nothing} \
     {*}$full_env -body {
         c.conn feed [calls_jmi_in propose tk-t18 $::PEER]
         c.conn feed [calls_jmi_in retract tk-t18 $::PEER]
         calls_logged peer@example.com
     } -result {{missed in 0 0 tk-t18}}
 
-test calltier-logcall-keeps-the-time-the-call-ended {LogCall stamps a row written later with the time the call ended, and never later than now} \
+test tier-logcall-keeps-the-time-the-call-ended {LogCall stamps a row written later with the time the call ended, and never later than now} \
     {*}$full_env -body {
         set at [expr {[clock microseconds] - 3600 * 1000000}]
         set call [dict create state missed direction in duration_ms 0 video 0 sid tk-t19 reason ""]
@@ -722,16 +773,16 @@ proc tier_stamps_agree {} {
     set out {}
     foreach f [tier_stamp_fixtures] {
         lassign $f chat stanza
-        set m [c message TrustedStamp $chat $stanza]
+        set m [c message stamps trusted $chat $stanza]
         set p [::tacky_message::trusted_stamp $stanza user@test.example.com \
-            [c message StampWindow $chat]]
+            [c message stamps window $chat]]
         # A stamp in the future is clamped to now, each answer to its own.
         lappend out [expr {$m eq $p || ($m ne "" && $p ne "" && abs($m - $p) < 1000000)}]
     }
     return $out
 }
 
-test calltier-trusted-stamp-proc-is-the-methods-rule {message TrustedStamp answers what trusted_stamp answers over its windows: the offline window, after a live message, and in the resume window} \
+test tier-trusted-stamp-proc-is-the-methods-rule {message stamps trusted answers what trusted_stamp answers over its windows: the offline window, after a live message, and in the resume window} \
     {*}$full_env -body {
         set out [list [tier_stamps_agree]]
         c.conn feed [j message -from $::PEER -to user@test.example.com/res -type chat {
@@ -743,7 +794,7 @@ test calltier-trusted-stamp-proc-is-the-methods-rule {message TrustedStamp answe
         lappend out [tier_stamps_agree]
     } -result {{1 1 1 1 1 1 1 1} {1 1 1 1 1 1 1 1} {1 1 1 1 1 1 1 1}}
 
-test calltier-trusted-stamp-proc-by-window {trusted_stamp believes our server only in a window, our own account on our own stanza always, a room only in its join history, and nothing unreadable} \
+test tier-trusted-stamp-proc-by-window {trusted_stamp believes our server only in a window, our own account on our own stanza always, a room only in its join history, and nothing unreadable} \
     -body {
         set now [clock microseconds]
         set own user@test.example.com

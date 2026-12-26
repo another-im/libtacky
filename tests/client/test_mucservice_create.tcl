@@ -1,4 +1,4 @@
-# tacky::xmpp::mucservice (tacky/xmpp/mucservice/): a room made by presence
+# tacky::xmpp::mucservice (tacky/xmpp/services/mucservice/): a room made by presence
 # (XEP-0045 10.1; README.md, "Rooms made by presence"), over the memory
 # backend with `creating 1`: the 201, the locked room to its creator and to
 # everybody else, the submits that unlock and cancel it, its end; then the

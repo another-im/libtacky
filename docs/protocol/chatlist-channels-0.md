@@ -15,7 +15,7 @@
 | **Namespace** | `https://ns.another.im/chatlist-channels/0` (a XEP-0402 bookmark extension) |
 | **Status** | Superseded in v1.4.0 by `channels/<room>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
 | **Since** | libtacky v1.3.0-rc2 |
-| **Code** | `tacky/xmpp/modules/bookmarks.tcl` (`ListedIn`, the move's one read since v1.4.0) |
+| **Code** | `tacky/xmpp/rooms/bookmarks.tcl` (`ListedIn`, the move's one read since v1.4.0) |
 | **Disco feature** | None: nothing is announced, the element lives in the account's own bookmarks. |
 | **Depends on** | XEP-0402 (or XEP-0048 in XEP-0049 storage, where the conference's other children are kept the same way) |
 

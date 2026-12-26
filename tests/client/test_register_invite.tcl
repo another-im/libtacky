@@ -1,5 +1,5 @@
 # XEP-0401 Ad-hoc Account Invitation Generation (since 1.2.0, register.tcl
-# over tacky/xmpp/invite.tcl): `register invite` and `create_account` run the
+# over tacky/xmpp/account/invite.tcl): `register invite` and `create_account` run the
 # account's server's urn:xmpp:invite#* commands and answer the invitation's
 # xmpp: URI.
 package require tcltest

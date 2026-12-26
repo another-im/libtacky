@@ -28,7 +28,7 @@
 //!   PKESKs), as chatmail encrypts. [`encrypt_format`] with [`Format::V1`]
 //!   writes what GnuPG reads instead (v3 PKESKs naming the key ids,
 //!   SEIPDv1 AES-256 with its MDC), for the XEP-0373/0374 and XEP-0027
-//!   clients; `tests/openpgp_gnupg.rs` holds it to gpg.
+//!   clients; `tests/gnupg.rs` holds it to gpg.
 //! - [`symmetric_encrypt`]: SecureJoin's shape, chatmail's
 //!   `symm_encrypt_message`: SEIPDv2 (AES-128, OCB) under a salted S2K of
 //!   the passphrase, signed when asked, never compressed (chatmail does not

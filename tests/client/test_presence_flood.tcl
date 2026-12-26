@@ -3,7 +3,7 @@
 # line each time, some with XEP-0115 caps and some with XEP-0153 photo
 # hashes, and a few strangers among them. What the host sees has to be
 # bounded by the contacts, not by the stanzas, and the work per stanza by a
-# constant, not by the roster (presencemod.tcl's coalescing, chatlist.tcl's
+# constant, not by the roster (presence.tcl's coalescing, chatlist.tcl's
 # lookup by JID).
 package require tcltest
 namespace import ::tcltest::*

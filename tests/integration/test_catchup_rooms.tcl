@@ -1,7 +1,6 @@
 # The rooms' catch-up against a real archive: five joined rooms, each with
 # history that piled up while the account was away, beside a 1:1 backlog
-# in the account archive. Every room comes back whole and in order; and,
-# once the room walks are scheduled (lane O2, briefs/CONTRACT.md), the
+# in the account archive. Every room comes back whole and in order; the
 # account's walk goes first, each room's newest page draws before its
 # walk, and no more than two room walks run at once.
 #
@@ -57,18 +56,6 @@ namespace eval ::test::catchup_rooms {
         variable ME
         [tacky client $ME] message messagestore {*}$args
     }
-
-    proc landed {lane} {
-        if {[info exists ::env(CATCHUP_LANES)]} {
-            set want [split $::env(CATCHUP_LANES) ", "]
-            if {"all" in $want || $lane in $want} { return 1 }
-        }
-        switch -- $lane {
-            O2 { return [info exists ::tacky_message::MaxRoomWalks] }
-        }
-        return 0
-    }
-    ::tcltest::testConstraint lane_O2 [landed O2]
 
     proc pageSize {} {
         expr {[info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "prosody" ? 50 : 250}
@@ -338,7 +325,9 @@ namespace eval ::test::catchup_rooms {
         variable Sent
         variable Tag
         variable PEER
-        set problems {}
+        variable KickRefused
+        set problems [expr {$KickRefused eq "" ? {} : [list $KickRefused]}]
+        set KickRefused ""
         foreach chat [lsort [array names Sent]] {
             set key [expr {$chat eq $PEER ? $chat : [roomKey $chat]}]
             set bodies {}
@@ -430,29 +419,13 @@ namespace eval ::test::catchup_rooms {
         }
     }
 
-    # The recipient's session ended on the server (ejabberd's mod_http_api
-    # kick_session, MongooseIM's GraphQL admin kickUserSession, from the
-    # loopback), so the next stream is a fresh one that joins every room
-    # again rather than resuming.
+    # The recipient's session ended on the server, so the next stream is a
+    # fresh one that joins every room again rather than resuming.
+    variable KickRefused ""
     proc kick {resource} {
         variable HOST
-        package require http
-        set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
-            ? $::env(XMPP_HTTP_PORT) : 5280}]
-        if {$::env(TACKY_SERVER) eq "mongoose"} {
-            # MongooseIM has no mod_http_api: its GraphQL admin API, which the
-            # rig serves unprotected on the loopback (with_mongooseim.sh).
-            set q [format {mutation { session { kickUserSession(user: "%s@%s/%s", reason: "test") { kicked } } }} \
-                catchupb $HOST $resource]
-            set body [format {{"query":"%s"}} [string map {\" \\\"} $q]]
-            set tok [::http::geturl http://127.0.0.1:$port/api/graphql \
-                -type application/json -query $body -timeout 10000]
-        } else {
-            set body [format {{"user":"catchupb","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
-            set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
-                -type application/json -query $body -timeout 10000]
-        }
-        ::http::cleanup $tok
+        variable KickRefused
+        set KickRefused [server_end_session catchupb $HOST $resource]
     }
 
     proc disarm {} {
@@ -513,6 +486,10 @@ namespace eval ::test::catchup_rooms {
         try { await } finally { disarm }
     }
 
+    # Whether an archive query is a walk's: on from a message, or from a stamp
+    # where the archive does not vouch for its ids. A peek asks the newest page.
+    proc isWalk {xml} { expr {[regexp {<after\M} $xml] || ![regexp {<before\M} $xml]} }
+
     # The archive queries on the wire, in order: {kind room id} per query
     # (kind account, peek or walk; room "" for the account's) and {result id}
     # per answer.
@@ -530,7 +507,7 @@ namespace eval ::test::catchup_rooms {
                 regexp {\sto=['"]([^'"/]+)} $xml -> to
                 if {$to eq "" || $to eq $ME} {
                     lappend out [list account "" $id]
-                } elseif {[regexp {<after\M} $xml]} {
+                } elseif {[isWalk $xml]} {
                     lappend out [list walk $to $id]
                 } else {
                     lappend out [list peek $to $id]
@@ -591,7 +568,7 @@ namespace eval ::test::catchup_rooms {
                 if {[regexp {^<iq\M} $xml] && [string match *urn:xmpp:mam:2* $xml]
                         && [string match *<query* $xml]} {
                     set short [lindex [split $to @] 0]
-                    if {[regexp {<after\M} $xml]} { incr walks; lappend asked walk:$short } else {
+                    if {[isWalk $xml]} { incr walks; lappend asked walk:$short } else {
                         incr peeks
                         if {[string match {*var=?start?*} $xml]} { incr bounded; lappend asked peek:$short } else { lappend asked open:$short }
                     }
@@ -625,7 +602,7 @@ namespace eval ::test::catchup_rooms {
     # are what the client orders by.
     test catchup-rooms-walks-scheduled \
         {with five rooms to catch up: every room's newest page is answered before any room walk is asked, no room walk is asked before the account's run has ended, no more than two run at once, the newest room walks first, a room with fewer new lines than its page has no walk, and every room ends whole with no hole} \
-        {*}$common -constraints {withServer lane_O2 notPlainOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable Rooms
             setup {120 20 120 20 120} [expr {[pageSize] * 3}]
             comeBack
@@ -699,7 +676,7 @@ namespace eval ::test::catchup_rooms {
             # an account's is a few rows.
             # The one query with an <after/> is the account's gap query
             # after its peek's newest row, once our presence is back
-            # (message.tcl AskGap); no room walks.
+            # (accountwalk.tcl AskGap); no room walks.
             set roomWalks [llength [lsearch -all -glob [lsearch -all -inline -not -exact [dict get $t asked] walk:] walk:*]]
             # By the millisecond, a page proves nothing by the id at its edge
             # (mam.tcl PageEdge): on Openfire a room may ask one short page
@@ -839,6 +816,11 @@ namespace eval ::test::catchup_rooms {
             list $::test::catchup_rooms::modded $cursors $opened [expr {$got eq $want}]
         } -result {ok 1 0 1}
 
+    # Whether $room says that it archives and not whose its ids are
+    # (MongooseIM's): where its walk came to is kept there (roomwalks.tcl
+    # RoomPlace), and is no walk left unfinished.
+    proc unsaid {c room} { expr {[$c message stanzaids unsaid $room] eq "1"} }
+
     # Whether the account is in every room, its archive read through: no
     # sync of it running or in line, no walk left unfinished.
     proc inAndRead {} {
@@ -848,7 +830,7 @@ namespace eval ::test::catchup_rooms {
         foreach room $Rooms {
             set chat $room?join
             if {![$c muc is_joined -jid $room] || [$c message Syncing $chat] || [$c message RoomSyncing $chat]
-                    || [$c message RoomFrontier $chat get] ne ""} { return 0 }
+                    || ([$c message RoomFrontier $chat get] ne "" && ![unsaid $c $room])} { return 0 }
         }
         return 1
     }
@@ -870,7 +852,7 @@ namespace eval ::test::catchup_rooms {
     # once more, joined again by their bookmarks and read through.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer lane_O2 notPlainOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1
@@ -880,7 +862,7 @@ namespace eval ::test::catchup_rooms {
             trace add variable ::test::catchup_rooms::Wire write {apply {args {
                 set e [lindex $::test::catchup_rooms::Wire end]
                 if {[lindex $e 0] ne "out" || ![string match *urn:xmpp:mam:2* [lindex $e 1]]
-                        || ![regexp {<after\M} [lindex $e 1]]
+                        || ![::test::catchup_rooms::isWalk [lindex $e 1]]
                         || ![regexp {\sto=['"][^'"]*@conference} [lindex $e 1]]} return
                 if {[incr ::test::catchup_rooms::walks] == 2} {
                     after 0 {

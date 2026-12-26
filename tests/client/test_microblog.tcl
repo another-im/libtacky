@@ -1,5 +1,5 @@
 # XEP-0277 Microblogging as XEP-0472's microblog profile, with XEP-0470
-# attachments (tacky/xmpp/modules/microblog.tcl, since 1.2.0; its Atom procs
+# attachments (tacky/xmpp/people/microblog.tcl, since 1.2.0; its Atom procs
 # read the XEPs' examples in test_stubs_social): publishing a post with its
 # comments and attachments nodes, editing and retracting it, reading feeds
 # and comments, commenting, reacting, the notifications of a contact's

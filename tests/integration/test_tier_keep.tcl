@@ -509,7 +509,7 @@ test tierkeep-a-room-read-while-the-phone-heard-nothing-is-told-at-the-lock \
         list $heard $unheard [[tacky client $A] tier] $told
     } -result {1 20 call 1}
 
-# The show the user set survives the call tier (presencemod.tcl, "The
+# The show the user set survives the call tier (presence.tcl, "The
 # two-tier store"): A sets away, the main tier closes, and the call tier
 # binds afresh (the account disabled and enabled while locked, as a sleep
 # that outlasted the stream's resumption leaves it); B sees away from that

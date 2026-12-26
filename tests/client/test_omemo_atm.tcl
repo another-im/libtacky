@@ -57,14 +57,14 @@ proc ::test::atm::up {} {
     foreach {peer dev} [list $::R 4242 $::R2 5151] {
         srv put $ROMEO [::xmpp::client::omemo::bundlesNode $p $dev] $dev \
             [::xmpp::client::omemo::bundleToNode [$peer bundle $p]]
-        c omemo SetBundle $ROMEO $dev [$peer bundle $p]
+        c.omemo.bundling SetBundle $ROMEO $dev [$peer bundle $p]
     }
     set own [c omemo device_id]
     srv put $JBARE [::xmpp::client::omemo::devicesNode $p] current \
         [::xmpp::client::omemo::deviceListToNode $p [list $own 999]]
     srv put $JBARE [::xmpp::client::omemo::bundlesNode $p 999] 999 \
         [::xmpp::client::omemo::bundleToNode [$::J2 bundle $p]]
-    c omemo SetBundle $JBARE 999 [$::J2 bundle $p]
+    c.omemo.bundling SetBundle $JBARE 999 [$::J2 bundle $p]
     c omemo FetchDevicelist $JBARE $p [list apply {args {}}]
     c omemo FetchDevicelist $ROMEO $p [list apply {args {}}]
     settle
@@ -200,7 +200,7 @@ test atm-apply-trust-uri-is-the-users-decision {a scanned URI trusts (verified) 
         set first [c omemo apply_trust_uri -uri $u]
         set again [c omemo apply_trust_uri -uri $u]
         set rows [list [::test::atm::row $::test::atm::ROMEO 4242] [::test::atm::row $::test::atm::ROMEO 5151]]
-        c omemo SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
+        c.omemo.bundling SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
         lappend rows [::test::atm::row $::test::atm::ROMEO 6161]
         set bad1 [catch {c omemo apply_trust_uri -uri "xmpp:romeo@montague.lit?trust-message;encryption=eu.siacs.conversations.axolotl;trust=00"} m1 o1]
         set bad2 [catch {c omemo apply_trust_uri -uri "xmpp:romeo@montague.lit?roster"} m2 o2]
@@ -227,7 +227,7 @@ test atm-apply-trust-uri-leaves-a-declined-device-declined {a scanned URI that t
         ::test::atm::settle
         c omemo trust -jid $::test::atm::ROMEO -device 6161 -state untrusted
         set changed [c omemo apply_trust_uri -uri "xmpp:romeo@montague.lit?trust-message;encryption=urn:xmpp:omemo:2;trust=[::test::atm::hex $::R];trust=[::test::atm::hex $::R2];trust=[::test::atm::hex $::R3]"]
-        c omemo SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
+        c.omemo.bundling SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
         list $changed [::test::atm::row $::test::atm::ROMEO 4242] [::test::atm::row $::test::atm::ROMEO 5151] \
             [::test::atm::row $::test::atm::ROMEO 6161]
     } -result {4242 {trusted 1} {untrusted 0} {untrusted 0}}
@@ -244,7 +244,7 @@ test atm-apply-trust-uri-keeps-a-bounded-number-of-unseen-keys {a URI naming mor
             incr n
         }
         c omemo apply_trust_uri -uri $uri
-        dict size [c omemo AtmText bykey]
+        dict size [c.omemo.trustsending AtmText bykey]
     } -result 256
 
 # -- sending -----------------------------------------------------------------------
@@ -407,7 +407,7 @@ test atm-a-key-not-seen-yet-is-trusted-when-it-comes {a trust from our phone for
         set tm [::test::atm::tm [list [dict create jid $::test::atm::ROMEO trust [list [$::R3 identity v2]] distrust {}]]]
         c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
         set before [::test::atm::row $::test::atm::ROMEO 6161]
-        c omemo SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
+        c.omemo.bundling SetBundle $::test::atm::ROMEO 6161 [$::R3 bundle v2]
         list $before [::test::atm::row $::test::atm::ROMEO 6161] [::test::atm::synced]
     } -result {{} {trusted 1} {{romeo@montague.lit 6161}}}
 
@@ -573,5 +573,143 @@ test atm-off-reads-nothing {with auto trust turned off, a trust message from our
         c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
         list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced] [llength [c delivered]]
     } -result {{undecided 0} {} 0}
+
+# -- refusals no case held (2026-12-25) ----------------------------------------------
+
+# Our phone verified here, its trust messages counting.
+proc ::test::atm::phoneCounts {} {
+    ::test::atm::up
+    c omemo SetTrust -jid $::test::atm::JBARE -device 999 -state trusted
+    c clear
+}
+
+test atm-nothing-decides-this-device-s-own-key {a trust message from our verified phone distrusting this device's own key, one naming a key that is no OMEMO 2 key, and a scanned URI distrusting this device change nothing} \
+    {*}$common -body {
+        ::test::atm::phoneCounts
+        set own [dict get [c omemo OwnBundle v2] identity_key]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone [::test::atm::tm [list \
+            [dict create jid $::test::atm::JBARE trust {} distrust [list $own]]]]]
+        c.omemo.trustsending AtmKeyDecision $::test::atm::ROMEO short untrusted atmNone
+        set kept [c.omemo.trustsending AtmText bykey]
+        set uri [catch {c omemo apply_trust_uri -uri \
+            "xmpp:juliet@capulet.lit?trust-message;encryption=urn:xmpp:omemo:2;distrust=[binary encode hex $own]"} r]
+        list $uri $r [::test::atm::synced] $kept [info exists atmNone] \
+            [llength [c events <TrustChanged>]] [dict exists [c omemo Row $::test::atm::JBARE [c omemo device_id]] trust]
+    } -result {0 {} {} {} 0 0 0}
+
+test atm-a-compromised-device-is-not-lifted {neither a trust message from our verified phone nor a scanned URI trusts a device whose key changed: compromised is left by accept_identity alone} \
+    {*}$common -body {
+        ::test::atm::phoneCounts
+        c omemo set_blind_trust -value 0
+        c omemo KeyChanged $::test::atm::ROMEO 5151 [string repeat ab 32]
+        c clear
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone [::test::atm::tm [list \
+            [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]]
+        set uri [c omemo apply_trust_uri -uri \
+            "xmpp:romeo@montague.lit?trust-message;encryption=urn:xmpp:omemo:2;trust=[::test::atm::hex $::R2]"]
+        list [::test::atm::row $::test::atm::ROMEO 5151] $uri [::test::atm::synced]
+    } -result {{compromised 0} {} {}}
+
+test atm-a-trust-message-of-another-encryption-is-not-read {a trust message that says its keys are another encryption's, sealed by our verified phone, changes nothing} \
+    {*}$common -body {
+        ::test::atm::phoneCounts
+        set tm [::tacky::tm::element $::tacky::atm::NS eu.siacs.conversations.axolotl \
+            [list [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone $tm]
+        list [::test::atm::row $::test::atm::ROMEO 5151] [::test::atm::synced]
+    } -result {{undecided 0} {}}
+
+test atm-what-waits-is-bounded {the trust messages kept from devices not authenticated are the newest ATM_MAX_POSTPONED, and turned off they are not acted on when their device is verified} \
+    {*}$common -body {
+        ::test::atm::up
+        set max $::xmpp::client::omemo::ATM_MAX_POSTPONED
+        set tm [::tacky::tm::parse [::test::atm::tm [list \
+            [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]]]
+        for {set i 0} {$i < $max + 3} {incr i} {
+            c omemo AtmReceived $::test::atm::ROMEO 4242 $tm [list $i 1]
+        }
+        set kept [c.omemo.trustsending AtmText postponed]
+        c omemo set_auto_trust -enabled 0
+        c omemo trust -jid $::test::atm::ROMEO -device 4242 -state trusted
+        list [expr {[llength $kept] == $max}] [lindex $kept 0 3] [::test::atm::row $::test::atm::ROMEO 5151] \
+            [llength [c.omemo.trustsending AtmText postponed]]
+    } -result {1 3 {undecided 0} 0}
+
+test atm-an-archived-trust-message-is-dated-by-its-envelope-or-the-archive {an archived one's time is its envelope's <time/>, now when that is past ATM_AHEAD from now, the archive's stamp without one, and now for an archive stamp ahead} \
+    {*}$common -body {
+        tacky::clock freeze
+        try {
+            set now [tacky::clock microseconds]
+            set far [expr {$now + ($::xmpp::client::omemo::ATM_AHEAD + 60) * 1000000}]
+            set out {}
+            foreach {us ts} [list [expr {$now - 5000000}] 7 $far 7 "" [expr {$now - 9000000}] "" $far "" ""] {
+                set at [c omemo AtmWhenArchived [dict create envelope [dict create time_us $us time_exact 1]] $ts]
+                lappend out [list [expr {([lindex $at 0] - $now) / 100000}] [lindex $at 1]]
+            }
+            set out
+        } finally { tacky::clock thaw -drop }
+    } -result {{-50 1} {0 1} {-90 0} {0 1} {0 1}}
+
+test atm-a-live-trust-message-from-the-future-counts-as-now {a <time/> further ahead than ATM_AHEAD is the sender's word alone: the message counts as sent now, so a later real refusal still wins} \
+    {*}$common -body {
+        ::test::atm::phoneCounts
+        set far [expr {[clock microseconds] + 3600 * 1000000}]
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone [::test::atm::tm [list \
+            [dict create jid $::test::atm::ROMEO trust [list [$::R2 identity v2]] distrust {}]]] "" $far]
+        set first [::test::atm::row $::test::atm::ROMEO 5151]
+        after 5
+        c feed [::test::atm::sends $::J2 $::test::atm::JBARE/phone [::test::atm::tm [list \
+            [dict create jid $::test::atm::ROMEO trust {} distrust [list [$::R2 identity v2]]]]] "" \
+            [clock microseconds]]
+        list $first [::test::atm::row $::test::atm::ROMEO 5151]
+    } -result {{trusted 1} {untrusted 0}}
+
+test atm-the-stamps-kept-are-bounded-and-only-go-forward {the time kept for a key does not go back, at most ATM_MAX_BYKEY keys have one, and at most ATM_MAX_SEEN messages are remembered as read} \
+    {*}$common -body {
+        ::test::atm::up
+        set saved [list $::xmpp::client::omemo::ATM_MAX_BYKEY $::xmpp::client::omemo::ATM_MAX_SEEN]
+        set ::xmpp::client::omemo::ATM_MAX_BYKEY 3
+        set ::xmpp::client::omemo::ATM_MAX_SEEN 4
+        try {
+            c.omemo.trustsending AtmNoteAt romeo@montague.lit k0 {100 1}
+            c.omemo.trustsending AtmNoteAt romeo@montague.lit k0 {50 1}
+            set forward [dict get [c.omemo.trustsending AtmText at] {romeo@montague.lit k0}]
+            foreach k {k1 k2 k3} { c.omemo.trustsending AtmNoteAt romeo@montague.lit $k {10 1} }
+            set m {}
+            for {set i 0} {$i < 5} {incr i} {
+                lappend m [j message -from romeo@montague.lit/x { j stanza-id -ns urn:xmpp:sid:0 -id s$i -by $::test::atm::JBARE }]
+            }
+            set first [lmap s $m { c omemo AtmOnce $s romeo@montague.lit }]
+            list $forward [lmap k [dict keys [c.omemo.trustsending AtmText at]] { lindex $k 1 }] $first \
+                [c omemo AtmOnce [lindex $m 4] romeo@montague.lit] [dict size [c.omemo.trustsending AtmText seen]] \
+                [c omemo AtmOnce [lindex $m 0] romeo@montague.lit] \
+                [c omemo AtmOnce [j message -from romeo@montague.lit/x] romeo@montague.lit]
+        } finally {
+            lassign $saved ::xmpp::client::omemo::ATM_MAX_BYKEY ::xmpp::client::omemo::ATM_MAX_SEEN
+        }
+    } -result {100 {k1 k2 k3} {1 1 1 1 1} 0 4 1 1}
+
+test atm-an-older-word-about-a-key-not-seen-does-not-lift-a-later-refusal {what our phone said of a key before its device came is applied by its time when a 0.3 key exchange brings the key: older than what was last said of it, it is not} \
+    {*}$common -body {
+        ::test::atm::up
+        set pin [string repeat cd 32]
+        c.omemo.trustsending AtmByKey $::test::atm::ROMEO $pin [list trusted 1000 1]
+        c.omemo.trustsending AtmNoteAt $::test::atm::ROMEO $pin {5000000 1}
+        c omemo PutRow $::test::atm::ROMEO 6161 [dict create key $pin trust undecided new_key "" proven legacy first_seen 0 last_active 0]
+        c omemo AtmNewRow $::test::atm::ROMEO 6161
+        set old [::test::atm::row $::test::atm::ROMEO 6161]
+        c.omemo.trustsending AtmByKey $::test::atm::ROMEO $pin [list trusted 9000000 1]
+        c omemo AtmNewRow $::test::atm::ROMEO 6161
+        set new [::test::atm::row $::test::atm::ROMEO 6161]
+        list $old $new [::test::atm::synced]
+    } -result {{undecided 0} {trusted 1} {{romeo@montague.lit 6161}}}
+
+test atm-no-trust-message-under-0.3 {a chat set to OMEMO 0.3 alone gets no trust message, and one whose keys are still to come is sent once they are} \
+    {*}$common -body {
+        ::test::atm::up
+        c omemo set_mode -jid $::test::atm::ROMEO -mode legacy
+        set code [catch {c.omemo.trustsending AtmEncrypt $::test::atm::ROMEO {}} e o]
+        list $code [dict get $o -errorcode]
+    } -result {1 {TACKY_OMEMO_TERMINAL MODE}}
 
 cleanupTests

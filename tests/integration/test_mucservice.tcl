@@ -1,4 +1,4 @@
-# tacky::xmpp::mucservice (tacky/xmpp/mucservice) against a real server:
+# tacky::xmpp::mucservice (tacky/xmpp/services/mucservice) against a real server:
 # the rig's component (server_component, as test_component.tcl takes it)
 # serves a room from the memory backend, and the library's own MUC client
 # -- two rig accounts through the server -- uses it as any MUC client would:

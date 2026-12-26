@@ -1075,7 +1075,7 @@ test caps-time-and-version-refuse-a-contact-who-cannot-see-our-presence {a conta
 } -result {{error 1 {} {}} {error 1 {} 0 0}}
 
 test caps-time-answers-a-gateway-in-the-roster \
-    {a gateway's domain JID that is a roster contact (both, as after registering) gets our time: tackygram learns the user's zone so (content-spec.md §11)} \
+    {a gateway's domain JID that is a roster contact (both, as after registering) gets our time: tackygram learns the user's zone so} \
     {*}$caps_account -body {
     $::_client roster StoreItem [j item -jid telegram.example.org -subscription both]
     caps_time_asked telegram.example.org +0200

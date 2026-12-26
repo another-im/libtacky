@@ -69,6 +69,22 @@ foreach how {fresh disconnect} {
         } -result {{} 0 1}
 }
 
+foreach how {closed throws no} {
+    test muc-ends-guest-rejoins-plainly-$how \
+        "a guest's room on a new stream, its way of its own $how: joined as a room is" \
+        {*}$ends_guest -body {
+            ::ms::in
+            c ask answer roomWay mux [list apply {{how room} {
+                if {$how eq "closed"} { error "no store" }
+                list apply {{how verb args} { if {$how eq "throws"} { error shut }; return 0 }} $how
+            }} $how]
+            c.conn fire_disconnect gone; update
+            c.conn clear
+            ::ms::up 0
+            list [::ms::wrote] [c muc IsJoining $::ms::ROOM]
+        } -result {{join me} 1}
+}
+
 test muc-ends-join-nick-the-server-rewrites \
     {our presence under the join's nick as the server writes it (no 210, no id) is the join's answer; under another it is not} \
     {*}$::ms::env -body {
@@ -371,7 +387,7 @@ test muc-ends-somebody-back-ends-the-leaves-that-were-theirs \
         }]]
         set ::ms::events {}
         ::ms::pass 6000
-        list $r [llength [::ms::told PeopleChanged]] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
+        list $r [llength [::ms::told PeopleChanged]] [info exists [lindex [c.muc.absentees info vars LeavingBy] 0](room@muc.example.com)]
     } -result {{d e me new other} 1 0}
 
 set ends_store /tmp/muc-ends-[pid].aps
@@ -418,6 +434,65 @@ a@example.com b@example.com d@example.com
 a@example.com b@example.com d@example.com e@example.com
 a@example.com
 a@example.com b@example.com}
+
+# The room's answer to the iq of ours.
+proc ::ms::reply {iq body} {
+    variable ROOM
+    c.conn feed [j iq -type result -from $ROOM -id [xsearch $iq -get @id] $body]
+}
+
+foreach how {gone unanswered refused notroom removed destroyed} {
+    test muc-ends-join-again-from-the-answer-of-one-$how \
+        "a caller that joins the same room again from inside its join's refusal ($how) has that join: the end of the first does not take it away" \
+        {*}$::ms::running -body {
+            set ::ms::answer {}
+            set again {apply {{text} {
+                c muc join -jid $::ms::ROOM -nick two -command {lappend ::ms::answer}
+            }}}
+            c muc [expr {$how eq "gone" ? "JoinIfExists" : "join"}] -jid $::ms::ROOM -nick me -onerror $again
+            switch $how {
+                refused { ::ms::says $::ms::OPEN; ::ms::refuse conflict }
+                gone { ::ms::says "" item-not-found }
+                unanswered { ::ms::says $::ms::OPEN; ::ms::pass 121000 }
+                notroom {
+                    ::ms::reply [lindex [::ms::asked get http://jabber.org/protocol/disco#info] end] {
+                        j query -ns http://jabber.org/protocol/disco#info { j identity -category account -type registered }
+                    }
+                }
+                removed { c.conn feed [::ms::presence me self 1 type unavailable codes 332] }
+                destroyed {
+                    c.conn feed [j presence -type unavailable -from $::ms::ROOM/me {
+                        j x -ns http://jabber.org/protocol/muc#user { j destroy; j status -code 110 }
+                    }]
+                }
+            }
+            c.conn feed [::ms::presence two self 1]
+            set ::ms::answer
+        } -result {{jid room@muc.example.com nick two}}
+}
+
+test muc-ends-join-from-the-end-of-an-earlier-stay \
+    {a listener of the <Left -failed> told as an earlier stay ends, joining the room under another nick: that join keeps the occupants it hears of, and one that leaves makes no entry of the room again} \
+    {*}$::ms::env -body {
+        set r {}
+        foreach how {join gone} {
+            c muc join -jid $::ms::ROOM -nick me
+            c.conn feed [::ms::presence bob]
+            c bus subscribe ::ends muc:<Left> [list apply {{how args} {
+                c bus unsubscribe ::ends
+                if {$how eq "join"} {
+                    c muc join -jid $::ms::ROOM -nick two
+                } else {
+                    c muc CleanupRoom $::ms::ROOM
+                }
+            }} $how]
+            if {[catch { c.conn feed [::ms::presence me self 1 type unavailable codes 307] } err]} { lappend r $err }
+            lappend r [c muc IsKnown $::ms::ROOM]
+            if {[catch { c muc status -jid $::ms::ROOM -show away } err]} { lappend r $err }
+            catch { c muc CleanupRoom $::ms::ROOM }
+        }
+        set r
+    } -result {1 0}
 
 test muc-ends-hidden-channel-with-requirements-is-the-buss-alone \
     {a hidden room that refuses the join with <requires/> is told on the bus as hidden, never to the host} \
@@ -563,3 +638,23 @@ test muc-ends-room-made-anew-before-its-submit-is-answered \
         }
         set r
     } -result {2 wait {} ok}
+
+foreach how {disconnect fresh} {
+    test muc-ends-lists-of-the-absent-are-asked-on-every-stream-$how \
+        "the lists that say who belongs to a room and is not here are asked once a stream: again after a rejoin on the next ($how)" \
+        {*}$::ms::env -body {
+            set r {}
+            foreach n {1 2} {
+                c.conn clear
+                ::ms::in "" affil owner
+                c muc people -jid $::ms::ROOM
+                update
+                c muc people -jid $::ms::ROOM
+                update
+                lappend r [::ms::listsAsked]
+                if {$how eq "disconnect"} { c.conn fire_disconnect gone; update } else { ::ms::linkLost }
+                ::ms::up 0
+            }
+            set r
+        } -result {3 3}
+}

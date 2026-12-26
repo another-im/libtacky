@@ -71,10 +71,7 @@ namespace eval ::test::push_int {
     proc cleanup {} {
         variable ROMEO
         variable SERVICE_JID
-        catch {
-            [tacky client $ROMEO] push remove_target \
-                -serviceJid $SERVICE_JID -node int-test
-        }
+        catch {push_forget $ROMEO $SERVICE_JID int-test}
         catch {tacky destroy}
     }
 

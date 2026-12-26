@@ -556,6 +556,40 @@ test jinglefile-stalled-receive-fails \
     list $active $gone $state [string match "no byte moved for * s" $why]
 } -result {active 1 failed 1}
 
+test jinglefile-stall-clock-of-a-system-set-back \
+    {the system's time set back an hour while a file arrives: the next byte starts the stall watch anew by the new time, so bytes that go on are not taken for a stall, and a stall after them ends the transfer in the watch's own time, not an hour later} \
+    {*}$::fjt::common -body {
+    ::fjt::contacts
+    ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC]
+    set path [::fjt::write_file back.png 60000]
+    c message send_file -chat $::fjt::RBARE -path $path
+    ::fjt::pump
+    set sid [lindex [::fjt::sids c] 0]
+    mockrtc::fire [::fjt::pc c $sid] localDescription sdp [::fjt::sdp offer] sdpType offer
+    ::fjt::pump
+    mockrtc::fire [::fjt::pc d $sid] localDescription sdp [::fjt::sdp answer] sdpType answer
+    ::fjt::pump
+    set ::tacky_jinglefile::STALL_TIMEOUT_MS 5000
+    set ::tacky_jinglefile::STALL_SLACK_MS 0
+    tacky::clock freeze 1700000000000000
+    try {
+        set ddc [::fjt::pc d $sid]
+        ::fjt::opened $ddc
+        set cdc [::fjt::dc c $sid]
+        ::fjt::opened $cdc
+        set pieces [mockrtc::sent $cdc]
+        mockrtc::fire $ddc dataMessage bytes [lindex $pieces 0]
+        tacky::clock advance 4000
+        # An hour back. Tcl's `after` waits by the system's time.
+        tacky::clock freeze [expr {1700000004000000 - 3600 * 1000000}]
+        mockrtc::fire $ddc dataMessage bytes [lindex $pieces 1]
+        tacky::clock advance 4900
+        set out [list [expr {$sid in [::fjt::sids d]}]]
+        tacky::clock advance 200
+        lappend out [expr {$sid in [::fjt::sids d]}] [lindex [::fjt::last_update d] 0]
+    } finally { tacky::clock thaw -drop }
+} -result {1 0 failed}
+
 test jinglefile-destroyed-module-leaves-no-timer-behind \
     {the module destroyed with an offer pending leaves neither the offer's clock nor the row memory to fire into a command that is gone} \
     {*}$::fjt::common -body {

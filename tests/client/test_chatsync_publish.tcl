@@ -1,4 +1,4 @@
-# Tests for chatsync.tcl over the sync store with an OMEMO identity: a
+# Tests for mute.tcl over the sync store with an OMEMO identity: a
 # mute goes into the open tier (https://ns.another.im/sync/0) sealed, as
 # entry mute/<chat> in space `tacky`; another device's entry, merged from
 # the node, is applied and told; a tombstone; two devices muting different

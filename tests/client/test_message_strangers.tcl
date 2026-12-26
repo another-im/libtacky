@@ -905,8 +905,8 @@ test strangers-call-propose-from-a-room-occupant-is-dropped \
 # Someone the rule dropped messages from, a contact later (the user
 # accepted their subscription request, here or on another device): their
 # chat's newest archive page is asked for once, on a live stream, so what
-# they wrote while a stranger shows (message.tcl StrangerDropped,
-# OnRosterAdmit). Until 1.2.14 nothing asked again, and the chat stayed
+# they wrote while a stranger shows (strangers.tcl dropped,
+# rosterChanged). Until 1.2.14 nothing asked again, and the chat stayed
 # empty with no word that they had written (the MAM fuzzer's
 # r_stranger_then_added).
 test strangers-admitted-later-fetches-what-was-dropped \
@@ -1002,8 +1002,8 @@ foreach {name yes} {
             st_with_answer $EVE [list [list $theirs true]]
             lappend out [dict get $::st_goto messages]
             set ::st_fetched -
-            $::_client message OnFetchById $EVE e2 {set ::st_fetched} [dict create messages [lrange $theirs 1 1]]
-            lappend out $::st_fetched [$::_client message SearchIngest $EVE [dict create messages $theirs]] \
+            $::_client message pages OnFetchById $EVE e2 {set ::st_fetched} [dict create messages [lrange $theirs 1 1]]
+            lappend out $::st_fetched [$::_client message searches ingest $EVE [dict create messages $theirs]] \
                 [llength [$::_client message messagestore rows $EVE]]
             @YES@
             lappend out [st_with_answer $EVE [list [list $theirs true] [list $theirs true]]] \
@@ -1050,9 +1050,9 @@ proc st_sign_in {} {
 }
 # Another process on the same store.
 proc st_forgets {} {
-    set [$::_client message info vars PageAdmits] {}
-    foreach v {StrangerList StrangerTaken DroppedAsking} { set [$::_client message info vars $v] {} }
-    set [$::_client message info vars StrangerRead] 0
+    set [$::_client message strangers info vars Admitted] {}
+    foreach v {Dropped Taken Asking} { set [$::_client message strangers info vars $v] {} }
+    set [$::_client message strangers info vars Read] 0
 }
 proc st_look {} { st_history $::EVE; tacky_mam_serve $::st_archive }
 set st_yes [list contact {
@@ -1225,7 +1225,7 @@ test strangers-a-rule-that-fails-lets-nobody-in \
             st_propose eve@example.org/pc s1
             lappend out [st_ringing_sent] [st_events <Incoming>] \
                 [tacky_stranger $::_client eve@example.org $msg 1] \
-                [$::_client omemo StrangerBlocked eve@example.org $msg] \
+                [$::_client.omemo.incoming StrangerBlocked eve@example.org $msg] \
                 [$::_client muc StrangerFrom eve@example.org/pc $msg] \
                 [$::_client captcha StrangerBlocked eve@example.org/pc $msg] \
                 [tacky_stranger $::_client ann@example.org $msg 1 1]
@@ -1341,6 +1341,371 @@ test strangers-dropped-flood-keeps-who-wrote-before-it \
         set l [$::_client message StrangerDropped list]
         list $n [llength $l] [lindex $l 0] [expr {$l eq [st_dropped_stored]}]
     } -result {{31 0} 32 carol@example.org 1}
+
+# What no case held before the rule got a part of its own (2026-12-25): a
+# line of the code changed went past every suite.
+proc st_ago {secs} { clock format [expr {[tacky::clock seconds] - $secs}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC }
+proc st_holes {chat} { llength [lmap r [$::_client message messagestore rows $chat] { if {[dict get $r kind] ne "hole"} continue; set r }] }
+# The archive queries `with` JID written so far.
+proc st_asked_with {jid} {
+    llength [lmap s [$::_client conn get_written] {
+        if {[xsearch $s query -ns urn:xmpp:mam:2] eq "" || $jid ni [xsearch $s query x field value -gather body]} continue
+        set s
+    }]
+}
+proc st_since {jid} { $::_client message StrangerDropped since $jid }
+
+test strangers-held-lines-are-bounded-and-each-run-s-own \
+    {of what one run drops StrangerHeldMax lines are held for a later page that shows we wrote to their sender, and handed over once; what a run that broke off held is not the next one's} \
+    {*}$st_common -body {
+        st_closed
+        set saved $::tacky_message::StrangerHeldMax
+        set ::tacky_message::StrangerHeldMax 2
+        try {
+            $::_client conn configure -bound-jid $::acc/res
+            $::_client conn fire_ready 0
+            set page {}
+            foreach n {1 2 3} { lappend page [st_mam_at b$n bob@example.org/pc $::acc $n 2024-01-01T00:0$n:00Z] }
+            tacky_mam_answer [tacky_account_query] $page false
+            $::_client message HoldStranger eve@example.org x
+            set out [list [llength [$::_client message TakeStrangerHeld {bob@example.org eve@example.org}]] \
+                [llength [$::_client message TakeStrangerHeld bob@example.org]]]
+            # Bob's again, and the link goes before the page below is read.
+            set held [$::_client message strangers info vars Held]
+            dict set $held n 0
+            $::_client message HoldStranger bob@example.org [lindex $page 0]
+            $::_client conn fire_disconnect gone
+            $::_client conn fire_ready 0
+            lappend out [llength [$::_client message TakeStrangerHeld bob@example.org]]
+            $::_client message HoldStranger eve@example.org [lindex $page 1]
+            lappend out [dict keys [dict get [set $held] held]] [dict get [set $held] n]
+        } finally { set ::tacky_message::StrangerHeldMax $saved }
+        set out
+    } -result {2 0 0 eve@example.org 1}
+
+test strangers-the-first-session-s-moment-is-kept \
+    {when the account's first session came up is written once and read by the next process; of what the first walk reads, only what is stamped before it is history} \
+    {*}$st_common -body {
+        set v [$::_client message info vars FirstUpUs]
+        $::_client message NoteFirstUp
+        set first [set $v]
+        after 5
+        set $v ""
+        $::_client message NoteFirstUp
+        set walk [$::_client message accountwalk info vars FirstWalkRun]
+        set was [set $walk]
+        set out [list [expr {[string is entier -strict $first] && [set $v] eq $first}]]
+        foreach run {"" 7} {
+            set $walk $run
+            foreach s {-3600 3600} { lappend out [$::_client message BeforeFirstUp [FormatTimestampISO [expr {$first + $s * 1000000}]]] }
+        }
+        set $walk $was
+        set out
+    } -result {1 0 0 1 0}
+
+test strangers-archived-private-message-passes-by-its-room \
+    {catch-up stores a private message of a room we have bookmarked and are not in, and drops one of a room nobody knows} \
+    {*}$st_common -body {
+        st_closed
+        $::_client bookmarks StoreItem known@conf.example.org [j item -id known@conf.example.org { j conference -ns urn:xmpp:bookmarks:1 -name K }]
+        set page {}
+        foreach room {known unknown} {
+            set r [st_mam p-$room $room@conf.example.org/Bob "psst"]
+            dict set r children [lmap f [dict get $r children] {
+                dict set f children [lmap m [dict get $f children] {
+                    if {[dict get $m tag] eq "message"} { dict lappend m children [j x -ns http://jabber.org/protocol/muc#user] }
+                    set m
+                }]
+                set f
+            }]
+            lappend page $r
+        }
+        tacky_catchup_run [dict create complete 1 messages $page]
+        list [st_rows known@conf.example.org/Bob] [st_rows unknown@conf.example.org/Bob] [st_rows unknown@conf.example.org]
+    } -result {1 0 0}
+
+test strangers-our-own-chat-is-read-as-any \
+    {the page asked for the chat with ourselves is no stranger's} \
+    {*}$st_common -body {
+        st_closed
+        st_walked
+        st_history $::acc
+        st_with_answer $::acc [list [list [list [st_mam_at n1 $::acc/phone $::acc "a note" 2024-01-01T00:01:00Z]] true]]
+        list [st_said $::acc] [$::_client message StrangerDropped list]
+    } -result {{{a note}} {}}
+
+test strangers-a-gateway-s-word-in-an-older-page-opens-the-chat \
+    {a chat whose newest page is a mail gateway's stranger's is read as it was asked for once an older page has a mail that says its sender is a contact} \
+    {*}$st_common -body {
+        st_closed
+        st_walked
+        $::_client roster StoreItem [j item -jid mail.example.org -subscription both]
+        set who carol%example.com@mail.example.org
+        proc st_mail {id stamp args} {
+            set r [st_mam_at $id carol%example.com@mail.example.org $::acc $id $stamp]
+            dict set r children [lmap f [dict get $r children] {
+                dict set f children [lmap m [dict get $f children] {
+                    if {[dict get $m tag] eq "message"} { dict lappend m children [j mail -ns https://ns.another.im/mail/0 {*}$args] }
+                    set m
+                }]
+                set f
+            }]
+        }
+        set new [list [st_mail m2 2024-01-01T00:02:00Z]]
+        set old [list [st_mail m1 2024-01-01T00:01:00Z -contact true]]
+        st_history $who
+        list [st_with_answer $who [list [list $new false] [list $old true] [list $new true]]] [st_said $who]
+    } -result {3 m2}
+
+test strangers-a-page-held-back-is-remembered-from-its-first-line \
+    {the stamp kept with a JID whose chat was opened is the oldest of the page's, whatever the order; a line dropped with an earlier stamp moves it back and is written, a later one does neither; the next process reads JID and stamp} \
+    {*}$st_common -body {
+        st_closed
+        st_walked
+        st_history $EVE
+        st_with_answer $EVE [list [list [list [st_mam_at e1 $EVE/pc $::acc one 2024-01-01T01:00:00Z] \
+            [st_mam_at e2 $EVE/pc $::acc two 2024-01-01T02:00:00Z]] true]]
+        set at [ParseTimestamp 2024-01-01T01:00:00Z]
+        set out [expr {([st_since $EVE] - $at) / 1000000}]
+        st_forgets
+        lappend out [expr {([st_since $EVE] - $at) / 1000000}]
+        foreach s {7200 -3600} {
+            set n [st_count_store { $::_client message StrangerDropped add $EVE [expr {$at + $s * 1000000}] }]
+            lappend out [lindex $n 0] [expr {([st_since $EVE] - $at) / 1000000}]
+        }
+        # A JID an older build kept has no stamp: a dropped line gives it none
+        # (what came before it is not known), an opened chat's page does.
+        $::_client message StrangerDropped keep dan@example.org ""
+        foreach op {add keep} { $::_client message StrangerDropped $op dan@example.org $at; lappend out [expr {[st_since dan@example.org] eq $at}] }
+        set out
+    } -result {0 0 0 0 1 -3600 0 1}
+
+test strangers-an-opened-chat-is-looked-back-in-so-many-pages \
+    {MaxFillPages pages of a stranger's chat are asked for, the newest held back among them, and no more; an error and a call cancelled meanwhile end it, the first with an answer} \
+    {*}$st_common -body {
+        st_closed
+        st_walked
+        set saved $::tacky_message::MaxFillPages
+        set ::tacky_message::MaxFillPages 3
+        try {
+            set pages {}
+            foreach n {9 8 7 6 5 4} { lappend pages [list [list [st_mam_at e$n $EVE/pc $::acc $n 2024-01-01T00:0$n:00Z]] false] }
+            st_history $EVE
+            set out [list [st_with_answer $EVE $pages] $::st_got]
+            # The older page fails.
+            st_history $EVE
+            st_with_answer $EVE [lrange $pages 0 0]
+            set iq [tacky_mam_last]
+            tacky_mam_fail $iq
+            update
+            lappend out $::st_got
+            # The host lets the call go.
+            set ::st_got -
+            set ::st_err {}
+            $::_client message history -chat $EVE -before "" -limit 50 -tag t1 -command {set ::st_got} -onerror {lappend ::st_err}
+            st_with_answer $EVE [lrange $pages 0 0]
+            $::_client message cancel -tag t1
+            set before [st_asked_with $EVE]
+            st_with_answer $EVE [lrange $pages 1 1]
+            lappend out $::st_got $::st_err [expr {[st_asked_with $EVE] - $before}]
+        } finally { set ::tacky_message::MaxFillPages $saved }
+        set out
+    } -result {3 {} {} - cancelled 0}
+
+test strangers-the-yes-asks-when-there-is-somebody-to-ask \
+    {nothing is asked of the archive for one let in while there is no stream, nor of an account with no archive; the JID stays remembered} \
+    {*}$st_common -body {
+        st_closed
+        st_walked
+        st_feed $EVE/pc {j body -body one}
+        set archive [$::_client message accountwalk info vars AccountArchive]
+        set was [set $archive]
+        set $archive 0
+        $::_client message AskDropped $EVE
+        update
+        set out [st_asked_with $EVE]
+        set $archive $was
+        $::_client conn fire_disconnect gone
+        $::_client message AskDropped $EVE
+        update
+        lappend out [dict size [set [$::_client message strangers info vars Asking]]] [$::_client message StrangerDropped list]
+    } -result {0 0 eve@example.org}
+
+test strangers-an-answer-that-failed-is-asked-again \
+    {what was dropped did not come (an error): the JID stays, and the next yes asks again; an answer to a question of an earlier stream files nothing} \
+    {*}$st_common -body {
+        st_closed
+        st_walked
+        st_feed $EVE/pc {j body -body one}
+        $::_client message AskDropped $EVE
+        update
+        tacky_mam_fail [tacky_mam_last]
+        update
+        set out [list [st_asked_with $EVE] [$::_client message StrangerDropped list]]
+        $::_client message AskDropped $EVE
+        update
+        lappend out [st_asked_with $EVE]
+        set page [dict create complete 1 last e1 messages [list [st_mam_at e1 $EVE/pc $::acc one [st_ago 5]]]]
+        $::_client message strangers Answered $EVE 999 {-start x} 1 0 $page
+        lappend out [st_said $EVE] [$::_client message StrangerDropped list]
+    } -result {1 eve@example.org 2 {} eve@example.org}
+
+test strangers-more-than-the-pages-of-one-yes-comes-after-the-next-walk \
+    {of more lines than DroppedPagesMax pages hold the rest leaves a hole and the JID remembered from there; the next sign-in brings it, and each time the host is told how many came} \
+    {*}$st_common -body {
+        st_closed
+        set ::st_archive {}
+        set knobs {ForwardPageMax DroppedPagesMax DroppedMarginUs}
+        set saved [lmap k $knobs { set ::tacky_message::$k }]
+        foreach k {ForwardPageMax DroppedPagesMax} v {3 2} { set ::tacky_message::$k $v }
+        proc st_done {} { lmap e $::_emitted { if {[lindex $e 1] ne "<CatchupDone>" || [dict getdef [lrange $e 2 end] -jid ""] ne $::EVE} continue; dict get [lrange $e 2 end] -count } }
+        try {
+            st_sign_in
+            foreach n [lseq 1 10] { st_wrote $n }
+            eval [dict get $st_yes contact]
+            tacky_mam_serve $::st_archive
+            set out [list [st_said $EVE] [st_holes $EVE] [$::_client message StrangerDropped list] [st_done]]
+            $::_client conn fire_disconnect gone
+            # (no margin now: the lines here are milliseconds apart)
+            set ::tacky_message::DroppedMarginUs 0
+            st_sign_in
+            lappend out [st_said $EVE] [st_holes $EVE] [$::_client message StrangerDropped list]
+        } finally { foreach k $knobs v $saved { set ::tacky_message::$k $v } }
+        set out
+    } -result {{1 2 3 4 5 6} 1 eve@example.org 6 {1 2 3 4 5 6 7 8 9 10} 0 {}}
+
+test strangers-the-list-of-the-dropped-is-held-to-its-size-and-its-hour \
+    {the list gives up who was dropped least recently past StrangerDroppedMax; a full hour takes one more only where the user opened the chat; an hour later anyone's is taken again} \
+    {*}$st_common -body {
+        st_closed
+        set knobs {StrangerDroppedMax StrangerDroppedPerHour}
+        set saved [lmap k $knobs { set ::tacky_message::$k }]
+        foreach k $knobs v {3 4} { set ::tacky_message::$k $v }
+        try {
+            foreach who {a b c a d e} { $::_client message StrangerDropped add $who@example.org 5 }
+            set out [list [$::_client message StrangerDropped list]]
+            $::_client message StrangerDropped keep f@example.org 5
+            lappend out [$::_client message StrangerDropped list]
+            set taken [$::_client message strangers info vars Taken]
+            set $taken [lmap t [set $taken] { expr {$t - 3600} }]
+            $::_client message StrangerDropped add g@example.org 5
+            lappend out [$::_client message StrangerDropped list] [llength [set $taken]]
+        } finally { foreach k $knobs v $saved { set ::tacky_message::$k $v } }
+        set out
+    } -result {{c@example.org a@example.org d@example.org} {a@example.org d@example.org f@example.org} {d@example.org f@example.org g@example.org} 1}
+
+test strangers-a-whole-roster-looks-at-everyone-dropped \
+    {a contact taken off the roster has nothing asked; a roster read whole has every JID remembered looked at} \
+    {*}$st_common -body {
+        st_closed
+        st_walked
+        foreach who [list $EVE dan@example.org] { st_feed $who/pc {j body -body one} }
+        $::_client roster StoreItem [j item -jid $EVE -subscription both]
+        $::_client message strangers rosterChanged -action remove -jid $EVE
+        set out [st_asked_with $EVE]
+        $::_client message strangers rosterChanged -action clear -jid ""
+        lappend out [st_asked_with $EVE] [st_asked_with dan@example.org]
+    } -result {0 1 0}
+
+test strangers-the-domains-named-for-the-call-tier-are-the-rule-s \
+    {KnownDomains names the listed services, the roster's bare domains and the services of rooms bookmarked and subscribed to, no user's own domain; each is known to the rule, a room only subscribed to included} \
+    {*}$st_common -body {
+        st_listed listed.example.org
+        $::_client roster StoreItem [j item -jid gw.example.org -subscription none]
+        $::_client roster StoreItem [j item -jid carol@people.example.org -subscription both]
+        $::_client bookmarks StoreItem book@rooms.example.org [j item -id book@rooms.example.org { j conference -ns urn:xmpp:bookmarks:1 -name B }]
+        oo::objdefine $::_client method muc {args} {
+            if {[lindex $args 0] eq "SubscribedRooms"} { return sub@channels.example.org }
+            next {*}$args
+        }
+        try {
+            set out [$::_client message KnownDomains]
+            lappend out {*}[lmap d {listed.example.org gw.example.org people.example.org rooms.example.org channels.example.org} { $::_client message KnownDomain $d }]
+        } finally { oo::objdefine $::_client deletemethod muc }
+        set out
+    } -result {channels.example.org gw.example.org listed.example.org rooms.example.org 1 1 0 1 1}
+
+test strangers-an-anonymous-account-has-no-roster-to-wait-for \
+    {with the list of services in and no roster ever fetched, an anonymous account's rule decides about a domain; without the list it does not} \
+    {*}$st_common -body {
+        oo::objdefine $::_client method anonymous {} { return $::st_anon }
+        set out {}
+        try {
+            set ::st_anon 1
+            lappend out [$::_client message DomainsTold]
+            $::_client search NoteListed {} 1
+            foreach ::st_anon {0 1} { lappend out [$::_client message DomainsTold] }
+        } finally { oo::objdefine $::_client deletemethod anonymous }
+        set out
+    } -result {0 0 1}
+
+test strangers-only-a-message-of-ours-says-we-wrote \
+    {of a page's own stanzas a body or a sealed one to somebody admits them; a receipt, a groupchat, a bounce and what somebody else wrote do not} \
+    {*}$st_common -body {
+        set n 0
+        dict keys [$::_client message OwnRecipients [lmap {to type from body} {
+            body@x.example chat user@test.example.com/a {j body -body hi}
+            sealed@x.example chat user@test.example.com/a {j encrypted -ns urn:xmpp:omemo:2}
+            receipt@x.example chat user@test.example.com/a {j received -ns urn:xmpp:receipts}
+            room@x.example groupchat user@test.example.com/a {j body -body hi}
+            bounce@x.example error user@test.example.com/a {j body -body hi}
+            theirs@x.example chat eve@x.example/a {j body -body hi}
+            Upper@X.example chat user@test.example.com/a {j body -body hi}
+        } {
+            j result -ns urn:xmpp:mam:2 -id r[incr n] {
+                j forwarded -ns urn:xmpp:forward:0 { j message -from $from -to $to -type $type { eval $body } }
+            }
+        }] user@test.example.com]
+    } -result {body@x.example sealed@x.example upper@x.example}
+
+test strangers-a-call-from-an-unknown-domain-with-its-own-door \
+    {calls_from_strangers "0" set: until a list of our services ever came an unknown domain's call is a stranger's though its message passes} \
+    {*}$st_common -body {
+        st_closed
+        st_calls 0
+        set call [j message -from bot.example.net { j propose -ns urn:xmpp:jingle-message:0 -id c1 }]
+        list [$::_client message CallStrangerBlocked bot.example.net $call] [$::_client message StrangerBlocked bot.example.net $call]
+    } -result {1 0}
+
+test strangers-a-nick-names-only-who-sent-it \
+    {the nick a one-to-one message carries is its sender's; one relayed by a room (muc#user), in a chat that is not the sender's, from a room we know, or of another type names nobody} \
+    {*}$st_common -body {
+        $::_client bookmarks StoreItem known@conf.example.org [j item -id known@conf.example.org { j conference -ns urn:xmpp:bookmarks:1 -name K }]
+        lmap {chat from type more} {
+            a@x.example a@x.example chat {}
+            a@x.example a@x.example normal {}
+            a@x.example a@x.example chat {j x -ns http://jabber.org/protocol/muc#user}
+            b@x.example a@x.example chat {}
+            known@conf.example.org known@conf.example.org chat {}
+            a@x.example a@x.example headline {}
+        } {
+            $::_client message CarriedNick $chat $from [j message -from $from/r -type $type {
+                j nick -ns http://jabber.org/protocol/nick -body " Ann "
+                eval $more
+            }]
+        }
+    } -result {Ann Ann {} {} {} {}}
+
+test strangers-a-bounce-is-nobody-s-knock \
+    {an error stanza is the answer to one of ours: its sender is no stranger for it} \
+    {*}$st_common -body {
+        st_closed
+        lmap t {error chat} { $::_client message IsStranger $EVE [j message -type $t -from $EVE/pc] }
+    } -result {0 1}
+
+test strangers-a-mail-gateway-by-each-of-its-words \
+    {a gateway is a mail gateway when the stanza is a mail, when it said so as a contact request was judged, and when our server's list of services has the feature; else it is any gateway} \
+    {*}$st_common -body {
+        set mail [j message -from x@a.example { j mail -ns https://ns.another.im/mail/0 }]
+        set out [list [$::_client message MailGateway x@a.example] [$::_client message MailGateway x@a.example $mail]]
+        $::_client roster OnGatewayInfo b.example {set ::st_gw yes} {set ::st_gw no} [j iq -type result -from b.example {
+            j query -ns http://jabber.org/protocol/disco#info { j identity -category gateway -type smtp; j feature -var https://ns.another.im/mail/0 }
+        }]
+        lappend out [$::_client message MailGateway x@b.example]
+        set [$::_client search info vars Services] [list {jid other.example features {}} \
+            {jid c.example features https://ns.another.im/mail/0}]
+        lappend out [$::_client message MailGateway x@c.example] [$::_client message MailGateway x@other.example]
+    } -result {0 1 1 1 0}
 
 # The account's call history read from the archive (calls.tcl
 # ObserveSibling): a stranger's old call is no row with the call door shut.

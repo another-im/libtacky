@@ -294,14 +294,14 @@ test message-mucsub-archived-event-before-the-subscription-is-known \
         set other [dict replace [sub_archived_event [sub_msg alice "not ours" r7]] \
             attrs [list from other@muc.example.com to $::acc]]
         sub_mam_answer [sub_mam_iq] [list u7 $other u8 [sub_archived_event [sub_msg alice "me: while away" r8 -origin a-8]]]
-        set before [list [llength [sub_rows $::room?join]] $::rung [dict size [set [$::_client message info vars Unlisted]]]]
+        set before [list [llength [sub_rows $::room?join]] $::rung [dict size [set [$::_client message unlisted info vars Unlisted]]]]
         mockmucsub::subscribe $::room me
         $::_client mucsub Replace [list muc.example.com [list [dict create jid $::room nick me events messages]]]
         sub_answer_info
         update
         $::_client notify ReleaseHeld
         list $before [lmap m [sub_rows $::room?join] { dict get $m content body }] $::done $::rung \
-            [dict size [set [$::_client message info vars Unlisted]]] [llength [sub_rows other@muc.example.com?join]]
+            [dict size [set [$::_client message unlisted info vars Unlisted]]] [llength [sub_rows other@muc.example.com?join]]
     } -result {{0 {} 2} {{me: while away}} {room@muc.example.com?join 1} {room@muc.example.com?join {me: while away} 1} 0 0}
 
 test message-mucsub-archived-events-before-the-subscription-are-bounded \
@@ -320,6 +320,74 @@ test message-mucsub-archived-events-before-the-subscription-are-bounded \
         } finally { set ::tacky_message::UnlistedMax $saved }
         set took
     } -result {1 1 0 0 0 0}
+
+test message-mucsub-archived-events-before-the-subscription-are-each-room-s \
+    {what waits for the list is a room's own: the room that is listed has its events filed and no other's, a service's list lets go of that service's rooms alone, and an event from an occupant or a service is not kept} \
+    {*}$sub_common -body {
+        mockmucsub::subscribe $::room ""
+        proc sub_hold {id from} {
+            set msg [sub_archived_event [sub_msg alice "line $id" $id]]
+            dict set msg attrs [dict replace [dict get $msg attrs] from $from]
+            $::_client message HoldUnlisted [j result -ns urn:xmpp:mam:2 -id $id { j forwarded -ns urn:xmpp:forward:0 { j #as-is $msg } }] $msg
+        }
+        set out {}
+        foreach {id from} {w1 room@muc.example.com w2 other@muc.example.com w3 far@muc.example.net
+                w4 room@muc.example.com/alice w5 muc.example.com} { lappend out [sub_hold $id $from] }
+        set v [$::_client message unlisted info vars Unlisted]
+        # The room is listed: its own go to be filed.
+        $::_client message OnMucsubListed -jid $::room
+        lappend out [lsort [dict keys [set $v]]]
+        $::_client message DropUnlisted muc.example.com [list $::room]
+        lappend out [dict keys [set $v]]
+    } -result {1 1 1 0 0 {w2 w3} w3}
+
+# Whose a subscribed room's message is (SubscribedOwnId), {body own_id ours} a row.
+proc sub_whose {} {
+    lmap r [$::_client message messagestore rows $::room?join] {
+        if {[dict get $r kind] ne "message"} continue
+        list [dict get $r body] [dict get $r own_id]
+    }
+}
+
+test message-mucsub-in-a-room-that-stamps-nobody-the-nick-says-whose \
+    {a subscribed room that vouches for no occupant id: what comes from the nick we subscribed with is ours, by its id, else its origin-id; another nick's is not} \
+    {*}$sub_common -body {
+        sub_deliver [sub_msg me one s1 -id x1 -origin o1]
+        sub_deliver [sub_msg me two s2 -origin o2]
+        sub_deliver [sub_msg alice three s3 -id x3 -origin o3]
+        sub_whose
+    } -result {{one x1} {two o2} {three {}}}
+
+test message-mucsub-an-occupant-id-says-whose-whatever-the-nick \
+    {in a subscribed room that vouches for occupant ids, the echo of a send of ours teaches us ours: what carries it is ours under any nick, and another's message under our nick is not} \
+    {*}$sub_common -body {
+        $::_client muc SubRoom $::room
+        sub_answer_info {urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+        tacky message send -acc $acc -chat $::room?join -body mine
+        set oid [xsearch [lindex [sub_sent] end] origin-id -ns urn:xmpp:sid:0 -get @id]
+        sub_deliver [sub_msg me mine s1 -id $oid -origin $oid -occ occ-me]
+        sub_deliver [sub_msg phone "from the phone" s2 -id p2 -occ occ-me]
+        sub_deliver [sub_msg me "not me" s3 -id p3 -occ occ-other]
+        lmap w [sub_whose] { list [lindex $w 0] [expr {[lindex $w 1] eq $oid ? "sent" : [lindex $w 1]}] }
+    } -result {{mine sent} {{from the phone} p2} {{not me} {}}}
+
+test message-mucsub-a-page-waits-only-for-an-answer-that-may-come \
+    {a page with a subscribed room's messages is handed on once the room has answered; one that is an error, and one whose rooms have answered, are handed on at once} \
+    {*}$sub_common -body {
+        set ::got {}
+        set page [dict create complete 1 messages [list [j result -ns urn:xmpp:mam:2 -id u1 {
+            j forwarded -ns urn:xmpp:forward:0 { j #as-is [sub_archived_event [sub_msg alice hi s1]] }
+        }]]]
+        set take {apply {{name result} { lappend ::got $name }}}
+        $::_client message RoomInfoFirst [list {*}$take held] $page
+        $::_client message RoomInfoFirst [list {*}$take error] [dict merge $page {error gone}]
+        set before $::got
+        sub_answer_info {urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
+        update
+        set after $::got
+        $::_client message RoomInfoFirst [list {*}$take known] $page
+        list $before $after $::got
+    } -result {error {error held} {error held known}}
 
 test message-mucsub-correction-edits-the-message-it-corrects \
     {in a subscribed room that vouches for occupant ids, a correction through mucsub edits its author's message} \

@@ -149,6 +149,49 @@ test sync-get-and-delete {get answers what was written; delete leaves a tombston
             [sync_entries [sync_open [sync_bid org.example.app theme] $o]] [lindex $::sync_events end]
     } -result {dark 1 0 {{org.example.app theme {} 1}} {org.example.app theme {} 1 0}}
 
+test sync-seen-writes-over-no-newer-entry {`-seen`: a write made from an entry that is not the newest any more writes nothing, publishes nothing and is answered with the newest, a deleted one too; made from that one, or without -seen, it is written; delete the same; one that is no stamp is refused} \
+    {*}$sync_env -body {
+        sync_up
+        set w {{verb args} {
+            set r [$::_client sync $verb -ns shared -key k {*}$args]
+            set ::sync_ts [dict get $r ts]
+            list [dict get $r written] [dict get $r exists] [dict get $r value]
+        }}
+        set out [list [apply $w set -value one -seen 0]]
+        set first $::sync_ts
+        lappend out [apply $w set -value two -seen $first]
+        set second $::sync_ts
+        sync_settle
+        set n [llength [::drafts_srv publishes]]
+        lappend out [apply $w set -value late -seen $first] [apply $w set -value late -seen 0] \
+            [apply $w delete -seen $first] [expr {$::sync_ts == $second}]
+        sync_settle
+        lappend out [expr {[llength [::drafts_srv publishes]] - $n}]
+        lappend out [apply $w delete -seen $second]
+        set gone $::sync_ts
+        lappend out [apply $w set -value back -seen $second] [apply $w set -value back -seen $gone] \
+            [apply $w set -value any]
+        lappend out [catch {$::_client sync set -ns shared -key k -value x -seen soon} m o] [dict get $o -errorcode]
+    } -result {{1 1 one} {1 1 two} {0 1 two} {0 1 two} {0 1 two} 1 0 {1 0 {}} {0 0 {}} {1 1 back} {1 1 any} 1 {TACKY SYNC BAD_TS}}
+
+test sync-seen-tells-two-devices-of-one-stamp-apart \
+    {two devices gave two entries one `ts`: a write made from the one is refused over the other where `-seen_dev` names its device, set and delete alike, and made from the one that is here it is written; with -seen alone as ever; one that is no device is refused} \
+    {*}$sync_env -body {
+        sync_up
+        set e [$::_client sync set -ns shared -key k -value one]
+        set ts [dict get $e ts]
+        set dev [dict get $e dev]
+        set out {}
+        foreach call [list [list set -value two -seen $ts -seen_dev [expr {$dev + 1}]] \
+                [list delete -seen $ts -seen_dev [expr {$dev + 1}]] [list set -value three -seen $ts -seen_dev $dev]] {
+            set r [$::_client sync [lindex $call 0] -ns shared -key k {*}[lrange $call 1 end]]
+            lappend out [list [dict get $r written] [dict get $r value]]
+        }
+        set r [$::_client sync set -ns shared -key k -value four -seen [dict get $r ts]]
+        lappend out [list [dict get $r written] [dict get $r value]]
+        lappend out [catch {$::_client sync set -ns shared -key k -value x -seen 0 -seen_dev me} m o] [dict get $o -errorcode]
+    } -result {{0 one} {0 one} {1 three} {1 four} 1 {TACKY SYNC BAD_TS}}
+
 test sync-same-value-writes-nothing {writing the value a key holds publishes nothing and tells nothing} \
     {*}$sync_env -body {
         sync_up

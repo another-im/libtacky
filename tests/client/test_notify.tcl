@@ -1459,3 +1459,25 @@ test notify-told-is-the-accounts-own \
             [llength [[$::_client store] module_prefix $other notify_told]]
     } -result {4 0}
 
+test notify-a-secret-chats-words-with-its-module-gone \
+    {a line of a secret chat known by its rows in the store alone, or by its address, is told as "Secret message" and no file; so is any chat's while the message module cannot say whether it is a secret one; a contact's line is told in its words} \
+    -constraints mtprotoBuilt {*}$notify_common -body {
+        set out {}
+        foreach {chat enc} {bob@example.com/phone otr tg+e2e-7@gw.example.com mtproto alice@example.com ""} {
+            $::_client message messagestore store [list [dict create timestamp [clock microseconds] chat_jid $chat \
+                from_jid $chat from_resource "" body "the words" server_id "" own_id "" origin_id o-$chat raw_xml "" \
+                server_status "" encryption $enc]]
+            set msg [$::_client message messagestore lastMessage $chat]
+            lappend out [$::_client privateChat $chat] [dict get [$::_client notify LiveAlert $chat $msg] body]
+        }
+        mock_rename ::tacky_message PrivateChat PrivateChat.real
+        oo::define ::tacky_message method PrivateChat {args} { error "store is locked" }
+        try {
+            lappend out [dict get [$::_client notify LiveAlert $chat $msg] body]
+        } finally {
+            mock_rename ::tacky_message PrivateChat {}
+            mock_rename ::tacky_message PrivateChat.real PrivateChat
+        }
+        set out
+    } -result {{} {Secret message} mtproto {Secret message} {} {the words} {Secret message}}
+

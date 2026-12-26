@@ -1,4 +1,4 @@
-# The transfer object (tacky/xmpp/modules/transfer.tcl): the
+# The transfer object (tacky/xmpp/client/httptransfer.tcl): the
 # request/cancel API over its three backends. The host backend against the
 # captured emit stream and the two notifies, the same frames through
 # tacky::core::wire's JSON front, `none`, and the builtin backend (Tacky's own
@@ -590,7 +590,7 @@ test transfer-builtin-done-url-reaches-the-result {the builtin client's done fra
     } -result {{status ok code 200 url http://127.0.0.1:1/after} {status error code 0 message refused error refused}}
 
 # A done frame whose TLS refused the certificate carries the verifier's
-# report (client.tcl's Handshake, CERTPIN): the user of the transfer's
+# report (connect.tcl's Handshake, CERTPIN): the user of the transfer's
 # account is asked, or the installation's when the transfer has no account,
 # before the transfer completes as the error it is. A report for a token no
 # longer held asks nobody.

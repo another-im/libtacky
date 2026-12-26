@@ -1,8 +1,8 @@
 # Silent messages, https://ns.another.im/hints/0 (docs/protocol/hints-0.md): the
-# sends' -silent (message.tcl SilentEl, WriteOrFail), what a received
+# sends' -silent (silent.tcl SilentEl, message.tcl WriteOrFail), what a received
 # marker (or XEP-0334's proposed <no-notify/>) makes of a row and its alert
 # (Classify, notify.tcl), and the marker's place outside the encryption
-# (omemo.tcl SERVER_SIDE).
+# (outside.tcl SERVER_SIDE).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

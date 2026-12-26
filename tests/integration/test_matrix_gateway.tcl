@@ -543,7 +543,7 @@ namespace eval ::test::mx_int {
         componentUp
         server_tacky
         # On (unset is on since 1.3.0), said outright.
-        tacky setting set -key matrix_e2e_enabled -value 1
+        tacky setting set -key olm_enabled -value 1
         # The rig's upload store (a file of ours goes up there) is https
         # under the launcher's certificate.
         tacky setting set -key tls_ca_file -value [server_tls_ca]
@@ -562,7 +562,7 @@ namespace eval ::test::mx_int {
         }
         # The gateway is asked once its subscription is in: as at a
         # reconnect, the module walks the roster's transports.
-        $acc matrix Disco [gw]
+        ::tacky::disco::ask $acc [gw] [list $acc matrixgateway OnDisco [gw]]
         if {[until { $acc matrix IsMatrix [bobJid] } 1] ne 1} { error "the gateway is not seen as Matrix" }
         if {[until { readRomeo } 1] ne 1} {
             error "the device's item never reached its node"
@@ -585,7 +585,7 @@ namespace eval ::test::mx_int {
                 }
             }
         }
-        catch {tacky setting set -key matrix_e2e_enabled -value ""}
+        catch {tacky setting set -key olm_enabled -value ""}
         catch {tacky setting set -key tls_ca_file -value ""}
         catch {tacky destroy}
         httpDown
@@ -944,6 +944,10 @@ namespace eval ::test::mx_int {
         if {$e eq ""} { return "" }
         set d [lrange $e 1 end]
         foreach k {-acc -since -duration_ms} { if {[dict exists $d $k]} { dict unset d $k } }
+        # Whose call an end was of, and when: a stamp of this last minute is
+        # as it should be, any other stays to be seen.
+        if {[dict getdef $d -peer ""] eq [bobJid]} { dict set d -peer BOB }
+        if {abs([clock microseconds] - [dict getdef $d -timestamp 0]) < 60000000} { dict unset d -timestamp }
         list $name {*}$d
     }
 
@@ -1010,7 +1014,7 @@ namespace eval ::test::mx_int {
             lassign [lindex [callsOf m.call.hangup] 0] hang how
             lappend out [M jval $hang reason] $how [lastCall <Ended>] [loggedCalls $acc]
             string map [list $sid SID [bobJid] BOB] $out
-        } -result {{<Outgoing> -sid SID -to BOB -video 0} megolm SID 1 @bob:matrix.org 1 60000 {{candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host generation 0} {}} megolm 1 BOBPARTY megolm <Active> user_hangup megolm {<Ended> -sid SID -outcome ended -direction out -video 0} {{ended out}}}
+        } -result {{<Outgoing> -sid SID -to BOB -video 0} megolm SID 1 @bob:matrix.org 1 60000 {{candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host generation 0} {}} megolm 1 BOBPARTY megolm <Active> user_hangup megolm {<Ended> -sid SID -outcome ended -direction out -video 0 -peer BOB} {{ended out}}}
 
     test matrix-int-bob-declines-romeos-call \
         {bob's sealed m.call.reject to romeo's invite ends romeo's call as declined} \
@@ -1029,7 +1033,7 @@ namespace eval ::test::mx_int {
             until { expr {[lastCall <Ended>] ne ""} } 1
             string map [list $sid SID] [list [lastCall <Ended>] [loggedCalls $acc] \
                 [llength [callsOf m.call.hangup]]]
-        } -result {{<Ended> -sid SID -outcome declined -direction out -video 0} {{declined out}} 0}
+        } -result {{<Ended> -sid SID -outcome declined -direction out -video 0 -peer BOB} {{declined out}} 0}
 
     test matrix-int-bobs-call-in-a-plain-dm \
         {bob's m.call.invite, the gateway's plain <event/> of an unencrypted DM, rings romeo (<Incoming>, video off the SDP); accept applies bob's offer and romeo's answer reaches bob as a plain m.call.answer; bob's hangup ends it, the row logged} \
@@ -1061,7 +1065,7 @@ namespace eval ::test::mx_int {
             lappend out [lastCall <Ended>] [loggedCalls $acc] [llength [callsOf m.call.hangup]] \
                 [dict get [$acc matrix state -jid [bobJid]] encrypted]
             string map [list [bobJid] BOB] $out
-        } -result {{<Incoming> -sid bobcall1 -from BOB -video 1} 1 plain bobcall1 1 {<Ended> -sid bobcall1 -outcome ended -direction in -video 1} {{ended in}} 0 0}
+        } -result {{<Incoming> -sid bobcall1 -from BOB -video 1} 1 plain bobcall1 1 {<Ended> -sid bobcall1 -outcome ended -direction in -video 1 -peer BOB} {{ended in}} 0 0}
 
     test matrix-int-romeo-declines-bobs-call \
         {romeo rejects bob's ringing call: m.call.reject reaches bob through the gateway, the row says declined} \
@@ -1079,7 +1083,7 @@ namespace eval ::test::mx_int {
             until { llength [callsOf m.call.reject] } 1
             lassign [lindex [callsOf m.call.reject] 0] rej how
             list $how [M jval $rej call_id] [lastCall <Ended>] [loggedCalls $acc]
-        } -result {plain bobcall2 {<Ended> -sid bobcall2 -outcome declined -direction in -video 1} {{declined in}}}
+        } -result {plain bobcall2 {<Ended> -sid bobcall2 -outcome declined -direction in -video 1 -peer BOB} {{declined in}}}
 
     componentDown
 }

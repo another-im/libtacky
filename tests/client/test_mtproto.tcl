@@ -1,4 +1,4 @@
-# tacky_mtproto (tacky/xmpp/modules/mtproto.tcl): Telegram-style secret chats
+# tacky_mtproto (tacky/xmpp/encryption/mtproto/mtproto.tcl): Telegram-style secret chats
 # over a gateway, https://ns.another.im/mtproto/1 (docs/protocol/mtproto-1.md).
 # Three clients on mock connections -- juliet's devices c (balcony) and e
 # (tomb), romeo's d (garden) -- and this file playing both servers, the
@@ -794,6 +794,22 @@ test mtproto-a-read-goes-out-and-marks-the-senders-row \
         list [llength [::mtg::sent d read]] [dict get [lindex [::mtg::rows c $cjid] 0] remote_status] \
             [dict get [d message own_read -chat $rjid] unread]
     } -result {1 read 0}
+
+test mtproto-a-thread-read-tells-the-peer-nothing \
+    {a secret chat's messages in no thread read with mark_own_read -general 1: our read point moves, no <read> goes until the host marks them displayed} \
+    {*}$::mtg::common -body {
+        set cjid [::mtg::ready]
+        set rjid [::mtg::peerChat $cjid]
+        c message send -chat $cjid -body "read me"
+        ::mtg::pump
+        set id [row_id_of d $rjid [dict get [lindex [::mtg::rows d $rjid] 0] timestamp]]
+        d message mark_own_read -chat $rjid -general 1 -id $id
+        ::mtg::pump
+        set out [list [dict get [d message own_read -chat $rjid] unread] [llength [::mtg::sent d read]]]
+        d message mark_displayed -chat $rjid -id $id
+        ::mtg::pump
+        lappend out [llength [::mtg::sent d read]]
+    } -result {0 0 1}
 
 test mtproto-ttl-starts-at-read-and-the-row-expires \
     {set_ttl 1: a notice on both sides; a message then lives 1 s from its read: the reader's row on mark_displayed, the sender's on <read>, both retracted after (Message.ttl, expires_at while it runs), never deleted} \

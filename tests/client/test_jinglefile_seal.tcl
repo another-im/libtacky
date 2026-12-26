@@ -1,5 +1,5 @@
-# The security of a direct file transfer (jinglefile.tcl, "Sealed DTLS
-# fingerprints" and the JET header): the data channel's DTLS fingerprint
+# The security of a direct file transfer (datachannel.tcl
+# and jet.tcl): the data channel's DTLS fingerprint
 # sealed with OMEMO both ways, and JET-OMEMO 2 (https://ns.another.im/jingle/jet-omemo/2,
 # docs/proposals/jet-omemo-2.md), the file's key in an OMEMO 2 envelope.
 # Two real tacky_clients -- juliet (c) and romeo (c2) -- each on a mock conn,
@@ -285,16 +285,16 @@ proc fs_tamper_with {who action script} {
 # Run $body with jinglefile's PeerFeatures, for both clients, filtered:
 # $filter, given {full features}, returns the features to see.
 proc fs_with_features {filter body} {
-    mock_rename ::tacky_jinglefile PeerFeatures PeerFeatures.real
-    mock_proc ::tacky_jinglefile PeerFeatures {full} [format {
+    mock_rename ::tacky_jinglefile_peers PeerFeatures PeerFeatures.real
+    mock_proc ::tacky_jinglefile_peers PeerFeatures {full} [format {
         set f [$self PeerFeatures.real $full]
         return [{*}%s $full $f]
     } [list $filter]]
     try {
         uplevel 1 $body
     } finally {
-        mock_rename ::tacky_jinglefile PeerFeatures {}
-        mock_rename ::tacky_jinglefile PeerFeatures.real PeerFeatures
+        mock_rename ::tacky_jinglefile_peers PeerFeatures {}
+        mock_rename ::tacky_jinglefile_peers PeerFeatures.real PeerFeatures
     }
 }
 
@@ -542,7 +542,7 @@ test jinglefile-jet2-end-to-end {an OMEMO chat's file goes under JET-OMEMO 2 wit
 
 # juliet's client as after a sign-in, before romeo's list of $profile is in.
 proc fs_forget_list {profile} {
-    foreach v [c.omemo info vars] {
+    foreach v [c.omemo.listing info vars] {
         if {[string match *::Lists $v]} { dict unset $v [list $::fs::RBARE $profile] }
     }
 }
@@ -722,8 +722,8 @@ test jinglefile-jet2-type-names-the-profile {an OMEMO 0.3 element under the JET-
 # wrong, or a sender of the server's making would write.
 proc fs_with_envelope {script body} {
     set ::fs_env_script $script
-    mock_rename ::tacky_omemo SceSeal SceSeal.real
-    mock_proc ::tacky_omemo SceSeal {content to} {
+    mock_rename ::tacky_omemo_sealer SceSeal SceSeal.real
+    mock_proc ::tacky_omemo_sealer SceSeal {content to} {
         set bytes [$self SceSeal.real $content $to]
         if {$::fs::NS_JET2 ni [lmap n $content { dict get $n ns }]} { return $bytes }
         set env [::tacky::xmpp::sce::parse $bytes]
@@ -733,8 +733,8 @@ proc fs_with_envelope {script body} {
     try {
         uplevel 1 $body
     } finally {
-        mock_rename ::tacky_omemo SceSeal {}
-        mock_rename ::tacky_omemo SceSeal.real SceSeal
+        mock_rename ::tacky_omemo_sealer SceSeal {}
+        mock_rename ::tacky_omemo_sealer SceSeal.real SceSeal
     }
 }
 
@@ -818,14 +818,14 @@ test jinglefile-jet2-envelope-within-the-window-is-taken {a JET-OMEMO 2 envelope
 
 test jinglefile-jet2-never-falls-back-to-xep0396 {in a chat that writes OMEMO 2, a device advertising JET-OMEMO 2 is never sent XEP-0396: when JET-OMEMO 2 cannot be had here the file is not sent direct} \
     {*}$fs_env -body {
-    mock_rename ::tacky_jinglefile HaveJet2 HaveJet2.real
-    mock_proc ::tacky_jinglefile HaveJet2 {} { return 0 }
+    mock_rename ::tacky_jinglefile_peers HaveJet2 HaveJet2.real
+    mock_proc ::tacky_jinglefile_peers HaveJet2 {} { return 0 }
     try {
         set target [c jinglefile CanJet $::fs::RFULL]
         set sid [fs_offer [fs_write_file secret.bin 2000] 1]
     } finally {
-        mock_rename ::tacky_jinglefile HaveJet2 {}
-        mock_rename ::tacky_jinglefile HaveJet2.real HaveJet2
+        mock_rename ::tacky_jinglefile_peers HaveJet2 {}
+        mock_rename ::tacky_jinglefile_peers HaveJet2.real HaveJet2
     }
     list $target $sid [llength [fs_jingles c session-initiate]]
 } -result {0 {} 0}

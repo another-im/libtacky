@@ -11,7 +11,7 @@
 | **Namespace** | `https://ns.another.im/drafts/1` (an envelope element, no node of its own) |
 | **Status** | Removed in v1.4.0 (Legacy before: read, never written). Superseded by [`https://ns.another.im/sealed/1`](sealed-1.md). |
 | **Since** | v0.9.9-alpha3 (under an older prefix); read as `https://ns.another.im/drafts/1` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/pte_seal.tcl` (`::xmpp::client::pte_seal::seal`/`open`/`signature` with the default namespace), `tacky/xmpp/modules/chatsync.tcl:ApplyDraftItem` |
+| **Code** | `tacky/xmpp/devices/seal.tcl` (`::xmpp::client::pte_seal::seal`/`open`/`signature` with the default namespace), `tacky/xmpp/notify/mute.tcl:ApplyDraftItem` |
 | **Disco feature** | none |
 | **Depends on** | [drafts-0.md](drafts-0.md), [drafts-keys-0.md](drafts-keys-0.md) |
 
@@ -33,7 +33,7 @@ lost; it never wrote one.
   associated data, the signature and the key label, so an envelope written
   under an earlier name would not open under this one anyway: in practice
   the reader finds nothing.
-- v1.4.0: no longer opened (`pte_seal.tcl` kindOf takes `sealed:1` only).
+- v1.4.0: no longer opened (`seal.tcl` kindOf takes `sealed:1` only).
 
 ## 3. Wire format
 
@@ -48,7 +48,7 @@ lost; it never wrote one.
 ```
 
 Elements and attributes as in [sealed-1.md §3](sealed-1.md#3-wire-format),
-with these differences (`pte_seal.tcl:contextBytes`, `label`):
+with these differences (`seal.tcl:contextBytes`, `label`):
 
 - the plaintext is the draft's text itself (UTF-8), not XML;
 - `AAD = "https://ns.another.im/drafts/1" 0x00 chatJid 0x00 stamp`;
@@ -63,7 +63,7 @@ None of its own: it was an item of the drafts node ([drafts-0.md](drafts-0.md)).
 
 ## 5. Processing
 
-`chatsync.tcl:ApplyDraftItem`: an item with no PTE element but a
+`mute.tcl:ApplyDraftItem`: an item with no PTE element but a
 `<draft xmlns='https://ns.another.im/drafts/1'/>` is read with the chat JID as context,
 under the same stamp, signer and ordering rules as a sealed draft
 ([drafts-0.md §5](drafts-0.md#5-processing)). The plaintext is the text.

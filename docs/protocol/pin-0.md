@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/pin/0` (message payload and disco feature) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
 | **Since** | v1.2.3 |
-| **Code** | `tacky/xmpp/modules/chats.tcl` (`pin_shared`, `unpin_shared`, `shared_pins`, `SharedPinVerdict`, `TargetSealed`, `EffectivePin`, `AdminNow`, `ApplySharedPin`); `message.tcl` `ParsePatch` |
+| **Code** | `tacky/xmpp/messages/chats.tcl` (`pin_shared`, `unpin_shared`, `shared_pins`, `SharedPinVerdict`, `TargetSealed`, `EffectivePin`, `AdminNow`, `ApplySharedPin`); `message.tcl` `ParsePatch` |
 | **Disco feature** | `https://ns.another.im/pin/0` (`chats.tcl:constructor`) |
 | **Depends on** | XEP-0045, XEP-0359, XEP-0421, XEP-0428, XEP-0334, XEP-0384 |
 

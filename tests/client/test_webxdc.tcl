@@ -1,5 +1,5 @@
-# Tests for XEP-0491 WebXDC (webxdc.tcl, with message.tcl Classify and
-# media_kinds and muc.tcl's bodyless filter): an app sent and received as a
+# Tests for XEP-0491 WebXDC (webxdc.tcl, with message.tcl Classify,
+# attachments.tcl media_kinds and muc.tcl's bodyless filter): an app sent and received as a
 # file share of a thread, its state updates sent, filed per instance in
 # serial order and told as <Update> (the XEP's own examples), never a chat
 # row, deduplicated on their id and sender; realtime data sent as a
@@ -29,7 +29,7 @@ set wx_common [tacky_env -mock conn -account $acc -extra-setup {
             [dict get $ev -from] [dict get $ev -data]]
     }}}
 } -extra-cleanup {
-    catch {tacky setting set -key matrix_e2e_enabled -value ""}
+    catch {tacky setting set -key olm_enabled -value ""}
 }]
 
 proc wx_written {} {
@@ -185,8 +185,8 @@ test webxdc-a-secret-chat-gets-no-update-in-the-clear \
         dict set [$::_client.otr info vars Chats] $otrChat {}
         dict set [$::_client.mtproto info vars Chats] $mtChat {}
         # On (unset is on since 1.3.0), said outright.
-        tacky setting set -key matrix_e2e_enabled -value 1
-        dict set [$::_client.matrix info vars Gw] mx.example 1
+        tacky setting set -key olm_enabled -value 1
+        $::_client.matrixgateway SetPin mx.example
         $::_client omemo set_enabled -jid $mxChat -value 0
         set before [llength [wx_written]]
         set out {}
@@ -206,8 +206,8 @@ test webxdc-a-clear-update-is-not-taken-where-ours-would-be-refused \
         set mxChat bob%matrix.org@mx.example
         dict set [$::_client.otr info vars Chats] $otrChat {}
         dict set [$::_client.mtproto info vars Chats] $mtChat {}
-        tacky setting set -key matrix_e2e_enabled -value 1
-        dict set [$::_client.matrix info vars Gw] mx.example 1
+        tacky setting set -key olm_enabled -value 1
+        $::_client.matrixgateway SetPin mx.example
         $::_client omemo set_enabled -jid $mxChat -value 0
         set out [lmap chat [list $otrChat $mtChat $mxChat juliet@capulet.lit] {
             $::_client webxdc ClearAccepted $chat
@@ -778,8 +778,8 @@ test webxdc-a-secret-chat-takes-no-clear-app \
         set mxChat bob%matrix.org@mx.example
         dict set [$::_client.otr info vars Chats] $otrChat {}
         dict set [$::_client.mtproto info vars Chats] $mtChat {}
-        tacky setting set -key matrix_e2e_enabled -value 1
-        dict set [$::_client.matrix info vars Gw] mx.example 1
+        tacky setting set -key olm_enabled -value 1
+        $::_client.matrixgateway SetPin mx.example
         $::_client omemo set_enabled -jid $mxChat -value 0
         wx_widget_from_juliet app-s https://evil.example/app.xdc
         $::_client conn feed [j message -type chat -id w-app-s2 -from juliet@capulet.lit/phone -to user@test.example.com/res {

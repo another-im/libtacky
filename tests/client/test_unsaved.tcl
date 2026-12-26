@@ -202,7 +202,7 @@ test unsaved-two-lost-bursts-keep-the-lower-start \
         ::un::commit
         ::un::lose [list [::un::msg s3 three]]
         set out [list [::un::rows] [::un::mark]]
-        c message LostFound "" [lindex [c message LostStart ""] 4]
+        c message walkstarts lostRead "" [lindex [c message LostStart ""] 4]
         ::un::feed [::un::msg s4 four]
         ::un::commit
         dict set ::un::Fail s6 [list 1 $::un::LOCKED]
@@ -227,8 +227,8 @@ test unsaved-a-start-read-late-lies-below-the-loss \
             tacky::clock advance 3600000
             set lost [tacky::clock microseconds]
             lappend archive s1 $lost [::un::msg s1 one]
-            mock_rename ::tacky_message CatchupAnchor CatchupAnchor.real
-            mock_proc ::tacky_message CatchupAnchor {} { error "database is locked" }
+            mock_rename ::tacky_message_accountwalk CatchupAnchor CatchupAnchor.real
+            mock_proc ::tacky_message_accountwalk CatchupAnchor {} { error "database is locked" }
             ::un::lose [list [::un::msg s1 one]]
             for {set i 2} {$i < 150} {incr i} {
                 tacky::clock advance 10000
@@ -237,8 +237,8 @@ test unsaved-a-start-read-late-lies-below-the-loss \
             set msgs [lmap {id - m} $archive {set m}]
             ::un::feed {*}[lrange $msgs 2 9]
             ::un::commit
-            mock_rename ::tacky_message CatchupAnchor {}
-            mock_rename ::tacky_message CatchupAnchor.real CatchupAnchor
+            mock_rename ::tacky_message_accountwalk CatchupAnchor {}
+            mock_rename ::tacky_message_accountwalk CatchupAnchor.real CatchupAnchor
             ::un::feed {*}[lrange $msgs 10 end]
             ::un::commit
             set out [list [expr {[lindex [c message LostStart ""] 2] < $lost}]]
@@ -256,7 +256,7 @@ test unsaved-no-archive-forgets-the-start \
         c conn fire_ready 1
         ::un::lose [list [::un::msg s1 one]]
         set out [list [llength [c message LostStart ""]]]
-        c message SettleNoArchive [dict create counts {} mins {} floor "" mode forward]
+        c message accountwalk SettleNoArchive [dict create counts {} mins {} floor "" mode forward]
         lappend out [c message LostStart ""]
     } -result {5 {}}
 
@@ -479,6 +479,26 @@ test unsaved-a-store-$what-is-one-that-passes \
         ::un::commit
         list [::un::rows] [c ackHeld]
     }] -result {{} 1}
+}
+
+foreach {question fine} {opens {string cat 0} admits {lindex $args end}} {
+test unsaved-a-store-locked-under-who-answers-$question-is-held \
+    {the store locked for one read of whoever is asked `$question`: as locked for one of ours, held, with no fault row, and it comes again} \
+    {*}$common -body [string map [list @Q@ $question @FINE@ $fine] {
+        c conn fire_ready 1
+        set ::un::Once 1
+        c ask answer @Q@ zz {apply {{args} {
+            if {$::un::Once} { set ::un::Once 0; error "database is locked" }
+            @FINE@
+        }}}
+        ::un::feed [::un::msg s1 one [j openpgp -ns urn:xmpp:unknown:0]]
+        ::un::commit
+        set out [list $::un::Once [::un::rows] [c ackHeld]]
+        c conn fire_ready 1
+        ::un::feed [::un::msg s1 one [j openpgp -ns urn:xmpp:unknown:0]]
+        ::un::commit
+        lappend out [::un::rows] [c ackHeld]
+    }] -result {0 {} 1 one 0}
 }
 
 test unsaved-an-event-of-a-contact-s-leaves-no-row \

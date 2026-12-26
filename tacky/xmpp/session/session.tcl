@@ -31,7 +31,7 @@ namespace eval ::tacky::xmpp::session {
     array set State {}
     # What the session does with a configure option it has no value for:
     # the defaults the Rust session's settings had.
-    # -iap (XEP-0509, iap.tcl) and -happy-eyeballs (XEP-0495, eyeballs.tcl)
+    # -iap (XEP-0509, pipelining.tcl) and -happy-eyeballs (XEP-0495, eyeballs.tcl)
     # are booleans; -iap is off by default, -happy-eyeballs on.
     # -anonymous 1
     # signs in with SASL ANONYMOUS (RFC 4505) and nothing else, no

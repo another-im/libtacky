@@ -1,4 +1,4 @@
-# ::tacky::xmpp::chatmail (tacky/xmpp/chatmail/): the chatmail messages with
+# ::tacky::xmpp::chatmail (tacky/xmpp/networks/deltachat/): the chatmail messages with
 # no XMPP -- the MIME reader and writer, compose/read round trips, the
 # fixtures under fixtures/chatmail (shapes chatmail core's mimefactory.rs
 # writes: a protected reply with a file, a reaction, an MDN, a group's

@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/folders/0` (a XEP-0402 bookmark extension, a private PEP node of the account's for rooms with no bookmark, and an iq payload to a gateway) |
 | **Status** | Implemented |
 | **Since** | libtacky v1.3.0 |
-| **Code** | `tacky/xmpp/modules/bookmarks.tcl` (`set_groups`, `FoldersIn`, `FoldersMerge`; `get`'s `groups`), `tacky/xmpp/modules/chatlist.tcl` (the room row's `groups`; `setLooseGroups`, `FoldersItem`, `ApplyFoldersItem` for a room with no bookmark, §3), `tacky/xmpp/modules/roster.tcl` (`item`, `TellFolders`, `OnFoldersInfo`) |
+| **Code** | `tacky/xmpp/rooms/bookmarks.tcl` (`set_groups`, `FoldersIn`, `FoldersMerge`; `get`'s `groups`), `tacky/xmpp/messages/chatlist.tcl` (the room row's `groups`; `setLooseGroups`, `FoldersItem`, `ApplyFoldersItem` for a room with no bookmark, §3), `tacky/xmpp/people/roster.tcl` (`item`, `TellFolders`, `OnFoldersInfo`) |
 | **Disco feature** | `https://ns.another.im/folders/0` on a gateway that takes the iq (§4). A client announces only `https://ns.another.im/folders/0+notify` (XEP-0163, for §3's node). |
 | **Depends on** | RFC 6121 roster groups, XEP-0402 (or XEP-0048 in XEP-0049 storage, where a conference's other children are kept the same way), XEP-0100; for §3 XEP-0060, XEP-0163, XEP-0223 and [sealed-1.md](sealed-1.md) |
 

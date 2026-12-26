@@ -486,7 +486,7 @@ test push-mute-legacy-mentions-go-as-apushNickMentions \
     } -result {- 1 - - 1}
 
 # A workspace of one MUX room alone holds every channel of the room, as the
-# host shows it (tags.tcl SingleMux): its setting reaches each by push.
+# host shows it: its setting reaches each by push.
 proc mute_mux_room {room channels} {
     foreach c [list $room {*}$channels] {
         $::_client bookmarks Put [dict create jid $c name $c autojoin 1 nick me password "" extensions_xml ""]

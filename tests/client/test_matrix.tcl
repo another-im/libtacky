@@ -1,4 +1,4 @@
-# tacky_matrix (tacky/xmpp/modules/matrix.tcl): Matrix end-to-end encryption
+# tacky_matrix (tacky/xmpp/encryption/olm/matrix.tcl): Matrix end-to-end encryption
 # through a gateway speaking https://ns.another.im/matrix-e2e/0
 # (docs/protocol/matrix-e2e-0.md), on the fixture of matrix_fixture.tcl: two
 # clients on mock connections -- juliet's devices c (balcony) and e (tomb) --
@@ -797,8 +797,10 @@ test matrix-the-store-keeps-the-device-and-its-sessions \
         ::mxg::pump
         set k1 [e matrix own_keys]
         # A new module over the same store, as a restart builds it.
+        e matrixgateway destroy
         e matrix destroy
         tacky_matrix e.matrix2 -client e
+        tacky_matrixgateway e.gateway2 -client e -matrix e.matrix2
         lappend ::mxg::Deaf e
         ::mxg::peer::say BOBPHONEAA $room "after"
         set node [e.matrix2 Open $::mxg::LastStanza live]
@@ -810,10 +812,10 @@ test matrix-the-store-keeps-the-device-and-its-sessions \
     } -match glob -result {1 1 before after * 1}
 
 test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
-    {matrix_e2e_enabled 0: the feature leaves our caps, nothing is registered, a gateway iq is answered service-unavailable, a send goes as the ordinary path} \
+    {olm_enabled 0: the feature leaves our caps, nothing is registered, a gateway iq is answered service-unavailable, a send goes as the ordinary path} \
     {*}$::mxg::common -body {
-        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
-        c matrix OnSetting matrix_e2e_enabled 0
+        [c cget -owner] setting set -key olm_enabled -value 0
+        c matrix OnSetting olm_enabled 0
         ::mxg::up c
         set id [::mxg::deliver c [j keys-count -ns $::mxg::NS -seq 1 -count 1]]
         ::mxg::pump
@@ -823,10 +825,10 @@ test matrix-switched-off-advertises-nothing-and-refuses-the-gateway \
     } -result {0 0 service-unavailable 0 {}}
 
 test matrix-unset-is-on \
-    {matrix_e2e_enabled unset (on by default since 1.3.0): megolm/0 in our caps with no gateway (megolm-0 needs none), MatrixRTC's feature only once a gateway is found; the device's item published, nothing registered} \
+    {olm_enabled unset (on by default since 1.3.0): megolm/0 in our caps with no gateway (megolm-0 needs none), MatrixRTC's feature only once a gateway is found; the device's item published, nothing registered} \
     {*}$::mxg::common -body {
-        [c cget -owner] setting set -key matrix_e2e_enabled -value ""
-        c matrix OnSetting matrix_e2e_enabled ""
+        [c cget -owner] setting set -key olm_enabled -value ""
+        c matrix OnSetting olm_enabled ""
         set feats {set [lindex [c.caps info vars features] 0]}
         set before [list [expr {$::mxg::NS in [eval $feats]}] [expr {"https://ns.another.im/matrix-rtc/0" in [eval $feats]}]]
         ::mxg::up c
@@ -838,8 +840,8 @@ test matrix-unset-is-on \
 test matrix-on-with-no-gateway-needs-none \
     {on (unset), and the server's item and the roster's transport are no Matrix gateway: one disco#info of the transport and nothing else sent there, no MatrixRTC in our caps, a chat at that domain is no Matrix chat; megolm/0 itself is up -- the feature in our caps, the device made and its item published (megolm-0 works with no gateway); the same at the next connect} \
     {*}$::mxg::common -body {
-        [c cget -owner] setting set -key matrix_e2e_enabled -value ""
-        c matrix OnSetting matrix_e2e_enabled ""
+        [c cget -owner] setting set -key olm_enabled -value ""
+        c matrix OnSetting olm_enabled ""
         set ::mxg::Features 0
         ::mxg::up c
         c conn fire_disconnect gone
@@ -1807,7 +1809,7 @@ test matrix-a-known-encrypted-chat-never-goes-in-the-clear \
         [c cget -owner] setting set -key matrix_encrypt_dms -value ""
         ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
         # The room's facts five minutes old: asked again at the send.
-        set [lsearch -inline [c matrix info vars] *Fresh] {}
+        set [lsearch -inline [c.matrix.chatrooms info vars] *Fresh] {}
         set ts [c message send -chat $::mxg::BOBJID -body "secret two"]
         ::mxg::pump
         set clear [lmap x $::mxg::Events {
@@ -2112,7 +2114,7 @@ test matrix-ended-verifications-are-let-go \
     {*}$::mxg::common -body {
         ::mxg::up c
         c matrix verify_user -mxid $::mxg::BOB -device BOBPHONEAA
-        set sas [lsearch -inline [c matrix info vars] *::Sas]
+        set sas [lsearch -inline [c.matrix.verification info vars] *::Sas]
         set out [list [dict size [set $sas]]]
         set now [expr {[clock milliseconds] + 700000}]
         c matrix Tick $now
@@ -2231,7 +2233,7 @@ test matrix-an-empty-encryption-answer-fails-a-new-dms-message \
     } -result {0 {} failed}
 
 # The same for the registration: a <device/> set answered with an empty
-# result names no user id (OnRegistered's "answered no user id"), where
+# result names no user id, where
 # the absent node threw.
 
 # ---- the sync store (since 1.4.0: docs/protocol/sync-0.md 7.4, 7.5) -----------------------
@@ -2264,9 +2266,14 @@ test matrix-sync-a-tombstone-drops-a-verification-and-never-the-seeds \
         ::mxg::remote c verified matrix-verified/$::mxg::BOB "" 10 4242 1
         ::mxg::remote c verified matrix-verified/@carol:matrix.org "" 20 4242 1
         ::mxg::remote c secret matrix-secrets "" [expr {[dict get $xs ts] + 10}] 4242 1
-        list [c matrix Get xsign_verified/$::mxg::BOB] [dict get [c matrix Get xsign_verified/@carol:matrix.org] master] \
-            [expr {[c matrix Get xsign] eq $xs}]
-    } -result {{} MC 1}
+        set out [list [c matrix Get xsign_verified/$::mxg::BOB] [dict get [c matrix Get xsign_verified/@carol:matrix.org] master] \
+            [expr {[c matrix Get xsign] eq $xs}]]
+        # One that carries keys of its own is a tombstone as well.
+        set k [binary encode base64 [string repeat k 32]]
+        c.matrix.secrets TakeSecretsEntry [dict create del 1 ts [expr {[dict get $xs ts] + 20}] \
+            value "{\"master\":\"$k\",\"self\":\"$k\",\"user\":\"$k\"}"]
+        lappend out [expr {[c matrix Get xsign] eq $xs}]
+    } -result {{} MC 1 1}
 
 test matrix-sync-two-devices-verifying-different-users-at-once-both-keep-both \
     {c verifies carol while e verifies dave, each writing its own entry; once each reads the other's, both devices hold both verifications (per-key entries, no list replacing another)} \
@@ -2336,12 +2343,12 @@ set ::mxs::env [tacky_env -mock conn -own-pep 1 -account $::mxs::ACC -extra-setu
     set ::tacky_sync::PUBLISH_MS 0
     set ::tacky_sync::MERGE_JITTER_MS {0 0}
     set ::xmpp::client::pte_seal::RESEAL_JITTER_MS {0 0}
-    [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
-    $::_client matrix OnSetting matrix_e2e_enabled 1
+    [$::_client cget -owner] setting set -key olm_enabled -value 1
+    $::_client matrix OnSetting olm_enabled 1
 } -extra-cleanup {
     lassign $::mxs::saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
         ::xmpp::client::pte_seal::RESEAL_JITTER_MS ::tacky_sync::MAX_ENTRIES
-    catch {[$::_client cget -owner] setting set -key matrix_e2e_enabled -value ""}
+    catch {[$::_client cget -owner] setting set -key olm_enabled -value ""}
     ::drafts_h::cleanup
 }]
 proc ::mxs::m {args} { $::_client matrix {*}$args }
@@ -2493,7 +2500,7 @@ test matrix-sync-a-fresh-device-on-a-moved-account-skips-the-old-node \
         [::mxs::T verified] put tacky moved/matrix-verified {{}} 400 777
         [::mxs::T secret] put tacky moved/matrix-secrets {{}} 400 777
         [::mxs::T verified] put tacky matrix-verified/@carol:m {{"master":"MC"}} 410 777
-        ::mxs::m SetA gw mx.example
+        $::_client matrixgateway SetPin mx.example
         ::mxs::again
         list [::mxs::reads $::mxs::NS_V] [::mxs::reads $::mxs::NS_S] [::mxs::m Get xsign_verified/@bob:m] \
             [dict get [::mxs::m Get xsign_verified/@carol:m] master] \

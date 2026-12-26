@@ -124,7 +124,7 @@ namespace eval ::test::jet2_int {
         variable JULIET
         variable Done {}
         variable Seen {}
-        set var [lindex [[tacky client $JULIET] jinglefile info vars Sessions] 0]
+        set var [lindex [[tacky client $JULIET].jinglefile.sessions info vars Sessions] 0]
         set cb [list apply {{args} { ::test::jet2_int::Watch }}]
         trace add variable $var write $cb
         try {

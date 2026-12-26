@@ -1,4 +1,4 @@
-# The account's chat levels (chatsync.tcl, notify.tcl) between two devices
+# The account's chat levels (mute.tcl, notify.tcl) between two devices
 # of one account through a real server, carried since 1.4.0 by the sync
 # store's open tier (https://ns.another.im/sync/0, one entry mute/<chat>
 # per chat, docs/protocol/sync-0.md section 7.4): a mute on device A
@@ -14,8 +14,7 @@
 #
 # Accounts no other suite uses (mutesync, twice; mutepeer, its contact;
 # tests/servers/_lib.sh). Device A is the `tacky` account, device B a
-# second libtacky client of mutesync beside it with a store of its own, as
-# test_pins_sync.tcl makes it.
+# second libtacky client of mutesync beside it with a store of its own.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration

@@ -1,7 +1,7 @@
 /*
  * keyring.c - the keyring part of the core extension (ext/core, the
  * package `tacky::core`): the binding of the keyring half of tacky-core
- * (docs/LOCALSTORE.md §3), the <store>.keys file, Argon2id,
+ * (tacky-keyring/README.md): the <store>.keys file, Argon2id,
  * XChaCha20-Poly1305 and random bytes, one Tcl command per call of the
  * typed C ABI (tacky_keyring_*, tacky-core/src/ffi/keyring.rs).
  *
@@ -52,7 +52,7 @@
  *
  * The other two are not over the FFI at all: they are the profile lock
  * ext/tackystorage/tackystorage.c held until the storage crate went
- * (2026-09-29, LOCALSTORE.md), carried here verbatim because a kernel
+ * (2026-09-29), carried here verbatim because a kernel
  * advisory lock cannot be taken from Tcl. A tacky profile directory holds one
  * accounts.db, the per-account stores and the attachments, and it is built
  * for a single writer -- most sharply because the XMPP resource lives in it
@@ -662,7 +662,7 @@ ParamsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * once therefore bind the same full JID, and the server drops one of them.
  *
  * That alone would be survivable, because backend already answers <conflict/> by
- * minting a fresh resource (tacky/xmpp/modules/client.tcl, OnResourceConflict). The
+ * minting a fresh resource (tacky/xmpp/client/client.tcl, OnResourceConflict). The
  * reason it is not survivable: reroll_resource persists the new resource into
  * the *shared* store, which is exactly where the rival reads it from, so the
  * two can never diverge -- they take turns knocking each other offline for as
@@ -676,7 +676,7 @@ ParamsCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
  * wrong. A pidfile needs all three, and a recovery path that guesses wrong
  * reintroduces precisely the failure being prevented.
  *
- * Held for the life of the backend instance rather than the process: tacky/xmpp/client/client.tcl
+ * Held for the life of the backend instance rather than the process: tacky/xmpp/client/installation.tcl
  * takes it in its constructor and drops it in its destructor, so a host that
  * tears one backend down and builds another on the same directory still works,
  * which the tests do. Two *live* backend instances on one profile are the same

@@ -130,6 +130,20 @@ test perf-w-a-room-marker-for-an-id-not-held-reads-no-room \
             [store unstampedIdTs $room x2] [store unstampedIdTs $room nosuch]
     } -result {flat 800 900 800 {}}
 
+test perf-w-a-chat-s-invites-to-itself-are-read-off-the-invites \
+    {selfInviteRowsOf costs the same in a chat with 3,000 rows more as with 30; its rows are the chat's invites to its own JID, oldest first, not one to another room, nor another chat's to it} \
+    {*}$pw_common -body {
+        set r r1@muc.example.com
+        set inv [list kind room room $r]
+        pw_fill $r 2 [list invite $inv invite_room $r body second%i] 5000000
+        pw_fill $r 1 [list invite $inv invite_room $r body first] 100
+        pw_fill $r 1 {invite {kind room room r2@muc.example.com} invite_room r2@muc.example.com} 200
+        pw_fill bob@example.com 1 [list invite $inv invite_room $r] 300
+        set got x
+        list [pw_flat {pw_fill $r $n {} [expr {$n * 10000000}]} { set got [store selfInviteRowsOf $r] }] \
+            [lmap row $got { dict get $row body }]
+    } -result {flat {first second0 second1}}
+
 test perf-w-the-newest-invite-is-read-off-the-invites \
     {the newest call invite of a chat is found among the account's invites: the same cost in a chat of 3,000 messages as of 30; of another kind, or in another chat, it is none} \
     {*}$pw_common -body {
@@ -751,5 +765,40 @@ test perf-w-purge-kept-asks-for-a-few-urls-in-one-pass-too \
         mock_trace remove ::tacky_messagestore showsUrl enter {apply {args { incr ::calls }}}
         list $::calls [lsort $got]
     } -result {0 {https://up.example.com/g1.png https://up.example.com/g3.png}}
+
+# A deletion's files (deleteRows, expireRow, dropFiles) are looked for in the
+# live rows together: a walk of the account's rows a file took 0.9 s each in
+# a store of a million.
+test perf-w-a-deletion-looks-for-its-files-in-one-walk \
+    {a message of eight files deleted costs about the SQL of one of two; a file another row names stays, be it in a row with no kinds of media recorded (a restored one), inside a longer url, or in a column that is no list; one a retracted row alone names goes} \
+    -setup {
+        tacky_store create pw_store
+        tacky_messagestore create store -store pw_store \
+            -account [pw_store account_id juliet@example.com] -client pw_no_history
+    } -cleanup {
+        store destroy
+        pw_store destroy
+    } -body {
+        set db [pw_db]
+        set U https://up.example.com
+        pw_fill bob@example.com 1000 [list attachments [list [dict create url $U/live%i.png]]] 10
+        set files {}
+        foreach n {2 8} {
+            set atts {}
+            for {set i 0} {$i < $n} {incr i} { lappend atts [dict create url $U/m$n-$i.png] }
+            pw_fill eve@example.com 1 [list attachments $atts] [expr {5000 + $n}]
+            lappend files eve@example.com-[expr {5000 + $n}]-0
+        }
+        pw_fill amy@example.com 1 [list media "" attachments [list [dict create url $U/m8-0.png]]] 6000
+        pw_fill amy@example.com 1 [list attachments [list [dict create url $U/m8-1.png.thumb]]] 6010
+        pw_fill amy@example.com 1 [list attachments "\{url $U/m8-2.png"] 6020
+        pw_fill amy@example.com 1 [list retracted 1 attachments [list [dict create url $U/m8-3.png]]] 6030
+        set cost {}
+        foreach id $files {
+            lappend cost [pw_ops $db { set got [store deleteRows eve@example.com [list $id]] }]
+        }
+        lassign $cost two eight
+        list [lmap u [dict get $got urls] { file tail $u }] [expr {$eight <= 1.5 * $two ? "flat" : "grows $two -> $eight"}]
+    } -result {{m8-3.png m8-4.png m8-5.png m8-6.png m8-7.png} flat}
 
 cleanupTests

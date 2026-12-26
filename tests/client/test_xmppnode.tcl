@@ -1,6 +1,6 @@
 # The node builder. Everything else this file used to cover -- name checks,
 # the serialiser, the reader -- went to tests/client/test_xmlpeer.tcl with the
-# code, when the client side of the tree stopped handling XML (tacky/xmpp/node.tcl).
+# code, when the client side of the tree stopped handling XML (tacky/xmpp/base/node.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::xmpp

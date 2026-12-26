@@ -542,7 +542,7 @@ test storage-encrypt-disconnects-connected-account \
     } -body {
         set failed [expr {[catch {t storage encrypt -passphrase testpass}] != 0}]
         # A destroyed (not merely disconnected) client is what actually
-        # closes its db handle - see DisconnectAllAccounts in tacky/xmpp/client/client.tcl for
+        # closes its db handle - see DisconnectAllAccounts in tacky/xmpp/client/installation.tcl for
         # why that matters (WAL checkpoint before the file gets swapped).
         set stillExists [expr {[info commands $client] ne ""}]
         # encrypt now reopens accounts.db against the freshly-swapped file
@@ -731,7 +731,7 @@ test storage-omemo-attach-keys \
 # -- another account's key row, through its store on disk --------------------
 
 # A cached file is the installation's and its key rows are each account's
-# (file.tcl attachment_key). backend's attachKeyRows answers the other
+# (atrest.tcl attachment_key). backend's attachKeyRows answers the other
 # accounts' rows for a hash and attachKeyDrop deletes the ones that matched
 # a file decrypted in place: a built client's through its file module, an
 # account with no client through its .aps opened for the call
@@ -801,7 +801,7 @@ test storage-the-sweep-of-direct-transfers-spares-every-account {the first <Read
         # bar receives a file and keeps the start of another; baz, whose
         # client is not built, keeps one.
         set bar [t client bar@example.com]
-        set var [$bar jinglefile info vars Sessions]
+        set var [$bar.jinglefile.sessions info vars Sessions]
         dict set $var s1 [$bar jinglefile NewSession s1 bob@example.com/r 0 recv]
         set live [$bar jinglefile OpenPart s1]
         $bar jinglefile StatePut p2p_partial k1 [file join $dir kept-bar.part]
@@ -954,7 +954,7 @@ proc up_readb_storage {path} {
 }
 
 # OMEMO files are ciphertext under their key rows in every storage mode
-# (modules/file.tcl), so `encrypt` seals only what is still plaintext and
+# (files/file.tcl), so `encrypt` seals only what is still plaintext and
 # `decrypt` leaves every file as it is.
 test storage-encrypt-keeping-decrypted-leaves-files-plaintext \
     {with keep_attachments_decrypted on, encrypt leaves a plaintext OMEMO file as it is, with no key row} \

@@ -126,7 +126,7 @@ endif
 # tacky::media::rtc, one file for webrtc and datachannel -- goes into an image
 # only when the build carries one of them (MEDIA_BACKEND): a build with none
 # has nothing of it. backend requires the adapter only when a native backend is
-# asked for (tacky/xmpp/modules/media.tcl, its loaders), and the index
+# asked for (tacky/xmpp/calls/media.tcl, its loaders), and the index
 # registers the file only when it is there.
 APP_EXCLUDE += $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),,media_native.tcl)
 
@@ -306,7 +306,7 @@ EMBED_CFLAGS += $(PROTO_EMBED_CFLAGS)
 # compiled with no implementation linked in (-DTACKYMEDIA_NO_LINKED), which
 # needs nothing but libdl and opens libtackymedia_webrtc.so by path, beside
 # the executable where the packages put it (the webrtc backend's loader,
-# tacky/xmpp/modules/media.tcl); embed/extensions.h lists it, so embed/tacky.c
+# tacky/xmpp/calls/media.tcl); embed/extensions.h lists it, so embed/tacky.c
 # calls its Init. Its archive is libtackymedia_ext.a, not libtackymedia.a,
 # which is the C library's own name in the tacky-media stage. Any other
 # build compiles the shim with -DTACKY_WITHOUT_AV, as iOS's always were:

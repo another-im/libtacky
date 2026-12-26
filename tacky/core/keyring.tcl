@@ -1,6 +1,6 @@
 # keyring.tcl - the package `tacky::core::keyring`, the typed Tcl layer over
 # the keyring's native commands, which the core extension `tacky::core`
-# carries (ext/core/keyring.c; docs/LOCALSTORE.md §3): the <store>.keys
+# carries (ext/core/keyring.c; tacky-keyring/README.md): the <store>.keys
 # file, Argon2id, XChaCha20-Poly1305 and random bytes, as procedures with
 # dicts in and out and byte arrays for bytes. The native side has one
 # command per call of the typed C ABI (tacky_keyring_*,

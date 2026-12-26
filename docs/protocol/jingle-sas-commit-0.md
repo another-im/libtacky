@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/jingle/sas-commit/0` (children of XEP-0353 `<propose/>` and `<proceed/>`, and of a XEP-0166 `<jingle action='session-initiate'/>`) |
 | **Status** | Implemented |
 | **Since** | v1.3.5 |
-| **Code** | `tacky/xmpp/modules/calls.tcl` (`SasCertificate`, `SasJmiElements`, `NoteSasCommit`, `NoteSasNonce`, `CheckSasBinding`, `CheckOwnBinding`, `OpenFingerprints`, `UpdateSecurity`), `tacky/xmpp/modules/sas.tcl` (`calls_sas_nonce`, `calls_sas_commitment`, `calls_sas_committed`), tacky-media's `tacky_media_generate_certificate` and `tacky_media_peer_config.certificate` (ABI 1.9) |
+| **Code** | `tacky/xmpp/calls/emoji.tcl` (`SasCertificate`, `SasJmiElements`, `NoteSasCommit`, `NoteSasNonce`, `CheckSasBinding`, `CheckOwnBinding`, `UpdateSecurity`), `tacky/xmpp/calls/fingerprints.tcl` (`OpenFingerprints`), `tacky/xmpp/encryption/sas.tcl` (`calls_sas_nonce`, `calls_sas_commitment`, `calls_sas_committed`), tacky-media's `tacky_media_generate_certificate` and `tacky_media_peer_config.certificate` (ABI 1.9) |
 | **Disco feature** | none: the elements are offered and the older SAS is the fallback |
 | **Depends on** | XEP-0353, XEP-0166, XEP-0167, XEP-0320 |
 

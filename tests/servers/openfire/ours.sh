@@ -63,6 +63,7 @@ ours_start() {
     -p "127.0.0.1:${HTTP_PORT_HOST}:5445" \
     -p "127.0.0.1:${UPLOAD_PORT_HOST}:5443" \
     -p "127.0.0.1:${COMPONENT_PORT_HOST}:5347" \
+    -p "127.0.0.1:${ADMIN_PORT_HOST}:9091" \
     --tmpfs /var/lib/postgresql/data --memory 600m \
     -e POSTGRES_USER=openfire -e POSTGRES_DB=openfire -e POSTGRES_PASSWORD=rig \
     "$OURS_POSTGRES" -c fsync=off -c listen_addresses=127.0.0.1 >/dev/null
@@ -83,4 +84,17 @@ ours_start() {
     -e ADMIN_PASSWORD=rigadmin -e API_SECRET="$RESTAPI_SECRET" -e PROPERTY_KEY=rigpropertykey \
     -e TURN_SECRET=rigturn -e PUSH_SECRET="$XMPP_COMPONENT_SECRET" -e MUX_SECRET="$XMPP_COMPONENT_SECRET" \
     "$OPENFIRE_IMAGE" >/dev/null
+  # The image keeps its admin port on the container's loopback, where a
+  # published port does not reach: 9091 passes on to it, for this rig alone.
+  "$CTR" exec -d "$CONTAINER_NAME" perl -MIO::Socket::INET -e '
+    $SIG{CHLD} = "IGNORE";
+    my $l = IO::Socket::INET->new(LocalPort => 9091, Listen => 16, ReuseAddr => 1) or die;
+    while (1) {
+      my $c = $l->accept or next;
+      next if fork;
+      my $s = IO::Socket::INET->new(PeerAddr => "127.0.0.1:9090") or exit;
+      my ($from, $to) = fork ? ($c, $s) : ($s, $c);
+      while (sysread($from, my $b, 65536)) { syswrite($to, $b) }
+      shutdown($to, 1); exit;
+    }'
 }

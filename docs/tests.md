@@ -4,19 +4,21 @@
 
 The table is in the [README](../README.md#status-and-tests).
 
-- Prosody: five cases failed in the whole run on a loaded machine and passed
-  three times of three by themselves; they are counted as passed.
-- Our Openfire: one room case is red in two runs of three on its newest image:
-  the server refuses to resume a session it promised to keep. The client signs
-  in anew and the message arrives.
+Of 1.5-rc3's run (the cases by name are in [rigs.md](rigs.md), Measured):
+
+- 29 cases failed in the whole run. 20 of them passed when run again alone on
+  a fresh server, as they were: six on Prosody, eight on Openfire, six on
+  MongooseIM. Most had run out of time: suites with the two shared accounts get
+  slower the longer a rig lives. Why is not settled.
+- Seven on MongooseIM (`test_catchup_rooms`, `_e2e`, `_gaps`) judged a room's
+  catch-up by a sign the library no longer gives there; they pass since the
+  tests know the new one.
+- Two on Openfire (`test_avatar`) are the server's: it answers before it has
+  written the new picture into the vCard, and a nickname set at once writes the
+  old one back.
 - Skipped are the cases for what a server does not have, and those that need
-  another program beside it (a MUX service, a second server, TURN).
-- Released Openfire was run on a code some hours older. One of its failures
-  was ours and is mended since (an old wording shown again beside its
-  correction); the others are put down to the server, the tests or the
-  machine's load, not each of them proven.
-- Delta Chat's own core was tried through a mail gateway on ejabberd and
-  Prosody: chats, groups, files, strangers. Calls with sound were not.
+  another program beside it (a second server, TURN).
+- Openfire as released was not run again for this version.
 
 [rigs.md](rigs.md) has the matrix behind that table: per suite
 and server, the cases that run and those skipped, with the reason, and the
@@ -30,13 +32,13 @@ cases no server runs. `make stats` regenerates it, from a
 |---|---|---|---:|---:|---|
 | **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,743 | 1,974 | 99.6 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,925 | 3,944 | 97.4 % lines |
-|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,857 | 9,084 | 98.1 % lines |
+|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,857 | 9,084 | 98.2 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 782 | 611 | 97.7 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 886 | 1,638 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,229 | 2,401 | 100.0 % procs |
 | **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,189 | 272 | 95.8 % lines |
 |  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 3,277 | 1,704 | 98.0 % lines |
-| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,861 | 2,482 | 94.4 % procs |
+| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,861 | 2,485 | 96.7 % procs |
 |  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,662 | 13,250 | -- |
 |  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 7,019 | 870 | -- |
 | **mtproto** | C | `ext/mtproto`: the `tacky::mtproto` binding; the secret chats' protocol is tacky/xmpp's | 346 | 192 | 97.6 % lines |
@@ -49,11 +51,11 @@ cases no server runs. `make stats` regenerates it, from a
 |  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.0 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 152,020 | 293,559 | 98.7 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,118 | 10,705 | -- |
-| **total** (without *everything else*) | Tcl 159,853 · C/C++ 28,385 · Rust 27,669 | | **215,907** | **341,725** | Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 162,089 | 305,338 | 98.9 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,148 | 11,967 | -- |
+| **total** (without *everything else*) | Tcl 169,922 · C/C++ 28,385 · Rust 27,669 | | **225,976** | **353,507** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-25 at commit `88232b2f1`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-26 at commit `v1.5-rc3`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -64,8 +66,8 @@ default `webrtc` build, and libwebrtc is not measured.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 385 | 13287 |
-| Tacky integration suites (tests/integration, need a server) | 142 | 959 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 401 | 13850 |
+| Tacky integration suites (tests/integration, need a server) | 143 | 967 |
 | Rust: tacky-core | 67 | 530 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
@@ -78,7 +80,7 @@ default `webrtc` build, and libwebrtc is not measured.
 | Tcl extensions (ext/*) | 29 | 1726 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 45 | 44 |
 | C++: tacky-media: webrtc (ctest programs) | 8 | 6 |
-| **total** | **752** | **17088** |
+| **total** | **769** | **17659** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last

@@ -165,7 +165,7 @@ namespace eval ::test::omemo_int {
     proc compromiseDevices {client jid} {
         set bundle [foreignBundle $jid]
         foreach dev [knownDevices $client $jid] {
-            catch {$client omemo SetBundle $jid $dev $bundle}
+            catch {$client.omemo.bundling SetBundle $jid $dev $bundle}
         }
         return [lsort -unique [lmap dev [knownDevices $client $jid] {
             $client omemo trustOf $jid $dev

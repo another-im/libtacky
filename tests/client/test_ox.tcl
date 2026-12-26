@@ -1,4 +1,4 @@
-# tacky_ox (OpenPGP for XMPP, tacky/xmpp/modules/ox.tcl): the switch that
+# tacky_ox (OpenPGP for XMPP, tacky/xmpp/encryption/openpgp/openpgp.tcl): the switch that
 # makes the module, the account's key (XEP-0373) and messages under it
 # (XEP-0374), on the fixture of ox_fixture.tcl: ann@example.net (c) and
 # bob@example.org (e). The vectors are the XEP's own example and Gajim's
@@ -1481,7 +1481,7 @@ test ox-a-senders-delay-makes-no-old-message-new {
             # The window in which the server hands over what it held, after
             # three days away.
             c conn fire_ready 0
-            foreach v {OfflineFloorUs HeardFloorUs} { set [c message info vars $v] [expr {[clock microseconds] - 3 * 86400000000}] }
+            foreach v {OfflineFloorUs HeardFloorUs} { set [c message stamps info vars $v] [expr {[clock microseconds] - 3 * 86400000000}] }
         }
         c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id $id {
             j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "words $id" $old] [e ox secret]]
@@ -1491,6 +1491,189 @@ test ox-a-senders-delay-makes-no-old-message-new {
     }
     lsort [lmap r [::oxf::rowsOf c bob@example.org] { list [dict get $r encryption] [dict get $r body] }]
 } -result {{openpgp {words d4}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}}}
+
+# -- files, at each place that decides how one goes ----------------------------------
+
+# Every upload asked for, kept instead of made; its -command ends it.
+proc ::oxf::holdUploads {body} {
+    set ::oxf::Held {}
+    mock_rename ::tacky_file upload upload.real
+    mock_proc ::tacky_file upload {args} { lappend ::oxf::Held $args }
+    try { uplevel 1 $body } finally {
+        mock_rename ::tacky_file upload {}
+        mock_rename ::tacky_file upload.real upload
+    }
+}
+proc ::oxf::ends {n url} { {*}[dict get [lindex $::oxf::Held $n] -command] $url; pump }
+proc ::oxf::encrypts {} { lmap u $::oxf::Held { dict get $u -encrypt } }
+proc ::oxf::twoFiles {} {
+    lmap n {one two} {
+        set path [file join $::oxf::dir $n.txt]
+        set f [open $path w]; puts $f "a file"; close $f
+        dict create path $path
+    }
+}
+proc ::oxf::choose {} { c setting set -key openpgp.chat.bob@example.org -value 1 }
+
+test ox-an-album-of-a-chat-set-to-openpgp-since-goes-under-it {
+    an album made in the clear whose first file failed to go up, the chat set to OpenPGP, tried again: its files go up encrypted and its row says openpgp; with a file up in the clear already it fails, and no more of it goes up
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    ::oxf::holdUploads {
+        c message send_album -chat bob@example.org -files [::oxf::twoFiles]
+        {*}[dict get [lindex $::oxf::Held 0] -onerror] "HTTP 500"
+        ::oxf::choose
+        c message retry_upload -chat bob@example.org -id [dict get [::oxf::shown c bob@example.org] id]
+        set out [list [::oxf::encrypts] [dict get [::oxf::last c bob@example.org] encryption]]
+        c setting set -key openpgp.chat.bob@example.org -value 0
+        set ::oxf::Held {}
+        c message send_album -chat bob@example.org -files [::oxf::twoFiles]
+        ::oxf::choose
+        ::oxf::ends 0 https://up.example/one.txt
+        lappend out [::oxf::encrypts] [dict get [::oxf::last c bob@example.org] server_status]
+    }
+    lappend out [::oxf::leaves c up.example]
+} -result {{0 1} openpgp 0 failed {0 0 0}}
+
+test ox-an-album-goes-under-the-encryption-of-its-row {
+    an album in a chat set to OpenPGP: its files go up encrypted, the announcement and the sources under OpenPGP, no link beside them; the switch turned off as the last file comes up changes nothing for it
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::clear
+    lmap off {0 1} {
+        c setting set -key openpgp.chat.bob@example.org -value 1
+        set n [llength $::oxf::Dropped]
+        ::oxf::holdUploads {
+            c message send_album -chat bob@example.org -files [::oxf::twoFiles]
+            ::oxf::ends 0 "aesgcm://up.example/1.txt#[string repeat 0a 12][string repeat 1b 32]"
+            if {$off} { c setting set -key openpgp.chat.bob@example.org -value 0 }
+            ::oxf::ends 1 "aesgcm://up.example/2.txt#[string repeat 0a 12][string repeat 1b 32]"
+            set enc [::oxf::encrypts]
+        }
+        ::oxf::pump
+        set w [::oxf::wire c $n]
+        list $enc [llength $w] [llength [lsearch -all -glob $w *<openpgp*]] [regexp {up.example|<encrypted} $w] \
+            [dict get [::oxf::last c bob@example.org] encryption]
+    }
+} -result {{{1 1} 3 3 0 openpgp} {{1 1} 3 3 0 openpgp}}
+
+test ox-an-album-s-sources-in-a-chat-set-to-openpgp-since-are-sealed {
+    an album announced in the clear, the chat set to OpenPGP before the server had its sources: written again they go under OpenPGP, no link of a file beside it
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c setting set -key openpgp.chat.bob@example.org -value 0
+    ::oxf::clear
+    c message send_album -chat bob@example.org -files [lmap n {one two} {
+        dict create url https://up.example/$n.png name $n.png size 1 mime image/png \
+            hash [binary encode base64 [string repeat A 32]]
+    }]
+    ::oxf::pump
+    set row [::oxf::last c bob@example.org]
+    set ids [dict get $row attach src_ids]
+    foreach id $ids { c message ClearWired $id }
+    set attach [dict get $row attach]
+    dict set attach src_pending [lmap id $ids att [dict get $row attachments] {
+        dict create id $id sfs_id [dict get $att sfs_id] url [dict get $att url] ref [dict get $row own_id] }]
+    c message messagestore setAttach bob@example.org [dict get $row timestamp] $attach
+    ::oxf::choose
+    set n [llength $::oxf::Dropped]
+    c message FlushAttachTails
+    ::oxf::pump
+    ::oxf::leaves c up.example $n
+} -result {2 0 1}
+
+test ox-require-encryption-is-met-by-openpgp {
+    send_file and send_album -require_encryption in a chat set to OpenPGP: taken, and what goes up is encrypted
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    ::oxf::choose
+    ::oxf::holdUploads {
+        c message send_file -chat bob@example.org -path [dict get [lindex [::oxf::twoFiles] 0] path] -require_encryption 1
+        c message send_album -chat bob@example.org -files [::oxf::twoFiles] -require_encryption 1
+        ::oxf::encrypts
+    }
+} -result {1 1}
+
+test ox-a-forwarded-file-that-went-up-in-the-clear-is-not-sent-under-openpgp {
+    an encrypted file forwarded into a chat in the clear goes up anew, unencrypted; the chat set to OpenPGP before it is up: the row fails and no link of it is told
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    set key "aesgcm://up.example/a.txt#[string repeat 0a 12][string repeat 1b 32]"
+    c message messagestore store [list [dict create timestamp 5000000 chat_jid ann@example.net from_jid ann@example.net \
+        body $key server_id s1 own_id o1 origin_id o1 encryption omemo server_status "" \
+        attachments [list [dict create url $key name one.txt path [dict get [lindex [::oxf::twoFiles] 0] path] size 7 mime text/plain]]]]
+    ::oxf::holdUploads {
+        c message forward -chat ann@example.net -id [row_id_of c ann@example.net 5000000] -to bob@example.org
+        set out [::oxf::encrypts]
+        ::oxf::choose
+        set n [llength $::oxf::Dropped]
+        ::oxf::ends 0 https://up.example/anew.txt
+    }
+    list $out [dict get [::oxf::last c bob@example.org] server_status] [::oxf::leaves c up.example $n]
+} -result {0 failed {0 0 0}}
+
+test ox-no-file-goes-direct-in-an-openpgp-chat {
+    a chat set to OpenPGP names no device for a direct transfer, whatever the contact's can take, and says unsupported
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    mock_rename ::tacky_jinglefile target target.real
+    mock_proc ::tacky_jinglefile target {args} { return bob@example.org/x }
+    mock_rename ::tacky_jinglefile refusal refusal.real
+    mock_proc ::tacky_jinglefile refusal {args} { return offline }
+    try {
+        lmap set {0 1} {
+            c setting set -key openpgp.chat.bob@example.org -value $set
+            list [c message DirectTarget bob@example.org 10 1] [c message DirectOffer bob@example.org 10] \
+                [c message DirectRefusal bob@example.org 10]
+        }
+    } finally {
+        foreach m {target refusal} {
+            mock_rename ::tacky_jinglefile $m {}
+            mock_rename ::tacky_jinglefile $m.real $m
+        }
+    }
+} -result {{bob@example.org/x 1 offline} {{} 0 unsupported}}
+
+test ox-a-direct-file-s-message-is-sealed-in-a-chat-set-to-openpgp-since {
+    a direct transfer begun in a chat in the clear and over once it is set to OpenPGP: the message that says a file was sent goes under OpenPGP
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    ::oxf::holdUploads {
+        c message send_file -chat bob@example.org -path [dict get [lindex [::oxf::twoFiles] 0] path]
+    }
+    ::oxf::choose
+    set r [::oxf::last c bob@example.org]
+    set n [llength $::oxf::Dropped]
+    c message OnP2pOutcome bob@example.org [dict get $r own_id] [dict get $r timestamp] \
+        [lindex [dict get $r attachments] 0] "" [dict get [lindex [dict get $r attachments] 0] path] "" \
+        ok p2p:sid1 sid1 bob@example.org/x
+    ::oxf::pump
+    list [::oxf::leaves c {one.txt|sid1} $n] [dict get [::oxf::last c bob@example.org] encryption]
+} -result {{1 0 1} openpgp}
+
+test ox-a-signal-waits-for-the-keys {
+    a receipt in a chat set to OpenPGP whose keys are still on their way waits for them; with none to come it is dropped, never clear
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    lmap code {TACKY_OMEMO_NOT_READY TACKY_OMEMO_TERMINAL} {
+        mock_rename ::tacky_message_sealing as as.real
+        mock_proc ::tacky_message_sealing as {args} [list return -code error -errorcode $code "no keys"]
+        try { c message SealedSignal bob@example.org {} } finally {
+            mock_rename ::tacky_message_sealing as {}
+            mock_rename ::tacky_message_sealing as.real as
+        }
+    }
+} -result {{wait keys} drop}
 
 test ox-an-album-s-sources-go-once-the-keys-came {
     an album announced in the clear, the chat set to OpenPGP before the server had its sources and before the contact's keys are here: they wait, and go under OpenPGP as the keys come, no link of a file beside them

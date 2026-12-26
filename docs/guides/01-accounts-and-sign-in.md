@@ -52,9 +52,19 @@ asks what to do. Answer with `account trust_certificate`,
 No password is typed. If the link later stops working, `conn <AuthError>`
 has `relink` set to 1; link the device again.
 
+The token of a link needs a server that offers SASL2. Where it offers none
+(ejabberd over WebSocket, for example), `conn <AuthError>` has the `code`
+`TOKEN_UNUSABLE` (since 1.5.0). The password is not wrong: ask for it and set
+it with `account set`, or connect another way.
+
 ### Going offline
 
-- `account disable` disconnects and keeps the account.
+- `account disable` disconnects and keeps the account. Until
+  `account enable`, a file that is on the device still opens, and a request
+  that needs the network is refused with the error `account disabled`, code
+  `TACKY ACCOUNT DISABLED` (since 1.5.0). What signs the account in still
+  works: `account oauth_begin`, `account link_device` and
+  `account check_password`, through the account's proxy, Tor or I2P.
 - `conn suspend` and `conn resume` are for an app going to the background.
 - `conn set_online` tells the sessions whether there is a network. It does not
   keep an account offline: an account that is enabled, restored or resumed

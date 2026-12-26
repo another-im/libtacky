@@ -22,7 +22,7 @@ contributors stays under its authors' own notices.
   tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit, tacky-openpgp,
   tacky-media.
 
-The API is described once, in `schema/tacky.schema.json`: 74 modules, 716
+The API is described once, in `schema/tacky.schema.json`: 74 modules, 718
 methods, 267 events, 271 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
 of it, with the Tcl reference and the guides under `docs/`. The handbook
 (`make handbook`) and the host bindings are generated from the schema.
@@ -65,8 +65,8 @@ tells in plain words what we do outside the standards.
 
 | status | meaning | specifications |
 |---|---|---:|
-| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 169 |
-| 🟡 WIP | partly implemented or partly tested | 19 |
+| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 172 |
+| 🟡 WIP | partly implemented or partly tested | 16 |
 | 🔴 TODO | not implemented, at most reserved in the API | 0 |
 | 🟢 DONE | checked by hand; set by a maintainer | 21 |
 | ⛔ NOT SUPPORTED | deliberately not implemented | 2 |
@@ -94,7 +94,7 @@ tells in plain words what we do outside the standards.
    ├── tacky/http           HTTP/1.1 in Tcl
    └── tacky::media         calls: webrtc | datachannel | host | remote
 
- tacky/xmpp/component      an XEP-0114 component, no client loaded; its lease for standby instances
+ tacky/xmpp/services/component  an XEP-0114 component, no client loaded; its lease for standby instances
 ```
 
 - Rust reads untrusted bytes and holds keys: the stream, TLS, parsers,
@@ -116,18 +116,20 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results for 1.5.0-rc2, 2026-12-25, every suite on each server,
+Integration results for 1.5-rc3, 2026-12-26, every suite on each server,
 several rigs side by side, with anotherim-server's modules beside ejabberd
 and Prosody:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| ejabberd 26.12 | 741 | 0 | 197 |
-| ejabberd 26.09 | 737 | 0 | 201 |
-| Prosody 13 | 693 | 0 | 245 |
-| Openfire, anotherim-server's build | 725 | 0 | 215 |
-| Openfire 5.1.2, as released | 553 | 6 | |
-| MongooseIM 6.10.0 (on 1.2.14, not run since) | 408 | 1 | 110 |
+| ejabberd 26.12 | 922 | 0 | 112 |
+| Prosody 13 | 862 | 6 | 166 |
+| Openfire, anotherim-server's build | 770 | 10 | 254 |
+| MongooseIM 6.13.0 | 736 | 13 | 285 |
+
+27 of the 29 failed cases passed when run again by themselves, seven of them
+after the test was mended. The other two are a race in Openfire: a picture and
+a nickname changed at once may bring the old picture back.
 
 [docs/tests.md](docs/tests.md) says more of these runs and has the figures by
 component: code, tests, coverage. [docs/rigs.md](docs/rigs.md) has the suites
@@ -137,7 +139,7 @@ Of the specifications, 21 are marked DONE: a maintainer has checked them by
 hand. The others are tested by the suites above alone.
 
 <!-- stats:summary -->
-215,907 lines of code, 341,725 lines of tests (45,253 of them integration suites), 17,088 test cases. Coverage: Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-25 at commit `88232b2f1`).
+225,976 lines of code, 353,507 lines of tests (45,859 of them integration suites), 17,659 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-26 at commit `v1.5-rc3`).
 <!-- /stats:summary -->
 
 ## Building
@@ -191,6 +193,11 @@ void   tacky_destroy(tacky *t);                              /* replies and even
 void   tacky_destroy_wait(tacky *t, unsigned int max_ms);
 ```
 
+An app that keeps its data turns the store's encryption on at its first
+start: `["storage", "encrypt", {"key": "<32 bytes, base64>"}, 1]`
+([docs/using.md](docs/using.md), Storage layout). The library does not do it
+by itself.
+
 A Tcl program loads the packages, from a built checkout or through
 `dist/tackyd`:
 
@@ -203,7 +210,7 @@ tacky::xmpp::component connect $h
 
 `examples/component/echo.tcl` is a complete component;
 `tacky::xmpp::mucservice` makes one a multi-user chat service over a
-backend of the host's (tacky/xmpp/mucservice/README.md). The handbook,
+backend of the host's (tacky/xmpp/services/mucservice/README.md). The handbook,
 [HANDBOOK.md](HANDBOOK.md), documents every method, event and Tcl command.
 
 The settings, with their defaults, are in [docs/settings.md](docs/settings.md).

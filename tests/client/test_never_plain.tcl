@@ -461,3 +461,48 @@ test never-plain-a-line-queued-offline-before-the-switch {a line typed in the cl
 } -result {1 omemo 0}
 
 cleanupTests
+
+# The questions a file's upload asks before it goes: encrypted, and never to the
+# contact's gateway, wherever its message is encrypted.
+test never-plain-every-upload-of-an-encrypted-chat-is-encrypted-and-ours \
+    {under OMEMO a file sent, one of an album and one put up ahead for a user of a gateway that takes files itself: each asked for encrypted, its name hidden, the gateway not named; in the clear each names the chat, for the gateway} \
+    {*}$common -body {
+        set chat 42@tg.example.org
+        $::_client roster StoreItem [j item -jid tg.example.org -subscription both]
+        set path [np_file one.png]
+        set two [np_file two.png]
+        np_stub_uploads
+        try {
+            lmap on {1 0} {
+                $::_client omemo set_enabled -jid $chat -value $on
+                set ::uploads {}
+                tacky message send_file -acc $acc -chat $chat -path $path
+                tacky message send_album -acc $acc -chat $chat -files [list [dict create path $path] [dict create path $two]]
+                $::_client message upload_file -chat $chat -path $path -id -4 -command list -onerror list
+                lsort -unique [lmap u $::uploads {
+                    list [dict get $u -encrypt] [expr {[dict get $u -hide] ne "0"}] [dict get $u -peer] }]
+            }
+        } finally {
+            np_unstub_uploads
+            file delete -force [file dirname $path]
+        }
+    } -result {{{1 1 {}}} {{0 0 42@tg.example.org}}}
+
+test never-plain-a-host-s-finished-upload-goes-by-its-row \
+    {uploaded for a row under OMEMO: the link, which holds the file's key, is written in no message in the clear} \
+    {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        set path [np_file h.png]
+        np_stub_uploads
+        try {
+            tacky message send_file -acc $acc -chat bob@example.com -path $path
+            $::_client conn clear
+            tacky message uploaded -acc $acc -chat bob@example.com -id [dict get [np_row bob@example.com] id] \
+                -url aesgcm://up.example/h.png#$::np_key
+            list [string match *aesgcm* [lmap s [$::_client conn get_written] { ::tacky::core::xml::write $s }]] \
+                [dict get [np_row bob@example.com] encryption]
+        } finally {
+            np_unstub_uploads
+            file delete -force [file dirname $path]
+        }
+    } -result {0 omemo}

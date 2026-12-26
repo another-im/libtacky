@@ -1,4 +1,4 @@
-# tacky/xmpp/sha1.tcl: SHA-1 by tacky::crypto, the same digest tcllib's Tcl
+# tacky/xmpp/base/sha1.tcl: SHA-1 by tacky::crypto, the same digest tcllib's Tcl
 # one gives, which stays behind it for a build without the extension.
 package require tcltest
 namespace import ::tcltest::*

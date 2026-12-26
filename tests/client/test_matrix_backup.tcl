@@ -1,4 +1,4 @@
-# tacky_matrixbackup (tacky/xmpp/modules/matrixbackup.tcl): Matrix's
+# tacky_matrixbackup (tacky/xmpp/networks/matrix/matrixbackup.tcl): Matrix's
 # server-side key backup (m.megolm_backup.v1.curve25519-aes-sha2) through the
 # gateway's <backup/> (docs/protocol/matrix-e2e-0.md, "Key backup"), on the
 # fixture of matrix_fixture.tcl: juliet's devices c and e, the fake gateway
@@ -482,6 +482,29 @@ test matrix-backup-a-vanished-backup-is-made-once-a-session \
         lappend out [llength [lsearch -all [::mxg::bk::iqs c] {set version}]] [dict get [c matrix backup_status] state]
     } -result {1 1 waiting {The key backup failed: the backup is not there.} 2 ready}
 
+test matrix-backup-none-is-made-before-the-secrets-were-read \
+    {the gateway has no backup and the seeds' entry was not read yet, which may name one or say off: none is made, and the state is waiting; once it was read, one is} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set ::mxg::BkVersions {}
+        set ::mxg::BkKeys {}
+        set ::mxg::BkCur ""
+        set out {}
+        mock_rename ::tacky_matrix_secrets SecretsWereRead SecretsWereRead.real
+        mock_proc ::tacky_matrix_secrets SecretsWereRead {} { return 0 }
+        try {
+            c matrix backup_enable
+            ::mxg::pump
+            lappend out [dict size $::mxg::BkVersions] [dict get [c matrix backup_status] state]
+        } finally {
+            mock_rename ::tacky_matrix_secrets SecretsWereRead {}
+            mock_rename ::tacky_matrix_secrets SecretsWereRead.real SecretsWereRead
+        }
+        c matrix backup_enable
+        ::mxg::pump
+        lappend out [dict size $::mxg::BkVersions] [dict get [c matrix backup_status] state]
+    } -result {0 waiting 1 ready}
+
 # The Fable review of r13, M4: a disable wins over a create in flight.
 test matrix-backup-a-disable-wins-over-a-create-in-flight \
     {c's create of a backup (backup_enable, the gateway's backup gone) is on its way when the user disables it: the create's answer is not taken (state off, no key held, the seeds' entry still off) and the version it made is deleted on the gateway} \
@@ -618,7 +641,7 @@ test matrix-backup-a-restore-the-user-asks-for-brings-xmpp-chats-back-too \
         set h [::tacky::olm inbound new [::tacky::olm group session_key $g]]
         set rec [dict create pickle [binary encode base64 [::tacky::olm inbound to_bytes $h]] sender_key [string repeat A 43] \
             ed25519 [string repeat B 43] mxid "" device "" forwarded 0]
-        set bk [set [lindex [e matrix info vars Backup] 0]]
+        set bk [set [lindex [e matrixgateway info vars Backup] 0]]
         lassign [$bk KeyData $native $sid $rec [$bk B public]] first kbd
         dict set ::mxg::BkKeys $::mxg::BkCur $native $sid $kbd
         set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $native m.room.message \

@@ -1,7 +1,7 @@
 /*
  * openpgp.c - the Tcl 9 binding of tacky-openpgp (include/tacky_openpgp.h),
  * the package `tacky::openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374
- * (tacky/xmpp/modules/ox.tcl) and Delta Chat's mail, one ensemble of byte
+ * (tacky/xmpp/encryption/openpgp/openpgp.tcl) and Delta Chat's mail, one ensemble of byte
  * arrays in and out, no state. In the 1.3.0 betas it was the ensemble
  * ::tacky::crypto::openpgp of the package tacky::crypto; the subcommands,
  * their arguments and results are the same but `available`, which is gone:

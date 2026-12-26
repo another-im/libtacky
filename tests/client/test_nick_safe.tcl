@@ -1,4 +1,4 @@
-# `jid nick-safe` and `jid nick-fold` (tacky/xmpp/jid.tcl): a name made into a
+# `jid nick-safe` and `jid nick-fold` (tacky/xmpp/base/jid.tcl): a name made into a
 # nick that a server with RFC 3454's tables routes, and the form two nicks are
 # the same by; with names nobody would choose for themselves.
 package require tcltest

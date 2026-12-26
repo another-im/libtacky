@@ -129,7 +129,7 @@ test calls-an-end-says-whose-and-when {<Ended> and <Failed> name the other side'
         c.conn feed [calls_jmi_in propose tk-pw1 $::PEER]
         c calls reject -sid tk-pw1
         c.conn feed [calls_jmi_in propose tk-pw2 $::PEER]
-        c.calls Finish tk-pw2 failed why Failed
+        c.calls Finish tk-pw2 failed why -event Failed
         lmap e $::_emitted {
             if {[lindex $e 0] ne "calls" || [lindex $e 1] ni {<Ended> <Failed>}} continue
             set a [lrange $e 2 end]
@@ -459,7 +459,7 @@ test calls-server-stamp-outside-the-offline-window-is-not-trusted {a propose sta
         dict get [calls_state] tk-old4 state
     } -result ringing
 
-# The stamp is the server's clock, the age ours (message.tcl's LiveStamp,
+# The stamp is the server's clock, the age ours (message/stamps.tcl,
 # "One clock"): the offset XEP-0202 measured moves one onto the other. The
 # user's iPhone of 2026-11-18, two minutes fast, read a propose the server
 # had held ten seconds as 130 s old and missed the call without a ring.
@@ -1129,7 +1129,7 @@ test calls-callee-gives-the-call-back {our call, taken and given back before the
         }
         set sid [c.calls start -to peer@example.com]
         c.conn feed [calls_jmi_in proceed $sid peer@example.com/phone]
-        foreach v [c.calls info vars] { if {[string match *::Calls $v]} { dict set $v $sid accepted 1 } }
+        foreach v [c.calls.record info vars] { if {[string match *::Calls $v]} { dict set $v $sid accepted 1 } }
         c.conn feed [calls_jmi_in reject $sid peer@example.com/phone decline]
         lappend out [dict exists [calls_state] $sid]
     } -result {{decline /phone 0 declined} {busy /phone 0 busy} {timeout /phone 0 failed} {decline /tablet 1 unanswered} 1}
@@ -1209,6 +1209,30 @@ test calls-logged-row-is-not-unread {a logged call is neither a message nor unre
         list [dict get $row is_outgoing] [dict exists $row body] \
             [dict get [c message messagestore unreadTally peer@example.com] unread]
     } -result {0 0 0}
+
+
+test calls-logged-row-is-told {a logged call is told as the chat's <New> and <Tail>, in a room's chat for a room} \
+    {*}$calls_env -body {
+        lmap chat {peer@example.com room@muc.example.com?join} {
+            set ::_emitted {}
+            c message log_call -chat $chat -call {state ended direction out duration_ms 5000 video 0 sid s1 reason ""}
+            lmap e $::_emitted {
+                if {[lindex $e 0] ne "message"} continue
+                list [lindex $e 1] [dict get [lrange $e 2 end] -jid]
+            }
+        }
+    } -result {{{<New> peer@example.com} {<Tail> peer@example.com}} {{<New> room@muc.example.com?join} {<Tail> room@muc.example.com?join}}}
+
+
+test calls-a-notice-row-is-told {the notice of an OMEMO 0.3 session is told as the chat's <New> and <Tail>} \
+    {*}$calls_env -body {
+        set ::_emitted {}
+        c bus publish omemo:<LegacySession> -chat peer@example.com -jid peer@example.com -device 7 -direction in
+        lmap e $::_emitted {
+            if {[lindex $e 0] ne "message"} continue
+            list [lindex $e 1] [dict get [lrange $e 2 end] -jid]
+        }
+    } -result {{<New> peer@example.com} {<Tail> peer@example.com}}
 
 
 # -- History --
@@ -1298,7 +1322,7 @@ foreach {name session told} {
         {*}$calls_env -body [string map [list @SESSION@ $session] {
             calls_accepted tk-sh2 $::PEER
             if {@SESSION@} {
-                foreach v [c.calls info vars] {
+                foreach v [c.calls.record info vars] {
                     if {[string match *::Calls $v]} { dict set $v tk-sh2 jingle 1; dict set $v tk-sh2 state new }
                 }
             }
@@ -1658,7 +1682,7 @@ test calls-archive-a-call-still-ringing-rings-for-what-is-left {a propose the ar
             c.conn clear
             c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare tk-ar5 $::PEER] 3]]
             set rang [list [calls_jmi_sent [calls_last_written]] [lindex [calls_events] end 0]]
-            set left [expr {[lindex [tacky::clock after info [dict get [calls_state] tk-ar5 ring_timer]] 0] ne ""}]
+            set left [expr {[lindex [tacky::clock after info [calls_timer tk-ar5 watch]] 0] ne ""}]
             # The timer's remaining time is not readable; the ring ends
             # within the second left, not after a fresh four.
             after 1500 {set ::waited 1}; vwait ::waited
@@ -1944,6 +1968,152 @@ test calls-archive-a-call-logged-here-is-not-logged-again {a call this device lo
             [calls_archived [calls_jmi_out retract $sid user@test.example.com/res peer@example.com] 2]]
         llength [calls_logged peer@example.com]
     } -result 1
+
+# -- Words that come at the wrong time --
+
+test calls-a-retract-of-our-own-call-ends-nothing {the callee's <retract/> of the call we placed is no word of a callee's} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in retract $sid $::PEER]
+        dict get [calls_state] $sid state
+    } -result proposed
+
+test calls-a-finish-before-an-answer-ends-nothing {a <finish/> for a call still ringing, or still proposed, is not its end} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-fin1 $::PEER]
+        c.conn feed [calls_jmi_in finish tk-fin1 $::PEER success]
+        set in [dict get [calls_state] tk-fin1 state]
+        c.calls reject -sid tk-fin1
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in finish $sid $::PEER success]
+        list $in [dict get [calls_state] $sid state]
+    } -result {ringing proposed}
+
+test calls-an-iq-with-no-jingle-is-malformed {a Jingle set whose payload is not a <jingle/> is bad-request} \
+    {*}$calls_env -body {
+        c.conn feed [j iq -type set -from $::PEER -to user@test.example.com/res -id nj1 { j other -ns urn:xmpp:jingle:1 }]
+        calls_error_condition [calls_last_iq]
+    } -result bad-request
+
+test calls-archive-page-with-other-things-in-it {a page's results that are no call, a room's, unstamped, with no sid or no message at all are passed over, and the propose among them rings} \
+    {*}$calls_env -body {
+        set room [calls_archived [calls_propose_to_bare tk-odd1 $::PEER] 3]
+        set room [string map {{type chat} {type groupchat}} $room]
+        set bare [j result -ns urn:xmpp:mam:2 -id odd2]
+        set empty [j result -ns urn:xmpp:mam:2 -id odd3 { j forwarded -ns urn:xmpp:forward:0 { j delay -ns urn:xmpp:delay -stamp 2026-01-01T00:00:00Z } }]
+        set unstamped [j result -ns urn:xmpp:mam:2 -id odd4 { j forwarded -ns urn:xmpp:forward:0 { j #as-is [calls_propose_to_bare tk-odd4 $::PEER] } }]
+        set nosid [calls_archived [string map {{id tk-odd5} {}} [calls_propose_to_bare tk-odd5 $::PEER]] 3]
+        c.calls ObserveArchive [list $room $bare $empty $unstamped $nosid [calls_archived [calls_propose_to_bare tk-odd6 $::PEER] 3]]
+        dict keys [calls_state]
+    } -result tk-odd6
+
+test calls-archived-end-of-a-siblings-call-that-rang-out {our other device's call the peer let ring out is unanswered, one it turned away busy is busy, by the archive} \
+    {*}$calls_env -body {
+        foreach {sid why} {tk-sb1 timeout tk-sb2 busy tk-sb3 decline} {
+            set propose [j message -from user@test.example.com/other -to peer@example.com -type chat {
+                j propose -ns urn:xmpp:jingle-message:0 -id $sid { j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio }
+            }]
+            set end [calls_jmi_in reject $sid $::PEER $why]
+            c.calls ObserveArchive [list [calls_archived $propose 700] [calls_archived $end 640]]
+        }
+        lsort [lmap r [calls_logged peer@example.com] { lrange $r 0 1 }]
+    } -result {{busy out} {declined out} {unanswered out}}
+
+test calls-archived-call-this-device-had-has-its-length {a call this very device took before a restart is ended, as long as from its proceed to the finish; one with a fault is failed} \
+    {*}$calls_env -body {
+        foreach {sid why} {tk-me1 success tk-me2 connectivity-error} {
+            set proceed [j message -from user@test.example.com/res -to $::PEER -type chat { j proceed -ns urn:xmpp:jingle-message:0 -id $sid }]
+            c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare $sid $::PEER] 700] \
+                [calls_archived $proceed 690] [calls_archived [calls_jmi_in finish $sid $::PEER $why] 630]]
+        }
+        lsort [lmap r [calls_logged peer@example.com] { list [lindex $r 0] [lindex $r 1] [expr {[lindex $r 2] / 1000}] }]
+    } -result {{ended in 60} {failed in 60}}
+
+test calls-archived-proposes-are-remembered-to-a-bound {of calls whose end has not been read the last OBSERVED_MAX are remembered: an end read later files a row for one of those, not for one before them} \
+    {*}$calls_env -body {
+        set page {}
+        for {set i 0} {$i <= $::tacky_calls::OBSERVED_MAX} {incr i} {
+            lappend page [calls_archived [j message -from user@test.example.com/other -to peer@example.com -type chat { j propose -ns urn:xmpp:jingle-message:0 -id ob$i }] 900]
+        }
+        c.calls ObserveArchive $page
+        c.calls ObserveArchive [list [calls_archived [calls_jmi_in reject ob1 $::PEER decline] 800] [calls_archived [calls_jmi_in reject ob0 $::PEER decline] 800]]
+        lmap r [calls_logged peer@example.com] { lindex $r end }
+    } -result ob1
+
+test calls-hide-keeps-the-newest-hidden {the hidden calls are kept to HiddenMax, the oldest hidden forgotten} \
+    {*}$calls_env -body {
+        c setting set -key calls_hidden -value [lmap n [lseq 1 to $::tacky_calls::HiddenMax] { string cat a@b/$n }]
+        c message log_call -chat peer@example.com -call {state ended direction out duration_ms 5000 video 0 sid s1 reason ""}
+        set ts [dict get [lindex [c.calls history] 0] timestamp]
+        c.calls hide -chat peer@example.com -id [row_id_of c peer@example.com $ts]
+        set keys [c setting get -key calls_hidden]
+        list [expr {[llength $keys] == $::tacky_calls::HiddenMax}] [lindex $keys 0] \
+            [expr {[lindex $keys end] eq "peer@example.com/$ts"}] [c.calls history]
+    } -result {1 a@b/2 1 {}}
+
+# -- Pure parts --
+
+test calls-unsealed-reason-names-what-to-do {why the announced device was not sealed for, by its trust: what the host shows, and what could be said to the peer} \
+    -body {
+        lmap t {undecided untrusted compromised "" verified} { lindex [calls_unsealed_reason peer@example.com 7 $t] 0 }
+    } -result {{peer@example.com is on a new device (7) whose OMEMO key you have not verified: verify it and call again} {peer@example.com is on a device (7) whose OMEMO key you declined} {peer@example.com is on a device (7) whose OMEMO key changed: verify it and call again} {the OMEMO key of peer@example.com's device 7 did not arrive} {no OMEMO session with peer@example.com's device 7}}
+
+test calls-jingle-contents-and-their-map {the contents of a node by name, in order; the map gives each back as the script left it, takes one out on `continue`, leaves what is no content, and lets an error (its code with it) and a return through} \
+    -body {
+        set jg [j jingle { j group -semantics BUNDLE; j content -name a; j content; j reason; j content -name b }]
+        proc ::calls_map_try {jg how} {
+            jingle_map_contents $jg c {
+                switch -- $how {
+                    error  { return -code error -errorcode {MINE 1} "no" }
+                    throw  { throw {MINE 2} "no" }
+                    return { return early }
+                }
+            }
+        }
+        try {
+            list [lmap {name c} [jingle_contents $jg] { list $name [dict get $c tag] }] \
+                [lmap k [dict get [jingle_map_contents $jg c {
+                    if {[xsearch $c -get @name] eq "a"} continue
+                    dict set c attrs seen 1
+                }] children] { list [dict get $k tag] [dict get $k attrs] }] \
+                [calls_map_try $jg return] [catch {calls_map_try $jg throw} m o] [dict get $o -errorcode] \
+                [catch {calls_map_try $jg error} m o] [dict get $o -errorcode]
+        } finally { rename ::calls_map_try {} }
+    } -result {{{a content} {{} content} {b content}} {{group {semantics BUNDLE}} {content {seen 1}} {reason {}} {content {name b seen 1}}} early 1 {MINE 2} 1 {MINE 1}}
+
+test calls-the-forms-of-a-fingerprint {which transports of a description carry a sealed fingerprint, a plaintext one, both or none} \
+    -body {
+        set O $::tacky_jingle::NS_OMEMO_DTLS
+        set D $::tacky_jingle::NS_DTLS
+        set out {}
+        foreach nss [list {{}} [list $D] [list $O] [list [list $O $D]] [list $O $D] [list $D [list $O $D]]] {
+            set jg [j jingle { foreach t $nss { j content { j transport { foreach ns $t { j fingerprint -ns $ns } } } } }]
+            lappend out [list [jingle_has_sealed_fingerprint $jg] [jingle_has_sealed_only_fingerprint $jg] [jingle_has_doubled_fingerprint $jg]]
+        }
+        set out
+    } -result {{0 0 0} {0 0 0} {1 1 0} {1 0 1} {1 1 0} {1 0 1}}
+
+test calls-sdp-align-rejects-a-new-line-too {a section the template lacks comes after the template's, and is rejected when its mid is named; the bundle loses it} \
+    -body {
+        set head "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n"
+        set a "m=audio 9 X 111\r\na=mid:0\r\n"
+        set v "m=video 9 X 96\r\na=mid:1\r\n"
+        set sdp "${head}a=group:BUNDLE 0 1\r\n$a$v"
+        list [calls_sdp_align $sdp "$head$a" 1 7] [calls_sdp_align "${head}a=group:BUNDLE 1\r\n$v" "$head$v" 1]
+    } -result [list "v=0\r\no=- 1 7 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=audio 9 X 111\r\na=mid:0\r\nm=video 0 X 96\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=inactive\r\n" \
+        "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=video 0 X 96\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=inactive\r\n"]
+
+test calls-content-with-no-credentials-takes-the-sessions-transport {an added content whose transport has candidates and no ufrag is put on the session's credentials and fingerprint, its candidates kept; one with credentials of its own keeps them and loses its fingerprint for the session's} \
+    -body {
+        set NS urn:xmpp:jingle:transports:ice-udp:1
+        set D urn:xmpp:jingle:apps:dtls:0
+        set session [j transport -ns $NS -ufrag su -pwd sp { j fingerprint -ns $D -hash sha-256 -body AA }]
+        set bare [j content -name 1 { j transport -ns $NS { j candidate -ip 192.0.2.1 } }]
+        set own [j content -name 2 { j transport -ns $NS -ufrag ou -pwd op { j fingerprint -ns $D -hash sha-256 -body BB; j candidate -ip 192.0.2.2 } }]
+        lmap c [calls_on_session_transport [list $bare $own] $session] {
+            list [xsearch $c transport -get @ufrag] [xsearch $c transport fingerprint -gather body] [xsearch $c transport candidate -gather @ip]
+        }
+    } -result {{su AA 192.0.2.1} {ou AA 192.0.2.2}}
 
 test calls-given-back-is-one-declined-row-elsewhere {a call given back before its session (<proceed/>, <reject/>, <finish/>), read from the archive by another device of the caller's, oldest or newest first: one row, declined} \
     {*}$calls_env -body {

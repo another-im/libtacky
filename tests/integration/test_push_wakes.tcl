@@ -44,6 +44,11 @@ namespace eval ::test::push_wakes {
     #     600 s unless set). And it wakes for nothing with no body: no call.
     #     Its push rules, which an admin may set instead, do both (pushRules).
     #     It forgets a registration whose publish came back refused.
+    #     And it asks for the account, not the phone: with another device of
+    #     his online and active nobody is woken, whether the phone's session
+    #     is held or over (mod_event_pusher_push_plugin_defaults:
+    #     should_publish({online, _}) is false but for an inactive client;
+    #     push-wakes-desk-active-or-not has both).
     variable Known
     array set Known {
         {ejabberd room-gone}      {woken 0 lost 0 twice 0}
@@ -66,7 +71,10 @@ namespace eval ::test::push_wakes {
         {mongoose omemo-legacy-held}  {woken 0 lost 0 twice 0}
         {mongoose omemo-modern-held}  {woken 0 lost 0 twice 0}
         {mongoose read-held}          {woken 0 lost 0 twice 0}
+        {mongoose read-gone}          {woken 0 lost 0 twice 0}
+        {mongoose room-gone}          {woken 0 lost 0 twice 0}
         {mongoose room-out}           {woken 0 lost 0 twice 0}
+        {mongoose call-gone}          {woken 0 lost 0 twice 0}
         {mongoose call-out}           {woken 0 lost 0 twice 0}
         {mongoose service-away}       {woken 0 lost 0 twice 0}
         {mongoose service-fails}      {woken 1 lost 0 twice 0}
@@ -86,8 +94,8 @@ namespace eval ::test::push_wakes {
         # (unack_msg has no client_state).
         if {[::tcltest::testConstraint pushRules]} {
             return [list woken [switch $case {
-                room-out - service-away { string cat 0 }
-                call-held - call-out - service-fails { string cat 1 }
+                room-gone - room-out - read-gone - service-away { string cat 0 }
+                call-held - call-gone - call-out - service-fails { string cat 1 }
                 clear-background - omemo-modern-background { string cat 2 }
                 default { set n }
             }] lost 0 twice 0]
@@ -192,6 +200,18 @@ namespace eval ::test::push_wakes {
             dict set r woken [expr {[dict get $r woken] >= 1 && [dict get $r woken] <= 6}]
         }] -result [want read-$how 1]
     }
+    # What MongooseIM's word on read-held and read-gone (Known) comes from.
+    test push-wakes-desk-active-or-not "the phone's session over, his other device online: a message wakes nobody while that one is active, and wakes the phone once it has said it is not (XEP-0352)" {*}$common \
+        -constraints {withServer mongooseRig} -body {
+            set d [desk]
+            set b1 [uniq active]
+            set out [list [cell desk-active gone $JULIET [list $b1] { say $b1 }]]
+            $d set_active 0
+            settle 1000
+            set b2 [uniq inactive]
+            lappend out [cell desk-inactive gone $JULIET [list $b1 $b2] { say $b2 }]
+        } -result {{woken 0 lost 0 twice 0} {woken 1 lost 0 twice 0}}
+
     test push-wakes-room-followed-gone "the same room followed over MUC/Sub (ejabberd's), gone: its line wakes" {*}$common \
         -constraints {withServer ejabberdRig} -body {
             set room [room]

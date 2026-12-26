@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/pie/0`, inside a XEP-0227 document (`urn:xmpp:pie:0`) |
 | **Status** | Implemented. A file format, not on the XMPP wire. features.md: its own row and the XEP-0227 row, 🔵 MOSTLY |
 | **Since** | libtacky v0.9.9-alpha3 under an older prefix (https://ns.another.im/ name since v1.3.0-beta4, the `urn:` one of README.md's rename table from v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/backup.tcl` (`export`, `WriteDocument`, `WriteUser`, `RowExtension`, `import`, `ImportClientChild`, `ImportArchived`, `RowFromResult`) |
+| **Code** | `tacky/xmpp/store/backup.tcl` (`export`, `WriteDocument`, `WriteUser`, `RowExtension`, `import`, `ImportClientChild`, `ImportArchived`, `RowFromResult`) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0227, XEP-0313, XEP-0297, XEP-0203, XEP-0359, RFC 6121 |
 

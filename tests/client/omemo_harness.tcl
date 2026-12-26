@@ -46,6 +46,7 @@ tacky::type omemo_test_client {
 
     component iq -public iq
     component bus -public bus
+    component ask -public ask
     component setting -public setting
     component omemo -public omemo
 
@@ -75,6 +76,7 @@ tacky::type omemo_test_client {
         }
         set AccountId [$Store account_id [jid bare $options(-jid)]]
         install bus using tacky_client_bus $self.bus
+        install ask using tacky_client_ask $self.ask -client $self
         install iq using iq $self.iq -send-command [mymethod write] \
             -own-jid-command [mymethod cget -jid]
         install setting using tacky_setting $self.setting \
@@ -84,6 +86,7 @@ tacky::type omemo_test_client {
 
     destructor {
         catch {$self.omemo destroy}
+        catch {$self.ask destroy}
         catch {$self.pubsub destroy}
         catch {$self.setting destroy}
         catch {$self.iq destroy}

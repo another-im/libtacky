@@ -6,8 +6,8 @@
 # through `$store db` (messagestore, backup). A write is a list of ops -- Tcl
 # dicts built by the `::tacky::core::storage::op_*` procs -- applied in one
 # transaction by `submit`; the sqlite3 package commits before returning, so
-# durability is the connection's business (`$conn durable`, LOCALSTORE.md
-# §4), not this file's.
+# durability is the connection's business (`$conn
+# durable`), not this file's.
 #
 # Layering:
 #
@@ -85,7 +85,7 @@ package provide tacky::core::storage 0.1
 
 namespace eval ::tacky::core::storage {
     # PRAGMA user_version of a file this code writes. The schema was reset
-    # with the move to the sqlite3 package (LOCALSTORE.md §6) at v1: a
+    # with the move to the sqlite3 package at v1: a
     # fresh file gets the whole schema, a file
     # at a version since the reset is brought up step by step (MIGRATIONS
     # below), and a file at any other version -- a store from an earlier
@@ -391,7 +391,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- XEP-0466 ephemeral messages (EPHEMERAL_COLUMNS, since 1.1.9): the
         -- timer in seconds the message came or went with (0 for none) and,
         -- once its countdown runs, when it ends (microseconds; 0 while it
-        -- does not). At that stamp the row is deleted (modules/ephemeral.tcl).
+        -- does not). At that stamp the row is deleted (messages/ephemeral.tcl).
         eph_ttl        INTEGER NOT NULL DEFAULT 0,
         eph_expires    INTEGER NOT NULL DEFAULT 0,
         -- The row's own id (MESSAGE_ID_COLUMNS, since 1.2.0): opaque,
@@ -614,7 +614,7 @@ set ::tacky::core::storage::MESSAGE_PATCH_SQL {
 # stamp), or its author's, 'signed' (an OpenPGP message's); '' is a row from before v3, read as local. A local one's mark
 # (edited_after, after_ts) is the newest server stamp its chat had shown
 # when it was taken, kept here per chat: it happened after that
-# (messagestore.tcl PatchWins).
+# (reactionrows.tcl PatchWins).
 set ::tacky::core::storage::PATCH_CLOCK_SQL {
     CREATE TABLE IF NOT EXISTS chat_archive_mark (
         account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -650,21 +650,21 @@ set ::tacky::core::storage::OMEMO_COLUMNS {
 # chat_message's notice (HISTORY_SQL), added in place the same way, after
 # the steps, whatever version a file came up from (1.0.0-beta4): a row
 # tacky writes into a chat's history about the chat itself -- an OMEMO 0.3
-# session started with a device of it (message.tcl, "Notices") -- never
+# session started with a device of it (message/callrows.tcl) -- never
 # unread, notified, a preview or backed up.
 set ::tacky::core::storage::NOTICE_COLUMNS {
     notice {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's location (HISTORY_SQL), added in place the same way
-# (1.0.0-beta8): the place a `location` row shares (message.tcl
-# send_location, ParseLocation).
+# (1.0.0-beta8): the place a `location` row shares (location.tcl
+# ParseLocation, message.tcl send_location).
 set ::tacky::core::storage::LOCATION_COLUMNS {
     location {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's sticker and sticker_pack (HISTORY_SQL), added in place the
 # same way (1.0.6): a received or sent XEP-0449 sticker (message.tcl,
 # stickers.tcl); sticker_pack_uri (1.0.8) the same way: the import URI of
-# the sticker's pack (message.tcl StickerPackUri).
+# the sticker's pack (stickershare.tcl StickerPackUri).
 set ::tacky::core::storage::STICKER_COLUMNS {
     sticker      {INTEGER NOT NULL DEFAULT 0 CHECK (sticker IN (0,1))}
     sticker_pack {TEXT NOT NULL DEFAULT ''}
@@ -678,7 +678,7 @@ set ::tacky::core::storage::FAIL_COLUMNS {
 }
 # chat_message's silent (HISTORY_SQL), added in place the same way
 # (1.1.4): a message that came or went with https://ns.another.im/hints/0's marker
-# (message.tcl IsSilent, the sends' -silent).
+# (silent.tcl IsSilent, the sends' -silent).
 set ::tacky::core::storage::SILENT_COLUMNS {
     silent {INTEGER NOT NULL DEFAULT 0 CHECK (silent IN (0,1))}
 }
@@ -695,19 +695,19 @@ set ::tacky::core::storage::CONTENT_COLUMNS {
     spans       {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's link_metadata (HISTORY_SQL), added in place the same way
-# (1.1.6): the XEP-0511 previews a row carries (modules/linkmeta.tcl).
+# (1.1.6): the XEP-0511 previews a row carries (messages/linkpreview.tcl).
 set ::tacky::core::storage::LINKMETA_COLUMNS {
     link_metadata {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's quick (HISTORY_SQL), added in place the same way (1.1.7):
-# the XEP-0439 actions and responses a row offers (message.tcl ParseQuick),
+# the XEP-0439 actions and responses a row offers (quickresponses.tcl ParseQuick),
 # replaced by the sender's corrections.
 set ::tacky::core::storage::QUICK_COLUMNS {
     quick {TEXT NOT NULL DEFAULT ''}
 }
 # chat_message's XEP-0466 columns (HISTORY_SQL), added in place the same
 # way (1.1.9): the timer a message came or went with and when it ends
-# (modules/ephemeral.tcl), with the index the expiry sweep reads.
+# (messages/ephemeral.tcl), with the index the expiry sweep reads.
 set ::tacky::core::storage::EPHEMERAL_COLUMNS {
     eph_ttl     {INTEGER NOT NULL DEFAULT 0}
     eph_expires {INTEGER NOT NULL DEFAULT 0}
@@ -754,7 +754,7 @@ set ::tacky::core::storage::REPLY_FALLBACK_COLUMNS {
     reply_fallback {INTEGER NOT NULL DEFAULT 0 CHECK (reply_fallback IN (0,1))}
 }
 # chat_message's spoiler and spoiler_hint (HISTORY_SQL), added in place the
-# same way (1.3.10): a XEP-0382 spoiler message and its hint (message.tcl
+# same way (1.3.10): a XEP-0382 spoiler message and its hint (spoilers.tcl
 # ParseSpoiler, the sends' -spoiler), replaced by the sender's corrections.
 set ::tacky::core::storage::SPOILER_COLUMNS {
     spoiler      {INTEGER NOT NULL DEFAULT 0 CHECK (spoiler IN (0,1))}
@@ -904,7 +904,7 @@ set ::tacky::core::storage::OWN_UNREAD_INDEX {
 }
 # Schema v4's table, in HISTORY_SQL for a fresh file and in the v3 -> v4
 # step for an old one, where the step also adds chat_message's unreadable
-# columns. The OMEMO messages a chat's run row counts (messagestore.tcl
+# columns. The OMEMO messages a chat's run row counts (runs.tcl
 # absorbUnreadable) are stored nowhere else: their ids are kept here, so
 # the same archive page walked again counts nothing twice, and their stamps
 # with them, so the archive's cursor moves past them as past a stored row.
@@ -948,7 +948,7 @@ set ::tacky::core::storage::REVISION_SQL {
         PRIMARY KEY (account_id, chat_jid, target_ts, ts, kind)
     ) STRICT;
 }
-# The rows a chat's history cleared (messagestore.tcl clearChat, since
+# The rows a chat's history cleared (removal.tcl clearChat, since
 # 1.1.3): a message is never deleted, so clearing a chat moves its rows here
 # out of every view, each the column dict it was (`row`), stamped with
 # when it was cleared. Keyed by the row's own stamp: a row the archive
@@ -965,7 +965,7 @@ set ::tacky::core::storage::ARCHIVE_SQL {
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
 }
-# The rows the user deleted from this device's history (messagestore.tcl
+# The rows the user deleted from this device's history (removal.tcl
 # deleteRows, `message delete`, since 1.2.0): the ids each went by, so the
 # copy the archive, a carbon or a room's reflection brings again is known and
 # not stored a second time. `kind` names the column the id was: `server` (a
@@ -1036,14 +1036,14 @@ set ::tacky::core::storage::STICKER_SQL {
     ) STRICT;
 }
 # The full-text index's triggers. A secret chat's row (encryption `otr`,
-# modules/otr.tcl; `mtproto`, modules/mtproto.tcl) is never indexed:
+# encryption/otr/otr.tcl; `mtproto`, encryption/mtproto/mtproto.tcl) is never indexed:
 # its text is off the record, kept for the chat on
 # this device and nowhere else. A row's
 # encryption is fixed when it is stored, so the delete and update triggers
 # take the same condition as the insert and never drop an entry that was not
 # made. A file made before has the triggers without it and gets these in
 # place (Migrate): it holds no secret chat's row yet.
-# MTProto secret chats (modules/mtproto.tcl), made in place
+# MTProto secret chats (encryption/mtproto/mtproto.tcl), made in place
 # like the sticker tables, with no version step: a store an older build
 # opens keeps them unread. One row per chat of this device (its JID
 # <peer>+e2e-<chat_id>@D), the engine's state and the module's bookkeeping
@@ -1282,7 +1282,7 @@ set ::tacky::core::storage::CHAT_KEYS {
 # is kept once, a different one at the same instant moves a microsecond
 # on, a read point or archive mark keeps the newer, any other row of $new
 # stands. A room's private chat following its occupant to a new nick
-# (message.tcl MovePmChat). The rows keep their from_jid: a message is
+# (message/pmchats.tcl). The rows keep their from_jid: a message is
 # still from the nick that wrote it.
 proc ::tacky::core::storage::move_chat {db a old new} {
     variable CHAT_KEYS
@@ -1322,7 +1322,7 @@ proc ::tacky::core::storage::MigrateJidsOnce {db} {
         if {$n ne $item_id} { lappend ids $r $n }
     }
     foreach {r n} $ids { RekeyRow $db pep_items item_id $r $n kept }
-    # A reader `jid:<bare>` of a chat (message.tcl's chat_reader).
+    # A reader `jid:<bare>` of a chat (markers.tcl, chat_reader).
     if {[HasColumn $db chat_reader reader]} {
         set ids {}
         $db eval {SELECT rowid AS r, reader FROM chat_reader WHERE reader LIKE 'jid:%'} {
@@ -2838,7 +2838,7 @@ tacky::type tacky_store {
         }
     }
 
-    # ---- OTR (modules/otr.tcl) ------------------------------------------------
+    # ---- OTR (encryption/otr/otr.tcl) ------------------------------------------------
 
     # The account's long-term OTR key on this device, {dsa_private BYTES
     # created_ts N}, or "" when none was made yet.
@@ -2864,7 +2864,7 @@ tacky::type tacky_store {
         return $out
     }
 
-    # ---- MTProto secret chats (modules/mtproto.tcl) -------------------------
+    # ---- MTProto secret chats (encryption/mtproto/mtproto.tcl) -------------------------
 
     # Every secret chat of the account on this device, {chat_jid chat_id peer
     # access_hash role owner state created state_blob} each.

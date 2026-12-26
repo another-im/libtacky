@@ -913,7 +913,10 @@ proc ::test::omemoclient::sendSticker {p {fail 0}} {
         set path [dict get $args -path]
         set f [open $path rb]; set bytes [read $f]; close $f
         lappend ::omemo_sticker_uploads [list [file tail $path] [dict get $args -encrypt] $bytes]
-        if {$::omemo_sticker_fail} {
+        set ::omemo_sticker_hide [dict get $args -hide]
+        if {$::omemo_sticker_fail eq "clear"} {
+            after 0 [list {*}[dict get $args -command] https://up.example/clear.webp]
+        } elseif {$::omemo_sticker_fail} {
             after 0 [list {*}[dict get $args -onerror] "PUT status=error code=500"]
         } else {
             after 0 [list {*}[dict get $args -command] \
@@ -978,6 +981,13 @@ test omemo-client-sticker-rides-inside-the-v2-envelope {a sticker sent to an OME
         rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= https://ebala.net/sticker.webp \
         {{urn:xmpp:sfs:0 1 {}} {urn:xmpp:stickers:0 1 {}}} 0 0 0 0 0 1 1 omemo 😺 \
         https://ebala.net/sticker.webp {{sticker.webp 1 1}} 😺]
+
+test omemo-client-sticker-s-copy-is-no-link-in-the-clear {the picture of a sticker for an OMEMO chat goes up with its name and type hidden, and a link that is not an encrypted file's is not taken for it: the sticker goes with its name for words} \
+    {*}$::test::omemoclient::common -body {
+        set content [::test::omemoclient::v2Content [::test::omemoclient::sendSticker v2 clear]]
+        list $::omemo_sticker_hide [xsearch $content body -get body] \
+            [string match *up.example* [::tacky::core::xml::write $content]]
+    } -result {1 😺 0}
 
 test omemo-client-uploaded-file-marks-its-aesgcm-body-as-the-shares-fallback {an uploaded file sent under OMEMO 2 has its XEP-0447 share inside the envelope and, beside the aesgcm:// body, one XEP-0428 fallback for urn:xmpp:sfs:0 naming the whole body, nothing of it beside the ciphertext (XEP-0447 §3)} \
     {*}$::test::omemoclient::common -body {
@@ -1201,6 +1211,7 @@ set ::test::omemoclient::wire [tacky_env -capture-emit 1 -backend-args {-transfe
         package require tacky::mocksession
         mocksession::install
         tacky account add -acc $::test::omemoclient::JBARE -password pass
+        tacky_account_on $::test::omemoclient::JBARE
         interp alias {} c {} [tacky client $::test::omemoclient::JBARE]
         # Driven as an enabled account's client, dialling nothing.
         c configure -enabled 1
@@ -1810,13 +1821,14 @@ test omemo-client-a-held-message-outlives-$how \
         lappend out [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
         ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] {}
         if {"@HOW@" eq "killed"} {
-            foreach v {HeldUnlisted InboundListAt} { set [c omemo info vars $v] {} }
+            set [c.omemo.incoming info vars HeldUnlisted] {}
+            set [c.omemo.listing info vars InboundListAt] {}
             c conn fire_disconnect lost
             ::test::omemoclient::up
         } else {
             set db [[c store] db]
             [c store] hold
-            c omemo ReplayUnlisted $::test::omemoclient::ROMEO legacy
+            c.omemo.incoming ReplayUnlisted $::test::omemoclient::ROMEO legacy
             if {[llength [::test::omemoclient::held]]} { error "still held" }
             $db commit_hook {expr 1}
             catch {[c store] settle}
@@ -1852,11 +1864,11 @@ test omemo-client-a-held-message-is-read-as-one-$how \
         update idletasks
         ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] {}
         # The list comes, and the reading is not begun by it.
-        mock_rename ::tacky_omemo ReplayUnlisted ReplayUnlisted.real
-        mock_proc ::tacky_omemo ReplayUnlisted {args} {}
+        mock_rename ::tacky_omemo_incoming ReplayUnlisted ReplayUnlisted.real
+        mock_proc ::tacky_omemo_incoming ReplayUnlisted {args} {}
         ::test::omemoclient::settleClient
-        mock_rename ::tacky_omemo ReplayUnlisted {}
-        mock_rename ::tacky_omemo ReplayUnlisted.real ReplayUnlisted
+        mock_rename ::tacky_omemo_incoming ReplayUnlisted {}
+        mock_rename ::tacky_omemo_incoming ReplayUnlisted.real ReplayUnlisted
         set db [[c store] db]
         if {@UNIT@ == 2} {
             mock_rename ::tacky_store mark mark.real
@@ -1868,7 +1880,7 @@ test omemo-client-a-held-message-is-read-as-one-$how \
             mock_rename ::tacky_messagestore reconcile reconcile.real
             mock_proc ::tacky_messagestore reconcile {args} { error "database is locked" }
         }
-        catch {c omemo ReplayUnlisted $::test::omemoclient::ROMEO legacy}
+        catch {c.omemo.incoming ReplayUnlisted $::test::omemoclient::ROMEO legacy}
         if {@UNIT@ == 2} {
             mock_rename ::tacky_store mark {}
             mock_rename ::tacky_store mark.real mark
@@ -1879,7 +1891,8 @@ test omemo-client-a-held-message-is-read-as-one-$how \
             mock_rename ::tacky_messagestore reconcile.real reconcile
         }
         set out [list [llength [::test::omemoclient::held]] [set [c info vars InStanza]] [[c store] holding]]
-        foreach v {HeldUnlisted InboundListAt} { set [c omemo info vars $v] {} }
+        set [c.omemo.incoming info vars HeldUnlisted] {}
+        set [c.omemo.listing info vars InboundListAt] {}
         c omemo OnRolledBack
         c conn fire_disconnect lost
         ::test::omemoclient::up
@@ -1971,7 +1984,7 @@ test omemo-client-legacy-key-exchange-is-no-notice-under-legacy {under mode lega
         list [::test::omemoclient::notices] [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {{} hello}
 
-# The call inbox (modules/callinbox.tcl): an OMEMO message that came while
+# The call inbox (notify/lockedinbox.tcl): an OMEMO message that came while
 # the main tier was closed is kept sealed by the call tier, which has no
 # OMEMO and cannot read it; the account's next full client opens the row and
 # decrypts it then, once, through its own dispatch, and the copy the archive
@@ -2092,7 +2105,7 @@ test omemo-client-a-sealed-row-of-a-bare-domain-is-filed-at-the-replay \
 #
 # The timer stands beside the ciphertext as libtacky sends it, or inside a :2
 # envelope where XEP-0466 section 5 says it SHOULD be; the decrypted message
-# keeps it from either side (omemo.tcl EITHER_SIDE), the envelope's winning,
+# keeps it from either side (outside.tcl EITHER_SIDE), the envelope's winning,
 # so a peer's disappearing message disappears here too.
 proc ::test::omemoclient::eph {seconds} {
     j ephemeral -ns urn:xmpp:ephemeral:0 -timer $seconds
@@ -2148,6 +2161,17 @@ test omemo-client-ephemeral-inside-the-envelope-wins \
         list $a [::test::omemoclient::ttlOfLast]
     } -result {{inside 120 120} {both 240 240}}
 
+test omemo-client-ephemeral-beside-is-dropped-when-one-is-inside \
+    {the opened stanza of an OMEMO 2 message with a timer inside its envelope and another beside the ciphertext has the one inside alone} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        set n [c omemo decryptForwarded [::test::omemoclient::romeoSends "both" v2 \
+            [list [::test::omemoclient::eph 0]] [list [::test::omemoclient::eph 240]]]]
+        list [xsearch $n body -get body] [lmap e [xsearch $n ephemeral] { xsearch $e -get @timer }]
+    } -result {both 240}
+
 # The delta audit of 2026-10-27, D2: the MUC, MAM and catch-up paths hand
 # Classify the wire form; a timer only inside a :2 envelope (XEP-0466
 # section 5) is read once the message is opened, and wins over one beside.
@@ -2186,7 +2210,7 @@ proc ::test::omemoclient::timersIn {node} {
         dict get $c attrs timer
     }
 }
-# The OMEMO versions of a stanza's elements, best first (message.tcl
+# The OMEMO versions of a stanza's elements, best first (envelopes.tcl
 # StanzaProfiles).
 proc ::test::omemoclient::StanzaProfilesOf {s} {
     set ps [lmap n [xsearch $s encrypted] {::xmpp::client::omemo::profileOf $n}]
@@ -2536,7 +2560,7 @@ test omemo-client-an-archived-message-of-a-device-newer-than-the-list-waits {rom
             ::test::omemoclient::learnJuliet $h legacy
             set r [$h encrypt legacy [list $::test::omemoclient::JBARE] "from $dev"]
             ::test::omemoclient::romeoLists $lists {}
-            set [c.omemo info vars InboundListAt] {}
+            set [c.omemo.listing info vars InboundListAt] {}
             set rn [j result -ns urn:xmpp:mam:2 -id $sid {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j delay -ns urn:xmpp:delay -stamp [clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
@@ -2558,7 +2582,7 @@ test omemo-client-an-archived-message-of-a-device-newer-than-the-list-waits {rom
 
 # ---- link previews under OMEMO ------------------------------------------------
 #
-# A preview of ours (linkmeta.tcl, `link_previews` `always`) rides inside an
+# A preview of ours (linkpreview.tcl, `link_previews` `always`) rides inside an
 # OMEMO 2 envelope and nowhere else, so its page is fetched only for a send
 # whose recipients get one: never under OMEMO 0.3 alone, the chat's mode or
 # the peer's devices making it so, nor while the chat's keys are still to
@@ -3009,7 +3033,7 @@ test omemo-client-a-waiting-clear-retraction-does-not-reach-a-v2-message {a clea
 # ---- a 0.3 pointer at a sealed message (issue #98) ----------------------------
 #
 # Under 0.3 only the body is sealed: a correction's <replace/> and a
-# caption's <attach-to/> lie beside the ciphertext (omemo.tcl
+# caption's <attach-to/> lie beside the ciphertext (outside.tcl
 # LEGACY_OUTSIDE), where a server can write one, and a device on both lists
 # has one fingerprint under both. A message read under OMEMO 2 is corrected
 # or captioned only by what opened under OMEMO 2 (message.tcl
@@ -3073,7 +3097,7 @@ proc ::test::omemoclient::romeoV2Picture {} {
     set aid m$seq
     c conn feed [romeoSends $url v2 [list [j no-push -ns https://ns.another.im/hints/0 -kind sources]] \
         [list [attachTo $aid] \
-              [j sources -ns urn:xmpp:sfs:0 -id s1 { j #as-is [c message EsfsSource $url] }] \
+              [j sources -ns urn:xmpp:sfs:0 -id s1 { j #as-is [c message shares esfs $url] }] \
               [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:sfs:0 { j body }]]]
     settleClient
     return $aid
@@ -3662,7 +3686,7 @@ proc ::test::omemoclient::chainLeft {p} {
 }
 # The next start: the store as it is, nothing of omemo's ledger in memory.
 proc ::test::omemoclient::forgetSignals {} {
-    set [c.omemo info vars SignalsLoaded] 0
+    set [c.omemo.signals info vars SignalsLoaded] 0
 }
 proc ::test::omemoclient::archived {m} {
     j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
@@ -3778,11 +3802,33 @@ test omemo-client-a-correction-applied-by-an-older-version-is-no-unreadable-mess
         {*}$S addAlias $room theirs mal-1
         {*}$S absorbUnreadable $room [dict create timestamp [incr now] server_id theirs origin_id "" \
             from_jid lab@chat.capulet.lit/tybalt occupant_id occ-ty] crypto
-        set [c.message info vars CorrectionsUncounted] 0
+        set [c.message.tidying info vars CorrectionsUncounted] 0
         c message UncountCorrections
         lappend out [{*}$S isAbsorbed $peer [xsearch $m stanza-id -get @id]] [{*}$S isAbsorbed $peer really-lost] \
             [{*}$S isAbsorbed $room theirs]
     } -result {{{} 0} 0 1 1}
+
+test omemo-client-a-correction-taken-out-of-the-count-is-told {an unreadable run left counting nothing when its corrections are taken out of it is told as <Removed>, once} \
+    {*}$::test::omemoclient::common -body {
+        set now [tacky::clock microseconds]
+        set S {c message messagestore}
+        set room lab@chat.capulet.lit?join
+        {*}$S store [list [dict create timestamp [incr now] chat_jid $room from_jid lab@chat.capulet.lit/mal \
+            occupant_id occ-mal server_id mal-1 origin_id "" own_id "" body x]]
+        {*}$S addAlias $room theirs mal-1
+        {*}$S absorbUnreadable $room [dict create timestamp [incr now] server_id theirs origin_id "" \
+            from_jid lab@chat.capulet.lit/mal occupant_id occ-mal] crypto
+        c message FlushRuns
+        set ::_emitted {}
+        foreach again {0 1} {
+            set [c.message.tidying info vars CorrectionsUncounted] 0
+            c message UncountCorrections
+        }
+        list [lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {message <Removed>}} continue
+            dict get [lrange $e 2 end] -jid
+        }] [{*}$S isAbsorbed $room theirs]
+    } -result {lab@chat.capulet.lit?join 0}
 
 test omemo-client-the-signals-of-a-busy-room-push-out-its-own-alone {the opened messages kept: a room past its bound loses its own oldest, the 1:1 chats' and another room's stay; all rooms together are bounded too} \
     {*}$::test::omemoclient::common -body {
@@ -3796,19 +3842,19 @@ test omemo-client-the-signals-of-a-busy-room-push-out-its-own-alone {the opened 
             c omemo NoteOpened {{s chat-1}}
             c omemo NoteOpened {{r quiet@x q-1 7}}
             for {set i 1} {$i <= 200} {incr i} { c omemo NoteOpened [list [list r busy@x b-$i 7]] }
-            set seen [set [c.omemo info vars SignalsSeen]]
+            set seen [set [c.omemo.signals info vars SignalsSeen]]
             set out [list [dict exists $seen {s chat-1}] [dict exists $seen {r quiet@x q-1 7}] \
                 [dict exists $seen {r busy@x b-1 7}] [dict exists $seen {r busy@x b-200 7}] \
                 [expr {[dict size $seen] <= 20 + 5 + 2}]]
             foreach room {1 2 3 4 5 6} {
                 for {set i 1} {$i <= 15} {incr i} { c omemo NoteOpened [list [list r room$room@x $i 7]] }
             }
-            set seen [set [c.omemo info vars SignalsSeen]]
+            set seen [set [c.omemo.signals info vars SignalsSeen]]
             lappend out [dict exists $seen {s chat-1}] [expr {[dict size $seen] <= 50 + 5 + 1}]
             # The store holds the same.
             ::test::omemoclient::forgetSignals
-            c omemo LoadSignals
-            lappend out [expr {[lsort [dict keys [set [c.omemo info vars SignalsSeen]]]] eq [lsort [dict keys $seen]]}]
+            c.omemo.signals LoadSignals
+            lappend out [expr {[lsort [dict keys [set [c.omemo.signals info vars SignalsSeen]]]] eq [lsort [dict keys $seen]]}]
         } finally {
             foreach {v n} $was { set ::xmpp::client::omemo::$v $n }
         }
@@ -3825,6 +3871,19 @@ proc ::test::omemoclient::signalStanza {dev sid oid} {
         j origin-id -ns urn:xmpp:sid:0 -id $oid
     }]
 }
+
+test omemo-client-a-signal-is-known-by-our-server-s-ids-alone {of the stanza-ids beside a message only one by our own account is a key it is known by, and in a room only one by the room: another's would hide a message that never came} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set R $::test::omemoclient::ROMEO
+        set ids {{to by} {
+            set m [::test::omemoclient::signalStanza 1111 "" oid-1]
+            dict lappend m children {*}[lmap {b id} $by { j stanza-id -ns urn:xmpp:sid:0 -id $id -by $b }]
+            lmap k [lindex [c.omemo.signals SignalKeys $m $::test::omemoclient::ROMEO $to] 0] { lindex $k [expr {$to eq "" ? 1 : 2}] }
+        }}
+        list [apply $ids "" [list $R theirs $::test::omemoclient::JBARE ours example.net else]] \
+            [apply $ids hall@muc.example.net [list $R theirs $::test::omemoclient::JBARE ours hall@muc.example.net rooms]]
+    } -result {ours rooms}
 
 test omemo-client-a-reused-origin-id-is-no-signal-seen {a signal opened live with a stanza-id is known by it alone: a later message reusing the sender's origin-id is read, not dropped as that signal; a carbon's signal (no stanza-id of ours) is known by its device and ciphertext, so its archive copy is seen, and another device's message or other words with that origin-id are not} \
     {*}$::test::omemoclient::common -body {
@@ -4519,7 +4578,7 @@ test omemo-client-album-from-a-v2-peer-is-one-album-row {an album romeo seals in
         set i 0
         foreach f $files {
             incr i
-            set enc [c message EsfsSource [dict get $f url]]
+            set enc [c message shares esfs [dict get $f url]]
             # The first source's hint in the old namespace (push-hint/0, read
             # until the release after 1.4.0): beside the ciphertext as before.
             set hns [expr {$i == 1 ? "https://ns.another.im/push-hint/0" : "https://ns.another.im/hints/0"}]
@@ -4795,7 +4854,7 @@ test omemo-client-a-sealed-reaction-changed-past-a-0.3-device {our reaction went
         c conn clear
         ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
         try { ::test::omemoclient::reactMango 👍 🎉 } finally { ::test::omemoclient::unstubSeal }
-        set [c.message info vars HeldReactions] {}
+        set [c.message.changes info vars Kept] {}
         c.message ReadHeldReactions
         c message FlushHeldReactions
         update
@@ -4899,8 +4958,8 @@ test omemo-client-a-waiting-reaction-survives-a-restart {a reaction still waitin
             } finally {
                 ::test::omemoclient::unstubSeal
             }
-            set rid [dict get [lindex [set [c.message info vars HeldReactions]] 1] rid]
-            set [c.message info vars HeldReactions] {}
+            set rid [lindex [set [c.message.changes info vars Kept]] 0]
+            set [c.message.changes info vars Kept] {}
             c OnDisconnect gone
             c conn clear
             c.message ReadHeldReactions
@@ -5025,8 +5084,8 @@ test omemo-client-a-sealed-reaction-opened-live-is-known-by-the-archives-id {rom
             set k
         }]
         set ::test::omemoclient::unwraps 0
-        mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
-        mock_proc ::tacky_omemo DoDecrypt {args} {
+        mock_rename ::tacky_omemo_read DoDecrypt DoDecrypt.real
+        mock_proc ::tacky_omemo_read DoDecrypt {args} {
             incr ::test::omemoclient::unwraps
             $self DoDecrypt.real {*}$args
         }
@@ -5038,8 +5097,8 @@ test omemo-client-a-sealed-reaction-opened-live-is-known-by-the-archives-id {rom
                 }
             }] $::test::omemoclient::ROMEO]
         } finally {
-            mock_rename ::tacky_omemo DoDecrypt {}
-            mock_rename ::tacky_omemo DoDecrypt.real DoDecrypt
+            mock_rename ::tacky_omemo_read DoDecrypt {}
+            mock_rename ::tacky_omemo_read DoDecrypt.real DoDecrypt
         }
         list [dict get $v verdict] $::test::omemoclient::unwraps [::test::omemoclient::onMango]
     } -result {drop 0 {👍 0}}
@@ -5406,7 +5465,7 @@ test omemo-client-album-downgraded-row-still-refuses-a-plaintext-resend {resend 
                 dict getdef [lrange $e 2 end] -error "" }]
     } -result {0 {} {an encrypted album is not sent without encryption} {{an encrypted album is not sent without encryption}}}
 
-# XEP-0382 spoilers under OMEMO (message.tcl ParseSpoiler, omemo.tcl
+# XEP-0382 spoilers under OMEMO (spoilers.tcl ParseSpoiler, outside.tcl
 # LEGACY_OUTSIDE): inside the :2 envelope, beside a 0.3 ciphertext.
 proc ::test::omemoclient::sendRomeoSpoiler {text hint} {
     variable ROMEO
@@ -5706,16 +5765,16 @@ test omemo-client-a-message-not-opened-shows-nothing-that-stood-beside-it \
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::romeoLearnsJuliet v2
-        mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
-        mock_proc ::tacky_omemo DoDecrypt {args} { error "a fault of ours" }
+        mock_rename ::tacky_omemo_read DoDecrypt DoDecrypt.real
+        mock_proc ::tacky_omemo_read DoDecrypt {args} { error "a fault of ours" }
         catch {c conn feed [::test::omemoclient::romeoSends "words" v2 [list \
             [j x -ns jabber:x:oob { j url -body https://up.example/x.png }] \
             [j x -ns jabber:x:conference -jid lure@conference.example.org] \
             [j thread -body T1]]]}
-        mock_rename ::tacky_omemo DoDecrypt {}
-        mock_rename ::tacky_omemo DoDecrypt.real DoDecrypt
-        ::tacky_messagestore TakeFaults
         set r [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+        mock_rename ::tacky_omemo_read DoDecrypt {}
+        mock_rename ::tacky_omemo_read DoDecrypt.real DoDecrypt
+        ::tacky_messagestore TakeFaults
         list [dict get $r body] [dict get $r attachments] [dict get $r invite] [dict get $r thread]
     } -result {{Message not opened yet: something went wrong here} {} {} {}}
 

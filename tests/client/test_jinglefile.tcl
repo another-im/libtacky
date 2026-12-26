@@ -1052,6 +1052,16 @@ test jinglefile-announcement-from-elsewhere-does-not-merge {an announcement nami
     list [llength $rows] [expr {[lindex $p2pRow 0] eq $before}]
 } -result {3 1}
 
+test jinglefile-announcement-from-another-device-naming-no-source-does-not-merge {an announcement from another device of the sender that names our session and not whose it was is not merged into the row} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::transferred]
+    set before [dict get [lindex [::ftt::rows d $::ftt::JBARE] 0] origin_id]
+    d conn feed [::ftt::announcement $::ftt::JBARE/other $sid y-1 -pubfrom ""]
+    set rows [::ftt::rows d $::ftt::JBARE]
+    list [llength $rows] [expr {$before in [lmap r $rows { dict get $r origin_id }]}] \
+        [expr {"y-1" in [lmap r $rows { if {![string match p2p:* [dict getdef [lindex [dict get $r attachments] 0] url ""]]} continue; dict get $r origin_id }]}]
+} -result {2 1 0}
+
 test jinglefile-announcement-thread-taken-once {the announcement's <thread/> puts the session's row into that thread once: a second announcement naming another thread moves nothing (it would move an app between WebXDC instances)} \
     {*}$::ftt::common -body {
     set sid [::ftt::transferred]
@@ -3626,7 +3636,228 @@ test jinglefile-remote-receive {with the page's pc, an offer is accepted and the
         [llength [::ftt::written_jingles session-terminate]]
 } -result {answer 1 offer 1 1 done p2p 1 p2p: 1 1}
 
-# ---- a replace that cannot be taken ------------------------------------------------
+# ---- branches no suite entered (the coverage of 2026-12-25) ---------------
+
+# The transport-infos $who wrote: {the side it names itself by, the
+# content's name, its candidates' ports} each.
+proc ::ftt::trickled {who} {
+    lmap jg [::ftt::jingles $who transport-info] {
+        list [lindex [lmap r {initiator responder} {
+            if {![dict exists $jg attrs $r]} continue
+            set r
+        }] 0] [xsearch $jg content -get @name] [lmap c [::ftt::candidates_in $jg] { dict get $c port }]
+    }
+}
+proc ::ftt::host_candidate {n} {
+    return "candidate:$n 1 UDP 2122317823 192.168.1.20 [expr {50000 + $n}] typ host"
+}
+proc ::ftt::given_ports {pc} {
+    lmap call [mockrtc::calls add-remote-candidate] {
+        if {[lindex $call 0] ne $pc} continue
+        lindex [split [dict get [lrange $call 1 end] -candidate]] 5
+    }
+}
+
+test jinglefile-candidates-trickle-both-ways {a candidate gathered after the offer or the answer goes in a transport-info naming its side; one that comes before the Accept waits for the peer connection and is given to it then, one after it at once} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set sid [::ftt::start_send [::ftt::write_file pic.png 3000]]
+    set ::tacky_tap_offers 0
+    set cpc [::ftt::pc c $sid]
+    mockrtc::fire $cpc iceCandidate candidate [::ftt::host_candidate 1] mid 0
+    ::ftt::pump
+    set waiting [llength [dict getdef [::ftt::session d $sid] pending_candidates {}]]
+    ::ftt::accept_offer
+    set dpc [::ftt::pc d $sid]
+    set drained [::ftt::given_ports $dpc]
+    mockrtc::fire $dpc localDescription sdp [::ftt::sdp answer] sdpType answer
+    mockrtc::fire $dpc iceCandidate candidate [::ftt::host_candidate 2] mid 0
+    mockrtc::fire $cpc iceCandidate candidate [::ftt::host_candidate 3] mid 0
+    ::ftt::pump
+    list $waiting $drained [::ftt::given_ports $dpc] [::ftt::given_ports $cpc] \
+        [::ftt::trickled c] [::ftt::trickled d]
+} -result {1 50001 {50001 50003} 50002 {{initiator 0 50001} {initiator 0 50003}} {{responder 0 50002}}}
+
+test jinglefile-candidates-before-the-accept-are-bounded {past MAX_PENDING_CANDIDATES an unanswered offer's candidates are dropped} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set saved $::tacky_jinglefile::MAX_PENDING_CANDIDATES
+    set ::tacky_jinglefile::MAX_PENDING_CANDIDATES 3
+    set ::tacky_tap_offers 0
+    try {
+        set sid [::ftt::start_send [::ftt::write_file pic.png 3000]]
+        set ::tacky_tap_offers 0
+        foreach n {1 2 3 4 5} {
+            mockrtc::fire [::ftt::pc c $sid] iceCandidate candidate [::ftt::host_candidate $n] mid 0
+        }
+        ::ftt::pump
+        ::ftt::accept_offer
+        ::ftt::given_ports [::ftt::pc d $sid]
+    } finally { set ::tacky_jinglefile::MAX_PENDING_CANDIDATES $saved }
+} -result {50001 50002 50003}
+
+# A send whose bytes have all been handed to the channel, the receiver
+# silent yet: -> its sid.
+proc ::ftt::all_sent {n} {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set sid [::ftt::start_send [::ftt::write_file pic.png $n]]
+    ::ftt::accept_offer
+    mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
+    ::ftt::pump
+    ::ftt::opened [::ftt::pc d $sid]
+    ::ftt::opened [::ftt::pc c $sid]
+    update
+    return $sid
+}
+
+test jinglefile-a-channel-gone-after-the-last-byte-waits-for-the-word {the channel closed and the connection failed and closed once every byte is out: no failure, the receiver's receipt ends the transfer done} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::all_sent 3000]
+    set cpc [::ftt::pc c $sid]
+    set out [list [dict get [::ftt::session c $sid] state]]
+    set chunks [mockrtc::sent $cpc]
+    mockrtc::fire $cpc dataChannel state closed label file
+    mockrtc::fire $cpc connectionState state failed
+    mockrtc::fire $cpc connectionState state closed
+    lappend out [dict get [::ftt::session c $sid] state]
+    foreach chunk $chunks { mockrtc::fire [::ftt::pc d $sid] dataMessage bytes $chunk }
+    ::ftt::until {[llength [::ftt::sids c]] == 0}
+    lappend out [dict get [::ftt::last_update c] -state] [llength [::ftt::jingles c transport-replace]]
+} -result {flushing flushing done 0}
+
+test jinglefile-a-success-with-no-receipt-is-a-delivery {a receiver that ends the session <success/> without a <received/> has the file: done, once, no upload} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::all_sent 3000]
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id t1 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-terminate -sid $sid { j reason { j success } }
+    }]
+    update
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list [dict get [::ftt::last_update c] -state] [::ftt::sids c] \
+        [llength [lsearch -all -inline -glob [lmap u [::ftt::updates c] { dict get $u -state }] done]] \
+        [string match p2p:* [dict get [lindex [dict get $row attachments] 0] url]]
+} -result {done {} 1 1}
+
+test jinglefile-a-channel-closed-early-goes-over-ibb {the data channel closing, or the peer connection, with bytes still to go is a transport that died: IBB is asked for} \
+    {*}$::ftt::common -body {
+    set window $::tacky::media::DATA_WINDOW
+    set ::tacky::media::DATA_WINDOW 32768
+    set out {}
+    try {
+        foreach how {{dataChannel state closed label file} {connectionState state closed} {error fatal 1 reason gone}} {
+            set sid [::ftt::all_sent 100000]
+            mockrtc::fire [::ftt::pc c $sid] {*}$how
+            lappend out [dict get [::ftt::session c $sid] state]/[dict get [::ftt::session c $sid] transport]
+            ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+            lappend out [dict get [::ftt::last_update c] -state]
+        }
+    } finally { set ::tacky::media::DATA_WINDOW $window }
+    set out
+} -result {replacing/ibb done replacing/ibb done replacing/ibb done}
+
+test jinglefile-a-media-warning-changes-nothing {an error the media backend calls not fatal leaves the transfer as it is} \
+    {*}$::ftt::common -body {
+    set sid [::ftt::all_sent 3000]
+    set before [::ftt::session c $sid]
+    mockrtc::fire [::ftt::pc c $sid] error fatal 0 reason "a late packet"
+    expr {[::ftt::session c $sid] eq $before}
+} -result 1
+
+test jinglefile-no-peer-connection-here-sends-by-upload {a media backend that makes no peer connection: no offer goes, the row is sent by upload} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    mockrtc::fail create-peer "no sockets left"
+    c message send_file -chat $::ftt::RBARE -path [::ftt::write_file pic.png 3000]
+    # The fetch of the ICE servers answered: the peer connection is asked for.
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] eq "iq" && [llength [xsearch $st services]]} { ::ftt::answer_server c $st }
+    }
+    update
+    list [::ftt::sids c] [::ftt::upload_asked c] [llength [::ftt::jingles c session-initiate]]
+} -result {{} 1 0}
+
+test jinglefile-request-with-no-transport-we-have {a request for a file we hold over a transport we do not speak ends unsupported-transports, nothing opened} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set hash [lindex [::ftt::sha sha-256 [::ftt::read_file $path]] 1]
+    c conn clear
+    c conn feed [j iq -type set -from $::ftt::RFULL -to $::ftt::JFULL -id rq2 {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid ft-odd -initiator $::ftt::RFULL {
+            j content -creator initiator -senders responder -name file {
+                j description -ns $::ftt::NS_FT {
+                    j file { j name -body notes.txt; j size -body 9000
+                        j hash -ns urn:xmpp:hashes:2 -algo sha-1 -body x
+                        j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                }
+                j transport -ns urn:xmpp:jingle:transports:odd:9
+            }
+        }
+    }]
+    update
+    list [lmap st [c conn get_written] {
+        set jg [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg eq ""} continue
+        string cat [xsearch $jg -get @action]/ [xsearch $jg reason * -get tag]
+    }] [::ftt::sids c]
+} -result {session-terminate/unsupported-transports {}}
+
+test jinglefile-kept-starts-are-bounded {past PARTIALS_MAX starts kept for a resume the file written longest ago goes, with its record} \
+    {*}$::ftt::common -body {
+    set dir [file join [lindex $::ftt::Dirs(c) 1] attachments p2p]
+    file mkdir $dir
+    set var [c.jinglefile.sessions info vars Sessions]
+    set saved $::tacky_jinglefile::PARTIALS_MAX
+    set ::tacky_jinglefile::PARTIALS_MAX 2
+    try {
+        foreach {n age} {old 300 mid 200 new 100} {
+            set part [file join $dir $n.part]
+            set fh [open $part wb]; puts -nonewline $fh abc; close $fh
+            file mtime $part [expr {[clock seconds] - $age}]
+            set s [c jinglefile NewSession sid-$n $::ftt::RFULL 0 recv]
+            dict set s part $part
+            dict set s resume_key key-$n
+            dict set $var sid-$n $s
+            c jinglefile MaybeKeepPartial sid-$n "stream lost"
+        }
+        list [lsort [dict keys [c jinglefile StateList p2p_partial]]] \
+            [lsort [lmap f [glob -nocomplain -directory $dir *.part] { file tail $f }]]
+    } finally {
+        set ::tacky_jinglefile::PARTIALS_MAX $saved
+        set $var [dict create]
+    }
+} -result {{key-mid key-new} {mid.part new.part}}
+
+# Which candidate XEP-0260 §2.4 nominates, read off what the session then
+# waits for: a proxy of the peer's (`remote`) has it wait for that proxy's
+# <activated/>; a direct one of ours nobody connected to, nothing.
+test jinglefile-s5b-nomination {both reports in: the candidate of the higher priority, of equal ones that of the initiator, and the only one used where the other side reports an error} \
+    {*}$::ftt::common -body {
+    set var [c.jinglefile.sessions info vars Sessions]
+    set out {}
+    foreach {ours theirs remotePrio localPrio initiator} {
+        r1 l1 200 100 1   r1 l1 100 200 0   r1 l1 100 100 1   r1 l1 100 100 0
+        r1 error 1 900 0  error l1 900 1 0  r1 "" 200 100 0
+    } {
+        set s [c jinglefile NewSession nom $::ftt::RFULL $initiator recv]
+        dict set s transport socks5
+        dict set s s5b_used $ours
+        dict set s s5b_peer_used $theirs
+        dict set s s5b_remote [list [dict create cid r1 type proxy priority $remotePrio host h port 1 jid p@x]]
+        dict set s s5b_local [list [dict create cid l1 type direct priority $localPrio host h port 1 jid j@x]]
+        dict set $var nom $s
+        ::c.jinglefile.socks5 S5bDecide nom
+        set s [dict get [set $var] nom]
+        lappend out [dict get $s s5b_decided]/[expr {[dict get $s s5b_wait] eq "r1" ? "remote" : "local"}]
+        dict unset $var nom
+    }
+    set out
+} -result {1/remote 1/local 1/remote 1/local 1/remote 1/local 0/local}
+
+# ---- a build without IBB -----------------------------------------------------------
 
 # An IBB offer of 9 bytes from juliet, straight into romeo's conn.
 proc ::ftt::ibb_offer_in {sid} {
@@ -3655,6 +3886,91 @@ proc ::ftt::said {who} {
     $who conn clear
     return $out
 }
+
+# The block-size $who answers a transport-replace of $sid with, IBB blocks of
+# $size, sent by $from.
+proc ::ftt::replaced_block {who from to sid size} {
+    $who conn clear
+    $who conn feed [j iq -type set -from $from -to $to -id rep-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action transport-replace -sid $sid {
+            j content -creator initiator -name file {
+                j transport -ns $::ftt::NS_IBB -block-size $size -sid ibb-$sid-new
+            }
+        }
+    }]
+    update
+    foreach s [$who conn get_written] {
+        set jg [xsearch $s jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "transport-accept"} {
+            return [xsearch $jg content transport -ns $::ftt::NS_IBB -get @block-size]
+        }
+    }
+    return none
+}
+
+test jinglefile-a-transport-accept-names-no-larger-block {the block-size a transport-accept of ours names is the one asked for, or XEP-0047's 65535 when that is smaller, never a larger one (XEP-0261 section 2): as the side that was offered the file and as the one that offers it} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    set out {}
+    foreach size {1 1024 4096 4097 65535 65536 100000} {
+        ::ftt::hand_offer ft-blk$size blk$size.bin 10 {}
+        lappend out $size=[::ftt::replaced_block d $::ftt::JFULL $::ftt::RFULL ft-blk$size $size]
+    }
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    foreach size {1024 100000} {
+        c conn clear
+        c message send_file -chat $::ftt::RBARE -path [::ftt::write_file ours$size.bin 3000]
+        update
+        set sid [lindex [::ftt::sids c] end]
+        lappend out ours,$size=[::ftt::replaced_block c $::ftt::RFULL $::ftt::JFULL $sid $size]
+    }
+    set out
+} -result {1=1 1024=1024 4096=4096 4097=4097 65535=65535 65536=65535 100000=65535 ours,1024=1024 ours,100000=65535}
+
+test jinglefile-a-piece-goes-out-as-bytes {no piece of a file is made a text of on its way to the data channel: it cost more than all the rest a piece goes through} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set sid [::ftt::start_send [::ftt::write_file bytes.bin 40000]]
+    ::ftt::accept_offer
+    mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
+    ::ftt::pump
+    ::ftt::opened [::ftt::pc d $sid]
+    set cdc [::ftt::dc c $sid]
+    ::ftt::opened $cdc
+    lmap piece [mockrtc::sent $cdc] {
+        list [string match "*no string representation*" [::tcl::unsupported::representation $piece]] [string length $piece]
+    }
+} -result {{1 16384} {1 16384} {1 7232}}
+
+test jinglefile-an-ibb-offer-in-a-build-without-ibb {with no IBB module, an offer over IBB alone ends unsupported-transports at once, the sender's cue to upload: no offer is shown that could only fail} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    mock_rename ::tacky_jinglefile_inband here here.real
+    mock_proc ::tacky_jinglefile_inband here {} { return 0 }
+    try {
+        set ::tacky_tap_offers 0
+        d conn clear
+        ::ftt::ibb_offer_in ft-noibb
+        update
+        list [::ftt::said d] [::ftt::sids d] [llength [::ftt::updates d]]
+    } finally {
+        set ::tacky_tap_offers 1
+        mock_rename ::tacky_jinglefile_inband here {}
+        mock_rename ::tacky_jinglefile_inband here.real here
+    }
+} -result {{result session-terminate/unsupported-transports} {} 0}
+
+# ---- which clock ends each phase -------------------------------------------------
+
+test jinglefile-a-requests-offer-has-the-connect-minute {a file asked for again waits for its sender by the connect timer, not by the wait for a person's Accept} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    d file request_direct -chat $::ftt::JBARE -id [row_id_of d $::ftt::JBARE $ts]
+    set s [::ftt::session d [lindex [::ftt::sids d] 0]]
+    list [dict get $s state] [regexp -inline {OnConnectTimeout|OnOfferUnanswered|OnStall} \
+        [lindex [tacky::clock after info [dict get $s timer]] 0]]
+} -result {offering OnConnectTimeout}
 
 test jinglefile-a-replace-to-an-ibb-stream-another-session-holds {a transport-replace naming the IBB sid of another session's stream ends its own session, told to the peer once, and leaves the other} \
     {*}$::ftt::common -body {
@@ -3712,6 +4028,16 @@ test jinglefile-a-stalled-channel-goes-over-ibb {a data channel on which no byte
 } -result {active 1 {ibb/done ibb/done}}
 
 mockrtc::uninstall
+
+test jinglefile-upload-file-is-refused-where-the-file-goes-direct {upload_file for a chat whose files go straight to the contact's device: {MESSAGE UPLOAD_FILE ROUTE}, nothing asked of any server} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file up.bin 1000]
+    catch {c message upload_file -chat $::ftt::RBARE -path $path -id -3 -command list -onerror list} err opts
+    list [dict get $opts -errorcode] [::ftt::upload_asked c]
+} -result {{MESSAGE UPLOAD_FILE ROUTE} 0}
+
 # The -encrypt of each direct send SCRIPT starts, in a chat that was in the clear
 # when its file was sent and is under OMEMO since.
 proc ::ftt::sentSince {script} {
@@ -3776,6 +4102,7 @@ test jinglefile-send-direct-in-a-chat-encrypted-since {a failed upload of a chat
     }
     set ::sent
 } -result 1
+
 
 test jinglefile-caption-of-a-direct-file-goes-with-it {a file with a caption that goes straight to the contact's device, in a chat in the clear: its caption leaves as its message does} {*}$::ftt::common -body {
     ::ftt::contacts

@@ -518,14 +518,14 @@ test s5b-direct-end-to-end {a file crosses a direct SOCKS5 stream: both sides re
     ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
     set path [::s5t::write_file pic.png 300000]
     set ::s5t::readies {}
-    mock_trace add ::tacky_jinglefile S5bReady enter {apply {{cmd op} {
+    mock_trace add ::tacky_jinglefile_socks5 S5bReady enter {apply {{cmd op} {
         lappend ::s5t::readies [lindex $cmd 4]
     }}}
     try {
         c message send_file -chat $::s5t::RBARE -path $path
         ::s5t::until {[::s5t::both_idle]} 20000
     } finally {
-        mock_trace remove ::tacky_jinglefile S5bReady enter {apply {{cmd op} {
+        mock_trace remove ::tacky_jinglefile_socks5 S5bReady enter {apply {{cmd op} {
             lappend ::s5t::readies [lindex $cmd 4]
         }}}
     }
@@ -542,6 +542,30 @@ test s5b-direct-end-to-end {a file crosses a direct SOCKS5 stream: both sides re
         [llength $::s5t::readies] [::s5t::delivered $path] [::s5t::ends]
 } -match glob -result {candidate-used/* candidate-used/* * 1 {} 2 1 {socks5/done socks5/done}}
 
+test s5b-a-file-asked-again-crosses {a declined file asked for again (senders=responder) crosses SOCKS5: the asker offers its candidates, the device that holds the file answers with its own and sends} \
+    {*}$::s5t::common -body {
+    ::s5t::contacts
+    ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
+    ::s5t::give_caps d $::s5t::JFULL $::s5t::FEATS
+    set path [::s5t::write_file notes.txt 50000]
+    set ::tacky_tap_offers 0
+    try {
+        c message send_file -chat $::s5t::RBARE -path $path
+        ::s5t::until {[llength [::s5t::updates d]] && [dict get [::s5t::last_update d] -state] eq "offered"}
+        set offered [::s5t::last_update d]
+        d file decline -id [dict get $offered -id]
+        ::s5t::until {[::s5t::both_idle]}
+    } finally { set ::tacky_tap_offers 1 }
+    set ts [dict get $offered -message]
+    set id [d file request_direct -chat $::s5t::JBARE -id [row_id_of d $::s5t::JBARE $ts]]
+    ::s5t::until {[::s5t::both_idle]} 20000
+    set init [lindex [::s5t::jingles d session-initiate] 0]
+    set acc [lindex [::s5t::jingles c session-accept] 0]
+    set du [::s5t::last_update d]
+    list [xsearch $init content -get @senders] [llength [::s5t::cands $init]] [llength [::s5t::cands $acc]] \
+        [expr {[dict get $du -id] == $id}] [::s5t::delivered $path] [::s5t::ends]
+} -result {responder 1 1 1 1 {socks5/done socks5/done}}
+
 test s5b-writes-at-most-4-kib-and-ends-the-stream {the sender's channel hands the socket at most 4096 bytes a write, and once the last byte is on the wire its write side is shut, the receiver done before its word comes back (Prosody's mod_proxy65 kept a relayed stream's last bytes until a side closed: interop #29 wave 3, 0065-1)} \
     {*}$::s5t::common -body {
     ::s5t::contacts
@@ -555,14 +579,14 @@ test s5b-writes-at-most-4-kib-and-ends-the-stream {the sender's channel hands th
     set half {apply {{cmd op} {
         lappend ::s5t::shut [lindex $cmd 5]
     }}}
-    mock_trace add ::tacky_jinglefile S5bPump enter $pump
-    mock_trace add ::tacky_jinglefile S5bHalfClose enter $half
+    mock_trace add ::tacky_jinglefile_socks5 S5bPump enter $pump
+    mock_trace add ::tacky_jinglefile_socks5 S5bHalfClose enter $half
     try {
         c message send_file -chat $::s5t::RBARE -path $path
         ::s5t::until {[::s5t::both_idle]} 20000
     } finally {
-        mock_trace remove ::tacky_jinglefile S5bPump enter $pump
-        mock_trace remove ::tacky_jinglefile S5bHalfClose enter $half
+        mock_trace remove ::tacky_jinglefile_socks5 S5bPump enter $pump
+        mock_trace remove ::tacky_jinglefile_socks5 S5bHalfClose enter $half
     }
     list [lsort -unique $::s5t::sizes] [expr {[llength $::s5t::shut] >= 1}] \
         [::s5t::delivered $path] [::s5t::ends]
@@ -586,16 +610,16 @@ test s5b-cids-that-read-as-numbers {candidate ids that expr would read as number
     ::s5t::contacts
     ::s5t::give_caps c $::s5t::RFULL $::s5t::FEATS
     set path [::s5t::write_file pic.png 5000]
-    mock_rename ::tacky_jinglefile S5bCid S5bCid.real
-    mock_proc ::tacky_jinglefile S5bCid {} {
+    mock_rename ::tacky_jinglefile_socks5 S5bCid S5bCid.real
+    mock_proc ::tacky_jinglefile_socks5 S5bCid {} {
         format 6055e%07d [incr ::s5t::cidSeq]
     }
     try {
         c message send_file -chat $::s5t::RBARE -path $path
         ::s5t::until {[::s5t::both_idle]}
     } finally {
-        mock_rename ::tacky_jinglefile S5bCid {}
-        mock_rename ::tacky_jinglefile S5bCid.real S5bCid
+        mock_rename ::tacky_jinglefile_socks5 S5bCid {}
+        mock_rename ::tacky_jinglefile_socks5 S5bCid.real S5bCid
     }
     list [::s5t::delivered $path] [::s5t::ends]
 } -result {1 {socks5/done socks5/done}}
@@ -977,10 +1001,10 @@ test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver close
         $self OnBytes.real $sid $bytes
     }
     set ::s5t::held {}
-    mock_rename ::tacky_jinglefile S5bPump S5bPump.real
-    mock_proc ::tacky_jinglefile S5bPump {sid chan} {
-        if {![info exists ::s5t::cut] && [dict exists [$self sessions] $sid]
-                && [dict get [$self sessions] $sid sent] > 0} {
+    mock_rename ::tacky_jinglefile_socks5 S5bPump S5bPump.real
+    mock_proc ::tacky_jinglefile_socks5 S5bPump {sid chan} {
+        if {![info exists ::s5t::cut] && [$sessions holds $sid]
+                && [$sessions get $sid sent] > 0} {
             lappend ::s5t::held $chan [fileevent $chan writable]
             fileevent $chan writable {}
             return
@@ -994,8 +1018,8 @@ test s5b-stream-broken-mid-file-moves-to-ibb {a SOCKS5 stream the receiver close
     } finally {
         mock_rename ::tacky_jinglefile OnBytes {}
         mock_rename ::tacky_jinglefile OnBytes.real OnBytes
-        mock_rename ::tacky_jinglefile S5bPump {}
-        mock_rename ::tacky_jinglefile S5bPump.real S5bPump
+        mock_rename ::tacky_jinglefile_socks5 S5bPump {}
+        mock_rename ::tacky_jinglefile_socks5 S5bPump.real S5bPump
     }
     list [info exists ::s5t::cut] [llength [::s5t::jingles c transport-replace]] \
         [::s5t::delivered $path] [::s5t::ends]
@@ -1192,7 +1216,7 @@ test s5b-unusable-candidates-are-dropped {a candidate on an unspecified, multica
         j candidate -cid g -host 10.0.0.3 -jid x@y/z -port 3 -priority 99
         j candidate -cid g -host 10.0.0.4 -jid x@y/z -port 4 -priority 999
     }]
-    lmap c [c jinglefile S5bParseCandidates $node] { dict get $c cid }
+    lmap c [::c.jinglefile.socks5 S5bParseCandidates $node] { dict get $c cid }
 } -result {g f}
 
 test s5b-priority-is-32-bit {a candidate priority above 0xFFFFFFFF is dropped and the rest still sort, best first, by a comparison that holds for any two priorities} \
@@ -1204,7 +1228,7 @@ test s5b-priority-is-32-bit {a candidate priority above 0xFFFFFFFF is dropped an
         j candidate -cid d -host 10.0.0.4 -jid x@y/z -port 4 -priority 4294967295 -type direct
         j candidate -cid e -host 10.0.0.5 -jid x@y/z -port 5 -priority 0 -type proxy
     }]
-    list [lmap c [c jinglefile S5bParseCandidates $node] { dict get $c cid }] \
+    list [lmap c [::c.jinglefile.socks5 S5bParseCandidates $node] { dict get $c cid }] \
         [s5b_by_priority {priority 99999999999} {priority 0}] \
         [s5b_by_priority {priority 0} {priority 99999999999}] \
         [s5b_by_priority {priority 7} {priority 7}]

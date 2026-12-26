@@ -42,7 +42,7 @@
 TACKY_DIR     ?= .
 
 # MEDIA_BACKEND: the one native media backend this build carries, never two
-# (tacky/xmpp/modules/media.tcl: one per build, no fallback between them):
+# (tacky/xmpp/calls/media.tcl: one per build, no fallback between them):
 #
 #   webrtc   libwebrtc: tacky-media's libtackymedia_webrtc.so (its
 #            webrtc.mk: tacky_media.h over a pinned prebuilt libwebrtc) in
@@ -113,8 +113,8 @@ include $(dir $(lastword $(MAKEFILE_LIST)))protocols.mk
 # Every build tree below is overridable, and that is what lets a containerised
 # build run over this same checkout without meeting a host-native build in it:
 # CMake refuses a cache whose source directory differs from the one it was
-# created in, and objects of two glibcs must not mix. docker/in-image-linux.sh
-# points all of them into build-linux/, BUILDDIR and with it the archive
+# created in, and objects of two glibcs must not mix. docker/in-image.sh
+# points all of them into _build/linux/, BUILDDIR and with it the archive
 # included. What stays shared, because neither tcl.mk nor the Makefile can
 # place it elsewhere, is {dist/,_build/ext/}; a container run therefore
 # replaces those, and the next host build remakes them.
@@ -827,7 +827,7 @@ $(EXT_DIR)/core/tackycore.so: $(TACKYCORE_SRCS) $(TACKYCORE_HDRS) \
 ##   only on the Tcl stubs and the C runtime (libgcc_s for Rust's unwinder).
 ##   Named `tackycrypto` until 2026-10-07 (ext/tackycrypto over LibreSSL;
 ##   `axcrypto` over the FFI's Rust crypto until 2026-09-29): push.tcl,
-##   register.tcl, keypair.tcl, chatsync.tcl and file.tcl require it. One object, linked
+##   register.tcl, keypair.tcl, mute.tcl and file.tcl require it. One object, linked
 ##   twice: here, and with tests/crypto_faults.c for the fault suite
 ##   (TACKYCRYPTO_FAULTS), so a coverage build counts both runs in one place.
 crypto: $(EXT_DIR)/crypto/tackycrypto.so
@@ -848,7 +848,7 @@ $(EXT_DIR)/crypto/tackycrypto.so: $(TACKYCRYPTO_OBJ) $(TACKY_CRYPTO_A)
 
 ## omemo: the `tackyomemo` Tcl 9 extension over tacky-omemo -> _build/ext/omemo/
 ##   One command per function of the ratchet's C ABI (ext/omemo/README.md);
-##   OMEMO above the ratchet is tacky/xmpp/modules/omemo.tcl. The crate is linked
+##   OMEMO above the ratchet is tacky/xmpp/encryption/omemo/omemo.tcl. The crate is linked
 ##   in statically: no handle crosses to another extension, so the reason the
 ##   others share libtacky_core.so does not apply.
 omemo: $(EXT_DIR)/omemo/tackyomemo.so
@@ -869,13 +869,13 @@ $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/incl
 ## olm: the `tackyolm` Tcl 9 extension over tacky-olm -> _build/ext/olm/
 ##   One command per function of tacky-olm's C ABI (ext/olm/README.md): Olm
 ##   and Megolm for the Matrix chats; Matrix above the ratchets is
-##   tacky/xmpp/matrix.tcl's. Linked statically like omemo, its ABI exported
+##   tacky/xmpp/encryption/olm/olm-protocol.tcl's. Linked statically like omemo, its ABI exported
 ##   for the fault shim (test-olm) by the soname.
 olm: $(EXT_DIR)/olm/tackyolm.so
 
 ## openpgp: the `tackyopenpgp` Tcl 9 extension over tacky-openpgp -> _build/ext/openpgp/
 ##   OpenPGP over rPGP (ext/openpgp/README.md), the package tacky::openpgp;
-##   the protocol above it is tacky/xmpp/modules/ox.tcl's.
+##   the protocol above it is tacky/xmpp/encryption/openpgp/openpgp.tcl's.
 ##   With Delta Chat (PROTO_CHATMAIL) also _build/ext/chatmail/pkgIndex.tcl:
 ##   the package tacky::chatmail, by which a program over the shared
 ##   extensions knows the build has it (tacky/core/build.tcl).
@@ -907,7 +907,7 @@ $(EXT_DIR)/chatmail/pkgIndex.tcl: $(EXT_DIR)/openpgp/tackyopenpgp.so
 ## otr: the `tackyotr` Tcl 9 extension over tacky-otr -> _build/ext/otr/
 ##   OTR version 3's cryptography (ext/otr/README.md), the commands
 ##   tacky::crypto::otr::* were until 1.3; the protocol above it is
-##   tacky/xmpp/otr.tcl's. Linked statically like olm, its ABI exported for
+##   tacky/xmpp/encryption/otr/otr-protocol.tcl's. Linked statically like olm, its ABI exported for
 ##   the fault shim (test-otr) by the soname.
 otr: $(EXT_DIR)/otr/tackyotr.so
 
@@ -923,7 +923,7 @@ $(EXT_DIR)/otr/tackyotr.so: $(EXT_SRC)/otr/otr.c $(TACKY_OTR_DIR)/include/tacky_
 ## mtproto: the `tackymtproto` Tcl 9 extension over tacky-mtproto -> _build/ext/mtproto/
 ##   MTProto 2.0's end-to-end encryption (ext/mtproto/README.md), the
 ##   commands tacky::crypto::mtproto::* were until 1.3; the protocol above it
-##   is tacky/xmpp/mtproto.tcl's. Linked statically like olm, its ABI
+##   is tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl's. Linked statically like olm, its ABI
 ##   exported for the fault shim (test-mtproto) by the soname.
 mtproto: $(EXT_DIR)/mtproto/tackymtproto.so
 
@@ -1194,7 +1194,7 @@ test-crypto: crypto
 	    $(EXT_SRC)/crypto/tests/crypto_faults.c $(TACKYCRYPTO_FAULT_WRAP))
 	$(TCLSH9) $(EXT_SRC)/crypto/tests/test_crypto_faults.tcl $(abspath $(TACKYCRYPTO_FAULTS))
 
-## test-otr-interop: the OTR v3 engine (tacky/xmpp/otr.tcl over tacky::otr)
+## test-otr-interop: the OTR v3 engine (tacky/xmpp/encryption/otr/otr-protocol.tcl over tacky::otr)
 ##   against independent implementations, tests/otr-interop/interop.py: libotr
 ##   4.1.1 (C, the reference; libotr_peer.c, built here) and AG Projects'
 ##   python3-otr 2.1 (pure Python) through the AKE from either side,
@@ -1485,10 +1485,10 @@ libressl-toolchain-check: $(LIBRESSL_LIB)
 	   case "$$built" in *"$$(echo "$$want" | grep -o '[0-9]*\.[0-9]*\.[0-9]*' | head -1)"*) echo "$$want" > $(LIBRESSL_TOOLCHAIN) ;; \
 	     *) echo "libressl: $(LIBRESSL_PREFIX) was built by $$built, this build compiles with $$want."; \
 	        echo "  An archive from another compiler mislinks into executables (deps.mk, libressl-toolchain-check)."; \
-	        echo "  rm -rf $(LIBRESSL_BUILD)/prefix $(LIBRESSL_BUILD)/build && make -f build.mk libressl"; exit 1 ;; esac; \
+	        echo "  rm -rf $(LIBRESSL_BUILD)/prefix $(LIBRESSL_BUILD)/build && make libressl"; exit 1 ;; esac; \
 	 elif [ "$$have" != "$$want" ]; then \
 	   echo "libressl: $(LIBRESSL_PREFIX) was built with '$$have', this build compiles with '$$want'."; \
-	   echo "  rm -rf $(LIBRESSL_BUILD)/prefix $(LIBRESSL_BUILD)/build && make -f build.mk libressl"; exit 1; \
+	   echo "  rm -rf $(LIBRESSL_BUILD)/prefix $(LIBRESSL_BUILD)/build && make libressl"; exit 1; \
 	 fi
 
 $(LIBRESSL_TAR):

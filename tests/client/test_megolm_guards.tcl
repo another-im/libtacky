@@ -1,4 +1,4 @@
-# What the device lets in and what it keeps out (tacky/xmpp/modules/matrix.tcl,
+# What the device lets in and what it keeps out (tacky/xmpp/encryption/olm/matrix.tcl,
 # docs/protocol/megolm-0.md), rule by rule, on megolm_fixture.tcl: the
 # branches of the to-device inbox, the room keys, the key requests, the
 # rotation and the trust that no other suite enters.
@@ -214,6 +214,8 @@ test guard-a-key-request-is-answered-to-an-own-verified-device-alone \
         set ask {{dev {s ""}} { upvar 1 room room sid sid
             ::mgx::M room_key_request request r1 $dev $room [expr {$s eq "" ? $sid : $s}] K }}
         set out {}
+        # (OTHER is a verified device of ours, whose name the request takes.)
+        c matrix Put device/[::mgx::mxid e]/OTHER [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified]
         foreach {sender from c trust} [list \
                 [::mgx::mxid d] [::mgx::dev d] [apply $ask [::mgx::dev d]] unverified \
                 [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e]] unverified \
@@ -232,6 +234,13 @@ test guard-a-key-request-is-answered-to-an-own-verified-device-alone \
         }
         set out
     } -result {m.room_key.withheld m.room_key.withheld {} {} {} m.room.encrypted}
+
+test guard-a-node-event-is-heard-of-a-user-we-know-alone \
+    {the news of a node of romeo's, met here, is heard, and of our own; of an account never met on another server it is not, nor of what is no JID} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        lmap j [list $::mgx::ROMEO $::mgx::JULIET stranger@x.lit ""] { c.matrix.users NotifyFrom $j }
+    } -result {1 1 0 0}
 
 # ---- lines ----------------------------------------------------------------------------------
 
@@ -300,6 +309,26 @@ test guard-a-device-gone-or-blocked-ends-the-session \
             [dict get [c matrix Get device/[::mgx::mxid d]/[::mgx::dev d]] ed25519]]
     } -result {1 0 0 1}
 
+test guard-an-omemo-device-blocked-ends-the-session-of-its-megolm-device \
+    {our next line is under the same session while romeo's OMEMO device is undecided, and under a new one once the user blocks it: his Megolm device, bound to it, is blocked with it} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        ::mgx::on
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set sid {{} {
+            set ::mgx::Wire {}
+            c message send -chat $::mgx::ROMEO -body x
+            ::mgx::pump
+            ::mgx::M jval [::mgx::M jparse [xsearch [lindex [::mgx::wrote c event $::mgx::NS] 0] event -get body]] session_id
+        }}
+        set a [apply $sid]
+        set b [apply $sid]
+        c omemo trust -jid $::mgx::ROMEO -device [d omemo VoiceDevice] -state untrusted
+        ::mgx::pump
+        list [expr {$a eq $b}] [dict get [c matrix Get device/[::mgx::mxid d]/[::mgx::dev d]] trust] [expr {$b eq [apply $sid]}]
+    } -result {1 blocked 0}
+
 test guard-a-bounce-takes-the-mark-of-the-devices-it-names-alone \
     {a <to-device/> come back as an error from a stranger, or naming a device that has no mark, leaves romeo's device marked; one naming it unmarks it; one that names none unmarks each of his} \
     {*}$::mgx::common -body {
@@ -323,6 +352,43 @@ test guard-a-bounce-takes-the-mark-of-the-devices-it-names-alone \
         }
         set out
     } -result {1 1 1 0 0}
+
+test guard-a-bounce-from-an-address-he-was-never-met-at-takes-no-mark \
+    {an error from an address whose user has our key, but whom this device does not know at that address, unmarks none of his devices; known there, it does} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "one"
+        ::mgx::pump
+        set k [lindex [c matrix Keys megolm_out/*] 0]
+        set who [::mgx::mxid d]/[::mgx::dev d]
+        set back [j message -type error -from $::mgx::ROMEO -to [::mgx::full c] {
+            j to-device -ns $::mgx::NS -type m.room.encrypted { j device -id [::mgx::dev d] }
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set jid [c matrix Get jid/[::mgx::mxid d]]
+        c matrix Del jid/[::mgx::mxid d]
+        c matrix OnNativeToDevice $back
+        set out [list $jid [dict exists [c matrix Get $k] shared $who]]
+        c matrix Put jid/[::mgx::mxid d] $jid
+        c matrix OnNativeToDevice $back
+        lappend out [dict exists [c matrix Get $k] shared $who]
+    } -result [list $::mgx::ROMEO 1 0]
+
+test guard-a-to-device-message-of-more-than-two-stanzas-worth-is-not-taken \
+    {a text for this device longer than twice what one of our stanzas carries is not filed, nor remembered; one of just that length is} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        set max [expr {2 * $::tacky::xmpp::client::matrix::TODEVICE_MAX}]
+        set out {}
+        foreach over {1 0} {
+            set text "{\"p\":\"[string repeat x [expr {$max + $over - 8}]]\"}"
+            c matrix OnNativeToDevice [j message -from [::mgx::full d] -to $::mgx::JULIET -type chat -id big$over {
+                j to-device -ns $::mgx::NS -type m.dummy -txn big$over { j device -id [::mgx::dev c] -body $text }
+            }]
+            lappend out [string length $text] [c matrix Get seq] [dict size [c matrix Get tdseen]]
+        }
+        set out
+    } -result {80001 0 0 80000 1 1}
 
 # ---- the device's item -----------------------------------------------------------------------------
 
@@ -719,7 +785,7 @@ test guard-asking-is-bounded \
                 set p [e matrix Get $k]
                 if {[dict get $p requested_at]} { e matrix Put $k [dict replace $p requested_at [expr {[dict get $p requested_at] - $ms}]] }
             }
-            set v [lindex [e matrix info vars KeyReqs] 0]
+            set v [lindex [e.matrix.keysin info vars KeyReqs] 0]
             set $v [lmap t [set $v] { expr {$t - $ms} }]
         }}
         foreach m {1 1 1} { apply $older 61000; e matrix AskDue; lappend out [apply $count [eval $asked]] }
@@ -752,6 +818,99 @@ test guard-an-answer-in-olm-leaves-the-newest-ratchet-in-the-store \
         ::mgx::settle
         lappend out [::mgx::kinds c] [apply $stored c]
     } -result {1 m.room.encrypted 1}
+
+test guard-an-answer-that-is-not-stored-is-not-sent-and-the-session-goes-on \
+    {the commit of such an answer fails: nothing of it goes out, what opened the message is stored all the same and the message is out of the inbox; the same asked again is answered, and the store has what stands then} \
+    {*}$::mgx::common -body {
+        ::mgx::newDevice
+        ::mgx::trusts c e
+        ::mgx::trusts e c
+        ::mgx::settle
+        regexp {^megolm_in/([^/]*)/(.*)$} [lindex [c matrix Keys megolm_in/*] 0] -> room sid
+        set sk [dict get [c matrix Get megolm_in/$room/$sid] sender_key]
+        set ask {
+            set ::mgx::Wire {}
+            e matrix SendOlm [list [::mgx::mxid c] [::mgx::dev c]] m.room_key_request \
+                [::mgx::M room_key_request request r[incr n] [::mgx::dev e] $room $sid $sk] ""
+            ::mgx::settle
+            lappend out [llength [::mgx::wrote c to-device $::mgx::NS]] [c matrix KeyCount inbox]
+        }
+        # The first commit of c's that writes an olm/ row fails.
+        proc ::mgx::refuseOlm {cmd op} {
+            if {[lindex $cmd 1] ne "commit" || ![string match "*key olm/*" $cmd]} return
+            trace remove execution [c store] enter ::mgx::refuseOlm
+            error "the disk is full"
+        }
+        trace add execution [c store] enter ::mgx::refuseOlm
+        set out {}
+        eval $ask
+        eval $ask
+        set same 1
+        foreach k [c matrix Keys olm/*] {
+            if {[encoding convertfrom utf-8 [[c store] module_get [c account_id] matrix $k]] ne [c matrix Get $k]} { set same 0 }
+        }
+        lappend out $same
+    } -cleanup [concat {catch {trace remove execution [c store] enter ::mgx::refuseOlm};} [dict get $::mgx::common -cleanup]] \
+    -result {0 0 1 0 1}
+
+test guard-an-olm-message-of-a-key-its-sender-does-not-list-opens-no-session \
+    {a good pre-key message that opens with our fallback key, from an Olm account that no device of its sender's node has: the node is read, the message let go, and nothing of it is kept, no session, no room key; from the same account the sender's node has listed since, one is taken} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        set acc [::tacky::olm account new]
+        set id [::tacky::olm account identity $acc]
+        set mx [::mgx::mxid d]
+        set dev [::mgx::G device_id $::mgx::ROMEO attic [dict get $id ed25519]]
+        set own [c matrix own_keys]
+        set g [::tacky::olm group new]
+        set send {{n} {
+            upvar 1 acc acc id id mx mx own own g g
+            set fb [::mgx::M jparse [c matrix FallbackText]]
+            set key [::mgx::M jval $fb [lindex [::mgx::M jkeys $fb] 0] key]
+            set h [::tacky::olm session outbound $acc [dict get $own curve25519] $key]
+            set plain [::mgx::M olm_wrap $mx [dict get $id ed25519] [dict get $own mxid] [dict get $own ed25519] m.room_key \
+                [::mgx::M room_key !r:x [::tacky::olm group id $g] [::tacky::olm group session_key $g]]]
+            set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+            set body [::mgx::M jtext [::mgx::M olm_event [dict get $id curve25519] [dict get $own curve25519] \
+                [dict get $enc type] [dict get $enc body]]]
+            c conn feed [j message -from $::mgx::ROMEO/attic -to $::mgx::JULIET -type chat -id a$n {
+                j to-device -ns $::mgx::NS -type m.room.encrypted -txn a$n { j device -id [::mgx::dev c] -body $body }
+            }]
+            ::mgx::settle
+            list [llength [c matrix Keys olm/[dict get $id curve25519]/*]] [c matrix KeyCount megolm_in] [c matrix KeyCount inbox]
+        }}
+        set out [list [apply $send 1]]
+        set keys [::mgx::M jtext [::mgx::M device_keys $acc $mx $dev]]
+        ::tacky::olm account generate_fallback_key $acc
+        set fb [::mgx::M jtext [::mgx::M fallback_key_json $acc $mx $dev]]
+        dict set ::mgx::Pep $::mgx::ROMEO $::mgx::NS $dev [j item -id $dev {
+            j device -ns $::mgx::NS -id $dev { j keys -body $keys; j fallback -body $fb }
+        }]
+        lappend out [apply $send 2]
+    } -result {{0 0 0} {1 1 0}}
+
+test guard-what-an-olm-message-moved-is-never-stored-over-a-newer-row \
+    {the rows' bracket: while a message's ops wait, another commit of the same session's row takes them along, before its own; one of another row leaves them waiting; a second message's do not drop the first's; the end stores what is left} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set id [c account_id]
+        set r c.matrix.rows
+        set stored {{args} {
+            upvar 1 id id
+            lmap k $args { expr {[catch {[c store] module_get $id matrix $k} v] ? "" : $v} }
+        }}
+        $r along [list [$r PutOp olm/C/1 opened]]
+        $r commit [list [$r PutOp user/@x:y {verified 0}]]
+        set out [list [apply $stored olm/C/1 user/@x:y]]
+        $r commit [list [$r PutOp olm/C/1 answered]]
+        $r alongEnd
+        lappend out [apply $stored olm/C/1]
+        $r along [list [$r PutOp olm/C/2 opened]]
+        $r along [list [$r PutOp olm/C/3 opened]]
+        lappend out [apply $stored olm/C/2 olm/C/3]
+        $r alongEnd
+        lappend out [apply $stored olm/C/3] [catch {$r by nothing x}]
+    } -result {{{} {verified 0}} answered {opened {}} opened 1}
 
 test guard-a-room-key-survives-a-death-while-it-is-taken \
     {a device that dies at any commit of taking a room key has, started again, the key or its message still to open: the line is read} \
@@ -945,8 +1104,8 @@ test guard-what-was-changed-offline-outlives-the-process \
         foreach n {1 2} { c message react -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $his] -emoji 🎉 }
         set out [c matrix KeyCount job]
         # What a process that starts anew has: the rows alone.
-        foreach v {SendQ SendBusy} { set [lindex [c matrix info vars $v] 0] [dict create] }
-        foreach v {Ns Sub St} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        foreach v {SendQ SendBusy} { set [lindex [c.matrix.sendqueue info vars $v] 0] [dict create] }
+        foreach v {Ns Sub St} { set [lindex [c.matrix.rows info vars $v] 0] [dict create] }
         c matrix Load
         set ::mgx::Wire {}
         ::mgx::up c
@@ -1104,7 +1263,7 @@ test guard-a-read-that-fails-at-once-is-tried-again \
             xml [::tacky::core::xml::write [j to-device -ns $::mgx::NS -type m.room.encrypted -sender @nobody:nowhere.lit \
                 -body [::mgx::M jtext [::mgx::M olm_event [string repeat A 43] [dict get [d matrix own_keys] curve25519] 0 AAAA]]]]]
         d matrix Work
-        set st [dict get [set [lindex [d matrix info vars Aside] 0]] @nobody:nowhere.lit]
+        set st [dict get [set [lindex [d.matrix.todevice info vars Aside] 0]] @nobody:nowhere.lit]
         list [llength $st] [lindex $st 0]
     } -result {2 1}
 
@@ -1259,8 +1418,8 @@ test guard-a-gone-members-line-copied-under-another-nick-is-not-a-line-of-that-n
         set out [lrange [::mgx::said] 0 4]
         ::mgx::join d $::mgx::ROOM
         ::mgx::fromArchive $three mallory $::mgx::ROMEO
-        lappend out [lindex [::mgx::said] end]
-    } -result {{romeo-d one claimed:key 1} {mallory one claimed:key 1} {mallory two claimed:key 1} {romeo-d two claimed:key 1} {romeo-d three key 0} {mallory three claimed:key 1}}
+        lappend out {*}[lrange [::mgx::said] 4 end]
+    } -result {{romeo-d one claimed:key 1} {mallory one claimed:key 1} {mallory two claimed:key 1} {romeo-d two claimed:key 1} {romeo-d three key 0} {romeo-d three key 0} {mallory three claimed:key 1}}
 
 test guard-a-forward-that-names-a-device-we-know-replaces-one-that-names-none \
     {our verified device forwards romeo's key with an Ed25519 key that is not his device's, then as it is: the second stands, and the first coming again changes nothing} \
@@ -1313,8 +1472,8 @@ test guard-a-kept-change-of-a-line-that-is-gone-is-not-sent \
         c message retract -chat $::mgx::ROMEO -id $two
         c message clear_history -chat $::mgx::ROMEO
         set out [c matrix KeyCount job]
-        foreach v {SendQ SendBusy} { set [lindex [c matrix info vars $v] 0] [dict create] }
-        foreach v {Ns Sub St} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        foreach v {SendQ SendBusy} { set [lindex [c.matrix.sendqueue info vars $v] 0] [dict create] }
+        foreach v {Ns Sub St} { set [lindex [c.matrix.rows info vars $v] 0] [dict create] }
         c matrix Load
         ::mgx::up c
         ::mgx::settle
@@ -1415,17 +1574,64 @@ test guard-our-next-line-lists-a-members-devices-once \
         ::mgx::pump
         c matrix state -jid $::mgx::ROMEO
         set ::mgx::Listed {}
-        mock_rename ::tacky_matrix DevicesOf DevicesOf.real
-        mock_proc ::tacky_matrix DevicesOf {mxid} {
-            if {$self eq "::c.matrix"} { lappend ::mgx::Listed $mxid }
+        mock_rename ::tacky_matrix_users DevicesOf DevicesOf.real
+        mock_proc ::tacky_matrix_users DevicesOf {mxid} {
+            if {$self eq "::c.matrix.users"} { lappend ::mgx::Listed $mxid }
             $self DevicesOf.real $mxid
         }
         try {
             c message send -chat $::mgx::ROMEO -body "two"
             ::mgx::pump
-        } finally { mock_rename ::tacky_matrix DevicesOf {}; mock_rename ::tacky_matrix DevicesOf.real DevicesOf }
+        } finally { mock_rename ::tacky_matrix_users DevicesOf {}; mock_rename ::tacky_matrix_users DevicesOf.real DevicesOf }
         list [lsort $::mgx::Listed] [llength [::mgx::wrote c event $::mgx::NS]]
     } -result {{@juliet:capulet.lit @romeo:montague.lit} 2}
+
+test guard-a-chat-between-xmpp-accounts-needs-no-bridge \
+    {nobody is enrolled as the bridge, in none of the clients, then one that throws: lines, a correction and a retraction go between them as before} \
+    {*}$::mgx::common -body {
+        foreach cl {c e d} { $cl matrix bridge leave }
+        ::mgx::both
+        set out {}
+        foreach turn {none throws} {
+            if {$turn eq "throws"} { foreach cl {c e d} { $cl matrix bridge enrol {error broken} } }
+            set ts [c message send -chat $::mgx::ROMEO -body "$turn"]
+            ::mgx::pump
+            c message edit -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts] -body "$turn, corrected"
+            ::mgx::pump
+            d message send -chat $::mgx::JULIET -body "back"
+            ::mgx::pump
+            lappend out [lindex [::mgx::bodies d $::mgx::JULIET] end-1] [lindex [::mgx::bodies e $::mgx::ROMEO] end] \
+                [lsort -unique [lmap r [::mgx::rows c $::mgx::ROMEO] { dict get $r encryption }]]
+        }
+        set out
+    } -result {{none, corrected} back matrix {throws, corrected} back matrix}
+
+test guard-between-accounts-nobody-takes-another-s-line-back-and-nothing-is-asked \
+    {romeo's retraction naming juliet's line comes to her other device: the line stands, and the room's facts are not asked for to tell; of his own line it is taken} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "juliet's"
+        ::mgx::pump
+        d message send -chat $::mgx::JULIET -body "romeo's"
+        ::mgx::pump
+        set ::mgx::Infos 0
+        mock_rename ::tacky_matrix_chatrooms RoomInfo RoomInfo.real
+        mock_proc ::tacky_matrix_chatrooms RoomInfo {chat cmd} {
+            if {$self eq "::e.matrix.chatrooms"} { incr ::mgx::Infos }
+            $self RoomInfo.real $chat $cmd
+        }
+        try {
+            foreach r [::mgx::rows e $::mgx::ROMEO] {
+                foreach k {origin_id server_id own_id} { if {[string index [dict get $r $k] 0] eq "\$"} { set ev([dict get $r body]) [dict get $r $k] } }
+                if {![info exists ev([dict get $r body])]} { set ev([dict get $r body]) [e matrix EventOf $::mgx::ROMEO $r] }
+            }
+            foreach b {juliet's romeo's} {
+                d matrix NativeRedact $::mgx::JULIET $ev($b)
+                ::mgx::pump
+            }
+        } finally { mock_rename ::tacky_matrix_chatrooms RoomInfo {}; mock_rename ::tacky_matrix_chatrooms RoomInfo.real RoomInfo }
+        list [lmap r [::mgx::rows e $::mgx::ROMEO] { dict get $r retracted }] $::mgx::Infos
+    } -cleanup [concat {unset -nocomplain ev;} [dict getdef $::mgx::common -cleanup {}]] -result {{0 1} 0}
 
 test guard-what-waits-is-asked-for-at-once-by-a-new-version-and-of-a-device-newly-verified \
     {two lines of romeo's wait on e and were asked for just now, eight times. A start of the same version asks for nothing; one of another asks for both, the newer line's first, and the start after it for nothing. Then a device verified as the process died, its word not told: the next start asks for both} \
@@ -1448,7 +1654,7 @@ test guard-what-waits-is-asked-for-at-once-by-a-new-version-and-of-a-device-newl
             foreach k [e matrix Keys pending/*] {
                 e matrix Put $k [dict replace [e matrix Get $k] requested_at [expr {[clock milliseconds] - 1000}] tries 8]
             }
-            set [lindex [e matrix info vars KeyReqs] 0] {}
+            set [lindex [e.matrix.keysin info vars KeyReqs] 0] {}
         }}
         set start {{} {
             e conn fire_disconnect gone
@@ -1462,9 +1668,9 @@ test guard-what-waits-is-asked-for-at-once-by-a-new-version-and-of-a-device-newl
         lappend out [lsort [apply $start]]
         set keep [info exists ::tacky::version]
         if {$keep} { set was $::tacky::version }
-        mock_rename ::tacky_matrix Ask Ask.real
-        mock_proc ::tacky_matrix Ask {room sid} {
-            if {$self eq "::e.matrix"} { lappend ::mgx::AskedFor [$self WaitsSince pending/$room/$sid] }
+        mock_rename ::tacky_matrix_keysin Ask Ask.real
+        mock_proc ::tacky_matrix_keysin Ask {room sid} {
+            if {$self eq "::e.matrix.keysin"} { lappend ::mgx::AskedFor [$self WaitsSince pending/$room/$sid] }
             $self Ask.real $room $sid
         }
         set ::mgx::AskedFor {}
@@ -1477,11 +1683,101 @@ test guard-what-waits-is-asked-for-at-once-by-a-new-version-and-of-a-device-newl
             lappend out [lsort [apply $start]] [lsort [apply $start]]
         } finally {
             if {$keep} { set ::tacky::version $was } else { unset ::tacky::version }
-            mock_rename ::tacky_matrix Ask {}
-            mock_rename ::tacky_matrix Ask.real Ask
+            mock_rename ::tacky_matrix_keysin Ask {}
+            mock_rename ::tacky_matrix_keysin Ask.real Ask
         }
         set out
     } -result {2 {8 8} {1 1} 1 {8 8} {1 1} {1 1}}
+
+test guard-what-a-backup-names-vouches-for-nobody \
+    {a session out of the key backup that claims both keys of romeo's device names no user and no device; the same forwarded by a verified device of ours names him} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set room !r:x.lit
+        set g [::tacky::olm group new]
+        set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        set d [c matrix Get device/[::mgx::mxid d]/[::mgx::dev d]]
+        set k [::mgx::M forwarded_room_key $room [::tacky::olm group id $g] [::tacky::olm inbound export $in 0] \
+            [dict get $d curve25519] [dict get $d ed25519]]
+        set out {}
+        foreach backup {1 0} {
+            c matrix OnRoomKey [::mgx::mxid e] [::mgx::dev e] $d $k 1 $backup
+            set r [::mgx::sessionRow c $g $room]
+            lappend out [dict get $r backup] [dict get $r mxid] [expr {[dict get $r device] eq [::mgx::dev d]}]
+        }
+        set out
+    } -result {1 {} 0 0 @romeo:montague.lit 1}
+
+test guard-a-withheld-is-of-the-key-the-line-waits-for \
+    {romeo's line waits: his word that a key was withheld changes nothing when it names another of his sender keys, and is taken when it names the line's} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        ::mgx::holding { d message send -chat $::mgx::JULIET -body one; ::mgx::pump }
+        set k [lindex [c matrix Keys pending/*] 0]
+        regexp {^pending/([^/]+)/(.+)$} $k -> room sid
+        set out {}
+        foreach sk [list [string repeat A 43] [dict get [c matrix Get $k] sender_key]] {
+            c matrix OnWithheld [::mgx::mxid d] [::mgx::M withheld $room $sid $sk m.blacklisted]
+            ::mgx::pump
+            lappend out [string match *withheld* [lindex [::mgx::bodies c $::mgx::ROMEO] end]]
+        }
+        set out
+    } -result {0 1}
+
+test guard-a-session-whose-device-has-no-row-any-more-ends \
+    {our session went to two devices; the row of one is no longer here, which nothing announced: the next line is under a new session} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set out {}
+        foreach gone {0 0 1} {
+            if {$gone} { c matrix Del device/[::mgx::mxid e]/[::mgx::dev e] }
+            c message send -chat $::mgx::ROMEO -body x
+            ::mgx::pump
+            lappend out [dict get [c matrix Get [lindex [c matrix Keys megolm_out/*] 0]] sid]
+        }
+        lassign $out a b c
+        list [expr {$a eq $b}] [expr {$b eq $c}]
+    } -result {1 0}
+
+test guard-a-line-stands-in-its-own-chat-alone \
+    {romeo's event as a line of another chat than its room's is refused, and a room's private message with an event between accounts in it is not opened; in its chat, from himself, it stands, but not when it names no sender} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d} { ::mgx::join $cl $::mgx::ROOM }
+        ::mgx::holding { d message send -chat $::mgx::JULIET -body one; ::mgx::pump } 1
+        ::mgx::letGo
+        set s [::mgx::withAttrs [lindex $::mgx::HeldEv 0] from [::mgx::full d]]
+        set k [lindex [c matrix Keys megolm_in/*] 0]
+        foreach key [c matrix Keys megolm_in/*] {
+            if {[dict get [c matrix Get $key] mxid] eq [::mgx::mxid d]} { set k $key }
+        }
+        regexp {^megolm_in/([^/]+)/} $k -> room
+        set f [dict create id {$x} sender [::mgx::mxid d] room $room native 1]
+        set out {}
+        foreach chat [list tybalt@capulet.lit $::mgx::ROMEO] {
+            lappend out [lindex [c matrix Refusal $s $f $chat $room [c matrix Get $k] 0] 2]
+        }
+        lappend out [lindex [c matrix Refusal $s [dict replace $f sender ""] $::mgx::ROMEO $room [c matrix Get $k] 0] 2]
+        lappend out [c matrix NativeEvent [::mgx::withAttrs $s from $::mgx::ROOM/romeo-d]] [c matrix NativeEvent $s]
+    } -result {other_chat {} no_sender 0 1}
+
+test guard-sealed-lines-alone-make-a-chat-encrypted \
+    {a chat whose room row is gone is known encrypted by the lines the store holds, in the process that read them and in the next; one with lines in the clear alone is not} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d message send -chat $::mgx::JULIET -body one
+        ::mgx::pump
+        foreach k [c matrix Keys room/*] { c matrix Del $k }
+        set out {}
+        foreach new {0 1} {
+            if {$new} { foreach v {LinesKnown JidRoom} { set [lindex [c matrix info vars $v] 0] [dict create] } }
+            lappend out [c matrix ChatWasEncrypted $::mgx::ROMEO] [c matrix ChatWasEncrypted tybalt@capulet.lit]
+        }
+        set out
+    } -result {1 0 1 0}
 
 test guard-a-late-key-judges-each-waiting-line-by-itself \
     {two lines of one event id wait for its key: when it comes each is judged by itself, in either order} \
@@ -1517,15 +1813,15 @@ test guard-lines-of-one-id-are-looked-at-once-a-pass \
         }
         set ::mgx::Judged 0
         set count {apply {args { incr ::mgx::Judged }}}
-        mock_trace add ::tacky_matrix OpenRow enter $count
+        mock_trace add ::tacky_matrix_eventsin OpenRow enter $count
         try {
             ::mgx::letGo
             set out $::mgx::Judged
-            e matrix Refile
+            e.matrix.keysin Refile
             after 200 {set ::mgx::_w 1}
             vwait ::mgx::_w
             lappend out [expr {$::mgx::Judged - $out}]
-        } finally { mock_trace remove ::tacky_matrix OpenRow enter $count }
+        } finally { mock_trace remove ::tacky_matrix_eventsin OpenRow enter $count }
         lappend out [llength [lmap r [::mgx::rows e $::mgx::ROOM?join] { if {[dict get $r unreadable] eq ""} continue; set r }]]
     } -result {4 4 4}
 

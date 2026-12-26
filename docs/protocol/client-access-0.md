@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/client-access/0` (children of a XEP-0494 `<client/>`) |
 | **Status** | Implemented, client side (read) |
 | **Since** | v1.1.8 |
-| **Code** | `tacky/xmpp/modules/clients.tcl` (`OnList`: the row's `sessions`, `push` and `last_ip`; `supported`) |
+| **Code** | `tacky/xmpp/devices/clientaccess.tcl` (`OnList`: the row's `sessions`, `push` and `last_ip`; `supported`) |
 | **Server** | anotherim-server's `mod_client_access` (ejabberd), its README |
 | **Disco feature** | none of its own; the server lists `urn:xmpp:cam:0` in the account's disco#info when its owner asks |
 | **Depends on** | XEP-0494 (`urn:xmpp:cam:0`), XEP-0198, XEP-0357 |
@@ -60,7 +60,7 @@ the XEP's `<list/>`, each element in `https://ns.another.im/client-access/0`:
 
 ## 4. Processing
 
-The reader (`clients.tcl OnList`) adds to each `clients list` row:
+The reader (`clientaccess.tcl OnList`) adds to each `clients list` row:
 
 - `sessions`: one `{resource ip state since conn}` per `<session/>`, in
   document order, a missing attribute `""`; `{}` when there is none;

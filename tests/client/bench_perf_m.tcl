@@ -41,7 +41,13 @@ proc pm_client {} {
     uplevel #0 [dict get $env -setup]
     return $::_client
 }
-proc pm_var {name} { lindex [$::_client message info vars $name] 0 }
+proc pm_var {name} {
+    foreach part {{} syncs roomwalks} {
+        set v [lindex [$::_client message {*}$part info vars $name] 0]
+        if {$v ne ""} { return $v }
+    }
+}
+proc pm_signals {name} { lindex [$::_client message sealedsignals info vars $name] 0 }
 
 # The rows a run of case $tag stored, gone, so the next run's store is
 # the same size.
@@ -94,8 +100,8 @@ perf::case M01 "PumpRoomWalks draining the room walks' line, DoMucWalk stubbed -
         dict set q $r [dict create mode after value x sweepFloor 0 peeked 0]
     }
     pm_rows $rows
-    mock_rename ::tacky_message DoMucWalk DoMucWalk.real
-    mock_proc ::tacky_message DoMucWalk {roomChatJid start} {}
+    mock_rename ::tacky_message_roomwalks DoMucWalk DoMucWalk.real
+    mock_proc ::tacky_message_roomwalks DoMucWalk {roomChatJid start} {}
     set [pm_var Live] 1
     set [pm_var RoomWalksHeld] 0
     set [pm_var CatchupInFlight] {}
@@ -104,8 +110,8 @@ perf::case M01 "PumpRoomWalks draining the room walks' line, DoMucWalk stubbed -
 } {
     $c message PumpRoomWalks
 } {
-    mock_rename ::tacky_message DoMucWalk {}
-    mock_rename ::tacky_message DoMucWalk.real DoMucWalk
+    mock_rename ::tacky_message_roomwalks DoMucWalk {}
+    mock_rename ::tacky_message_roomwalks DoMucWalk.real DoMucWalk
     pm_drop_rows m01
 }
 
@@ -163,21 +169,21 @@ perf::case M05 "100 omemo <SessionReady> events of one peer, SealedSignal stubbe
     set c [pm_client]
     incr ::pm_seq
     set ::tacky_message::MaxHeldSignals [expr {max(256, $n)}]
-    mock_rename ::tacky_message SealedSignal SealedSignal.real
-    mock_proc ::tacky_message SealedSignal {chatJid content} {
+    mock_rename ::tacky_message_sealedsignals form form.real
+    mock_proc ::tacky_message_sealedsignals form {chatJid content} {
         return {wait keys}
     }
-    set [pm_var HeldSignals] {}
+    set [pm_signals Held] {}
     for {set i 0} {$i < $n} {incr i} {
         $c message SendMarker bob@example.com displayed urn:xmpp:chat-markers:0 m05-$i bob@example.com
     }
 } {
     for {set i 0} {$i < 100} {incr i} { $c message OnOmemoSessionReady -jid alice@example.com }
 } {
-    mock_rename ::tacky_message SealedSignal {}
-    mock_rename ::tacky_message SealedSignal.real SealedSignal
-    set [pm_var HeldSignals] {}
-    after cancel [set [pm_var SignalTimer]]
+    mock_rename ::tacky_message_sealedsignals form {}
+    mock_rename ::tacky_message_sealedsignals form.real form
+    set [pm_signals Held] {}
+    after cancel [set [pm_signals Timer]]
     set ::tacky_message::MaxHeldSignals 256
 }
 

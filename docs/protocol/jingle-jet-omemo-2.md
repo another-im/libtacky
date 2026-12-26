@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/jingle/jet-omemo/2` (the `<secret/>` element, the XEP-0391 `<security/>` `type`, and the disco feature) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY. Full specification, XEP-shaped for the XSF: [../proposals/jet-omemo-2.md](../proposals/jet-omemo-2.md) |
 | **Since** | libtacky v1.1.0-beta1 (commit 17ae9a75, not yet in a tag) |
-| **Code** | `tacky/xmpp/modules/jinglefile.tcl` (`JetProfile`, `Jet2Security`, `OpenJet2`, `HandleSessionInitiate`, `ShipInitiate`), `tacky/xmpp/modules/omemo.tcl` (`encrypt_content`, `decrypt_content`, `OpenEnvelope`), `tacky/xmpp/sce.tcl` |
+| **Code** | `tacky/xmpp/files/direct/peers.tcl` (`JetProfile`), `tacky/xmpp/files/direct/jet.tcl` (`Jet2Security`, `OpenJet2`), `tacky/xmpp/files/direct/arrivals.tcl` (`HandleSessionInitiate`), `tacky/xmpp/files/direct/offers.tcl` (`ShipInitiate`), `tacky/xmpp/encryption/omemo/omemo.tcl` (`encrypt_content`, `decrypt_content`), `tacky/xmpp/encryption/omemo/read.tcl` (`OpenEnvelope`), `tacky/xmpp/base/sce.tcl` |
 | **Disco feature** | `https://ns.another.im/jingle/jet-omemo/2`, added by `jinglefile.tcl:constructor` when `HaveJet2` holds |
 | **Depends on** | XEP-0166, XEP-0234, XEP-0384 (OMEMO 2), XEP-0391, XEP-0420 |
 
@@ -39,9 +39,9 @@ The secret (`jinglefile.tcl:Jet2Security`):
 
 It is the only child of the envelope's `<content/>`, sealed with
 `omemo encrypt_content` (envelope affixes `<rpad/>`, `<time/>`, `<to/>`,
-`<from/>`, `tacky/xmpp/sce.tcl:wrap`), and the resulting `<encrypted
+`<from/>`, `tacky/xmpp/base/sce.tcl:wrap`), and the resulting `<encrypted
 xmlns='urn:xmpp:omemo:2'/>` is the child of the JET `<security/>`
-(`jinglefile.tcl:ShipInitiate`):
+(`offers.tcl:ShipInitiate`):
 
 ```xml
 <security xmlns='urn:xmpp:jingle:jet:0' name='a-file-offer'
@@ -70,14 +70,14 @@ Not applicable.
 
 ## 5. Processing
 
-**Advertising** (`jinglefile.tcl:HaveJet2`): JET is available (`HaveJet`: the
+**Advertising** (`peers.tcl:HaveJet2`): JET is available (`HaveJet`: the
 OMEMO extension and `tacky::omemo::media_encrypt_with`), the omemo module
 speaks OMEMO 2 (`v2` in `::xmpp::client::omemo::PROFILES`) and XEP-0420 is
 loaded (`tacky::xmpp::sce::wrap`). It is advertised beside
 `urn:xmpp:jingle:jet:0`, `urn:xmpp:jingle:jet-omemo:0` and both cipher
 identifiers.
 
-**Choosing the profile** (`jinglefile.tcl:JetProfile`): with a peer device
+**Choosing the profile** (`peers.tcl:JetProfile`): with a peer device
 advertising `urn:xmpp:jingle:jet:0`, JET-OMEMO 2 when this build has it, the
 device advertises `https://ns.another.im/jingle/jet-omemo/2` and the chat's OMEMO
 profiles include OMEMO 2; AES-256-GCM when the device advertises it, else
@@ -92,13 +92,13 @@ proven to speak OMEMO 2 and off it, is left out of the XEP-0396 key
 such a device gets JET-OMEMO 2 or an upload. A seal that cannot be made
 fails the session and the file goes by upload (`ShipInitiate`).
 
-**Receiving** (`jinglefile.tcl:HandleSessionInitiate`, `OpenJet2`): a
+**Receiving** (`arrivals.tcl:HandleSessionInitiate`, `OpenJet2`): a
 `<security/>` whose `type` is this namespace must hold an OMEMO 2
 `<encrypted/>` (`omemo FindEncrypted`, which refuses two of one profile), a
 cipher of known length, and `name` equal to the content's name. The element
 is opened with `omemo decrypt_content` (a message's sessions, trust and
 healing; envelope `<from/>` the sender's bare JID, `<to/>` ours when present,
-`tacky/xmpp/modules/omemo.tcl:OpenEnvelope`), and then (`OpenJet2`, since
+`tacky/xmpp/encryption/omemo/read.tcl:OpenEnvelope`), and then (`OpenJet2`, since
 1.1.0-beta1) `<to/>` must be present, `<time/>` present and within five
 minutes of the clock here either way (`JET2_TIME_SKEW`, 300 s), and the
 content must hold no `<body/>`. Exactly one `<secret/>` of this
@@ -110,7 +110,7 @@ the session's, the content's and the `<security/>`'s; its text must decode
 usable: undecided without blind trust, or beside a verified device of the
 peer) is taken, but its row is flagged `untrusted_sender` as a message from
 that device is (the row keeps the device's key, `sender_fp`), and the file is
-not fetched until the user asks (`jinglefile.tcl:MayAutoAccept`). The offer's
+not fetched until the user asks (`MayAutoAccept` of the direct transfers). The offer's
 `<file/>` is not authenticated: its media type is not taken (the name's own
 mapping stands in) and the row's attachment says `name_unauthenticated`.
 

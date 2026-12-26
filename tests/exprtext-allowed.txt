@@ -37,130 +37,139 @@ tacky/media/media.tcl
     $v
     [dict get $args $k]
     [scan $value %lld]
-tacky/xmpp/client/client.tcl
+tacky/xmpp/client/installation.tcl
     [$client lacks mtprotoapps] | [$client lacks $module]
     [dict get $CallLedger $acc]
     [jid why $v]
-tacky/xmpp/component/lease.tcl
+tacky/xmpp/messages/message/stamps.tcl
+    [lindex $stamps 0]
+tacky/xmpp/messages/message/sync/unreadspans.tcl
+    $before | $after
+tacky/xmpp/services/component/lease.tcl
     == | $cm | $m
-tacky/xmpp/matrix.tcl
+tacky/xmpp/encryption/olm/olm-protocol.tcl
     "0x$h"
     $v
     [dict get $d $k]
-tacky/xmpp/modules/account.tcl
+tacky/xmpp/account/account.tcl
     $mode
     $omemo | $alias
     $source
     [dict get $pin mechanism]
-tacky/xmpp/modules/adhoc.tcl
+tacky/xmpp/discovery/adhoc.tcl
     [$self StageData $stage]
     [Get $stage form]
     [dict get $commands $node]
     [dict get $sessions $sessionid]
-tacky/xmpp/modules/audio.tcl
+tacky/xmpp/calls/audio.tcl
     != | $v | $v
-tacky/xmpp/modules/backup.tcl
+tacky/xmpp/store/backup.tcl
     != | [dict get $header v] | $Version
     != | [lindex $all 0] | $lt
     $default
     $t
     $y
-tacky/xmpp/modules/blocking.tcl
+tacky/xmpp/people/blocking.tcl
     [list apply {{cmd answer args} { {*}$cmd $answer }} $opts(-command) $answer]
-tacky/xmpp/modules/bob.tcl
+tacky/xmpp/base/bob.tcl
     $Waiters($key)
-tacky/xmpp/modules/bookmarks.tcl
+tacky/xmpp/rooms/bookmarks.tcl
     == | [PinnedIn $extNode] | $pinned
     [$T own_get channels/$jid]
     [NotifyList [dict get $row extensions]]
     [dict get $row extensions]
-tacky/xmpp/modules/calls.tcl
-    != | [lindex $v 0] | [lindex $verified 0]
-    $::coin::MaxUsers | $::coin::MaxEndpoints
-    $mine | $theirs
-    == | [dict get $Calls $sid direct_try] | $try
-    == | [dict get $Calls $sid focus] | $f
+tacky/xmpp/calls/calls.tcl
     == | [lindex $rank 0] | [lindex $bestRank 0]
+    == | [$record get $sid direct_try] | $try
+tacky/xmpp/calls/holdmute.tcl
+    [list $opts(-media)]
+    $mine | $theirs
     [$backend audio get_volume -kind capture]
     [$backend audio get_volume -kind playback]
-    [list $opts(-media)]
-tacky/xmpp/modules/caps.tcl
+tacky/xmpp/calls/peerconnection.tcl
+    [$backend audio get_volume -kind capture]
+    [$backend audio get_volume -kind playback]
+tacky/xmpp/calls/mixer.tcl
+    == | [$record get $sid focus] | $f
+tacky/xmpp/calls/jinglenodes.tcl
+    $::coin::MaxUsers | $::coin::MaxEndpoints
+tacky/xmpp/calls/jingleseal.tcl
+    != | [lindex $v 0] | [lindex $verified 0]
+tacky/xmpp/discovery/caps.tcl
     $Others($expectedVer)
     $Others($ver)
     == | $verdict | [$self bot $bare]
-tacky/xmpp/modules/cebimport.tcl
+tacky/xmpp/store/conversations-import.tcl
     != | $done | [dict get $Job tolddone]
     != | $t | $type
     $v
-tacky/xmpp/modules/certtrust.tcl
+tacky/xmpp/client/certificates.tcl
     [lindex $seen 0]
-tacky/xmpp/modules/chatlist.tcl
+tacky/xmpp/messages/chatlist.tcl
     $lts
     == | $w1 | $w2
-    [$client matrix Holds]
     [$client message messagestore lastUnreadable $chatJid]
-    [$client mtproto Domains]
     [$client presence idle -jid $chatJid]
     [$self Callable $chatJid]
-    [$self ShowOf $chatJid]
     [list $NoPresence]
-tacky/xmpp/modules/chats.tcl
+tacky/xmpp/messages/chats.tcl
     $prev
-tacky/xmpp/modules/chatsync.tcl
+tacky/xmpp/notify/mute.tcl
     != | $h | $raw
     != | [dict get $to mentions] | [dict get $pol mentions]
     == | [dict get $mine mentions] | [dict get $pol mentions]
-tacky/xmpp/modules/cleanup.tcl
+tacky/xmpp/store/cleanup.tcl
     $pts
-tacky/xmpp/modules/client.tcl
+tacky/xmpp/client/client.tcl
     $ChainOriginal | $stanza
     $word
     [::tacky_register::PasswordForm $stanza]
-tacky/xmpp/modules/clients.tcl
+tacky/xmpp/devices/clientaccess.tcl
     $a
-tacky/xmpp/modules/color.tcl
+tacky/xmpp/people/color.tcl
     $c
     $sub1
-tacky/xmpp/modules/disco.tcl
+tacky/xmpp/discovery/disco.tcl
     $Now
     [{*}$value $from $node] | $value
-tacky/xmpp/modules/ephemeral.tcl
+tacky/xmpp/messages/ephemeral.tcl
     $t
     [dict get $Chats $chat]
     [dict getdef [dict get $Chats $chat] from read]
-tacky/xmpp/modules/file.tcl
-    [$self AutofetchMax]
+tacky/xmpp/files/atrest.tcl
     [aesgcm_parse $url]
+tacky/xmpp/files/downloads.tcl
+    [$facade AutofetchMax]
+tacky/xmpp/files/hashes.tcl
     [dict get $recs $k]
-tacky/xmpp/modules/geoloc.tcl
+tacky/xmpp/people/geoloc.tcl
     != | $v | $v
-tacky/xmpp/modules/groupcall.tcl
+tacky/xmpp/calls/groupcall.tcl
     $Gen($room)
     $StateX($room)
     $Untold($sid)
-    $down
     [Intersect $agreed $ours] | $ours
     [Intersect $agreed $theirs] | $theirs
     [dict get $LegX($sid) security]
     [dict get $mine $kind]
     [dict get $pt channels]
-tacky/xmpp/modules/gwhistory.tcl
+tacky/xmpp/messages/contactarchive.tcl
     $before | [$message messagestore minTimestamp $chat]
-tacky/xmpp/modules/iq.tcl
+tacky/xmpp/client/iq.tcl
     $HeldSince
-tacky/xmpp/modules/jinglefile.tcl
+tacky/xmpp/files/direct/bytes.tcl
+tacky/xmpp/files/direct/datachannel.tcl
     != | [lindex $v 0] | [lindex $verified 0]
+tacky/xmpp/files/direct/sessions.tcl
     $transport
-    == | $received | [dict get $s wiresize]
-    [dict get $s sent] | [dict get $s received]
-tacky/xmpp/modules/jinglesdp.tcl
+tacky/xmpp/calls/jinglesdp.tcl
     [lindex $sp 2]
-tacky/xmpp/modules/linkmeta.tcl
+tacky/xmpp/messages/linkpreview.tcl
     $out
     [dict get $Waiters $url]
     [format %c $code]
     [list $lm]
-tacky/xmpp/modules/livekit.tcl
+tacky/xmpp/calls/livekit.tcl
     != | $id | $ours
     "0x$h"
     "0x$w"
@@ -170,86 +179,94 @@ tacky/xmpp/modules/livekit.tcl
     [dict get $s speakers] | [dict getdef [dict get $s subs $conn] speakers {}]
     [split $l :]
     [split $r :]
-tacky/xmpp/modules/mam.tcl
+tacky/xmpp/messages/mam.tcl
     != | [lindex $stamps $i] | $t
-tacky/xmpp/modules/matrix.tcl
-    != | $wasEnc | [dict get $r encrypted]
-    != | [::xmpp::client::pte_seal::healed $bts] | $bts
-    != | [dict getdef $old encrypted 0] | [dict get $r encrypted]
-    $SecretsList | $VerifiedList
-    $fresh
+tacky/xmpp/encryption/olm/claims.tcl
     == | [dict get $ListedWalk $domain id] | $id
-    [$self Attention $room]
-    [$self Get room/$room]
-    [$self UsersByCurve $senderKey]
+tacky/xmpp/encryption/olm/matrix.tcl
+    [$devicetrust Attention $room]
+    [$olmrows Get room/$room]
     [dict getdef $r direct 0]
-tacky/xmpp/modules/matrixbackup.tcl
+tacky/xmpp/encryption/olm/chatrooms.tcl
+    != | $wasEnc | [dict get $r encrypted]
+    != | [dict getdef $old encrypted 0] | [dict get $r encrypted]
+    [$olmrows Get room/$room]
+tacky/xmpp/encryption/olm/keysin.tcl
+    [$olmusers UsersByCurve $senderKey]
+tacky/xmpp/encryption/olm/users.tcl
+    $fresh
+tacky/xmpp/encryption/olm/secrets.tcl
+    $SecretsList | $VerifiedList
+tacky/xmpp/networks/matrix/matrixbackup.tcl
     $Busy | $State
     $Restored
     [$self B restored]
     [dict getdef $UpN $v 0]
-tacky/xmpp/modules/matrixrtc.tcl
+tacky/xmpp/networks/matrix/matrixrtc.tcl
     $exp
     $m | $oldest
-    [$m GatewayHas [jid domain $jid] $::tacky::xmpp::client::matrixrtc::NS]
     [J jobj room [J jbool 1]] | [J jobj user_ids [J jarr [J jstr $peer]]]
     [V T_MEMBER_A] | [V W_MEMBER_B]
-tacky/xmpp/modules/meetings.tcl
+tacky/xmpp/calls/meetings.tcl
     $kind
     [meetings::parse_result $q]
-tacky/xmpp/modules/message.tcl
-    != | $v | $v
+tacky/xmpp/messages/message.tcl
     != | [Negations $a] | [Negations $b]
-    $FirstWalkLive
-    $ForwardPageMax
-    $before | $after
     $eph
-    $heard
     $msgNode | $wireNode
-    $perChatMax
-    $url
-    $v
-    == | $far | $edge
-    [$client polls ParsePoll $msgNode]
     [$messagestore rowByTarget $chatJid [dict get $verdict target_id]]
-    [$self MentionsMe $chatJid $body $ownId [jid resource $rawFrom] $mentions $replyId]
-    [::tacky::core::xml::write [$self BuildMessageStanza readable $opts(-chat) $wireBody $oid $msgType $toJid $encMode $replyId $replyTo $fbEnd "" "" {} $extra $thread $threadParent $more]]
-    [::tacky::core::xml::write [$self BuildMessageStanza readable $target $wireBody $oid $msgType $toJid $encMode "" "" 0 "" $oobUrl $share $extra "" "" $more]]
+    [$accountwalk inFirstWalk]
     [ArchiveTombstone $msgNode]
-    [dict get $CatchupInFlight $jid]
+    [dict get $row raw_xml]
+tacky/xmpp/messages/message/markers.tcl
     [dict get $SyncStatus $chatJid $t]
     [dict get $SyncStatus $chatJid $ts]
-    [dict get $perChatCount $roomChatJid]
-    [dict get $row attachments]
-    [dict get $row raw_xml]
+tacky/xmpp/messages/message/sync/accountwalk.tcl
+    $::tacky_message::ForwardPageMax
     [dict getdef $acc peekFloor ""]
-    [lindex $stamps 0]
-    [lindex [dict get $row attachments] 0]
-    [list {*}$inside {*}$extra {*}$pointers {*}$signals]
-    [string totitle $what 0 0]
-tacky/xmpp/modules/messagestore.tcl
-    $et
-    $ets
-    $ets | $rts
-    $mark
-    $recent
-    $safe
-    $sum
+tacky/xmpp/messages/message/sync/walkstarts.tcl
+    $heard
+tacky/xmpp/messages/message/sync/archivepage.tcl
+    == | $far | $edge
+tacky/xmpp/messages/message/sync/roomwalks.tcl
+    [dict get $perChatCount $roomChatJid]
+tacky/xmpp/messages/message/sync/syncs.tcl
+    [dict get $CatchupInFlight $jid]
+tacky/xmpp/messages/message/sending.tcl
+    != | $v | $v
+tacky/xmpp/messages/message/content/attachments.tcl
     $v
-    [BumpTs $db $account $jid $incomingTs 1]
-    [ThreadReadSql m]
-    [TransferWhere]
+tacky/xmpp/messages/message/content/callinvites.tcl
+    [string totitle $what 0 0]
+tacky/xmpp/messages/messagestore.tcl
+    $sum
+tacky/xmpp/messages/store/dress.tcl
+    $ets
     [dict get $capRow spans] | [dict getdef $d spans ""]
     [dict get $fw date]
     [dict getdef $d spans ""]
-tacky/xmpp/modules/microblog.tcl
+tacky/xmpp/messages/store/handover.tcl
+    [TransferWhere]
+tacky/xmpp/messages/store/insert.tcl
+    $et
+    [BumpTs $db $account $jid $incomingTs 1]
+tacky/xmpp/messages/store/reactionrows.tcl
+    $mark
+tacky/xmpp/messages/store/revisions.tcl
+    $ets | $rts
+tacky/xmpp/messages/store/runs.tcl
+    $v
+tacky/xmpp/messages/store/threads.tcl
+    $recent
+    $safe
+tacky/xmpp/people/microblog.tcl
     $via
     [geoloc_parse [dict get $e geoloc]]
     [lrange $all $i+1 $i+$max]
     [lrange $all [expr {max(0, $i - $max)}] $i-1]
-tacky/xmpp/modules/mood.tcl
+tacky/xmpp/people/mood.tcl
     $tag
-tacky/xmpp/modules/mtproto.tcl
+tacky/xmpp/encryption/mtproto/mtproto.tcl
     != | $after | $before
     != | $fp | [dict get $f key_fingerprint]
     $admin
@@ -257,19 +274,22 @@ tacky/xmpp/modules/mtproto.tcl
     $peer
     $rid
     $v
-tacky/xmpp/modules/mtprotoapps.tcl
+tacky/xmpp/networks/telegram/webapps.tcl
     [$client message messagestore peerAppRow $peer $ref]
     [dict getdef $apps children {}]
-tacky/xmpp/modules/muc.tcl
+tacky/xmpp/rooms/muc.tcl
+    $home
+tacky/xmpp/rooms/muc/roominfo.tcl
     != | $hadHats | [$self HasHats $roomJid]
     $InfoRetryTimers($roomJid)
-    $home
-    [$self OccupantsOf $roomJid]
-    [dict get $last class]
+tacky/xmpp/rooms/muc/people.tcl
+    [$muc OccupantsOf $roomJid]
+tacky/xmpp/rooms/muc/membership.tcl
     [dict get $state $who]
-tacky/xmpp/modules/mucsub.tcl
+    [dict get $last class]
+tacky/xmpp/rooms/mucsub.tcl
     $Subs($room)
-tacky/xmpp/modules/mux.tcl
+tacky/xmpp/mux/mux.tcl
     $conf | $feed
     $kept | $said
     $v
@@ -281,14 +301,14 @@ tacky/xmpp/modules/mux.tcl
     [dict getdef $Heard $room removed]
     [lobby_encryption [dict getdef $c encryption {}]] | [encryption $requires [One $c kind text]]
     [lobby_encryption [list [dict getdef $ea encryption ""]]] | [encryption $requires $kind]
-tacky/xmpp/modules/muxvoice.tcl
+tacky/xmpp/mux/muxvoice.tcl
     [$self ModeOf $jid] | [dict getdef [dict getdef [dict getdef $Info $jid {}] info {}] e2ee none]
     [::tacky::muxvoice::Empty $me]
     [dict get $d state]
     [dict getdef [dict get $Sess $jid] listen_off {}]
-tacky/xmpp/modules/nick.tcl
+tacky/xmpp/people/nick.tcl
     $f
-tacky/xmpp/modules/notify.tcl
+tacky/xmpp/notify/notify.tcl
     $back | $before
     [$self NoneBefore $chat]
     [dict get $policy until]
@@ -296,86 +316,107 @@ tacky/xmpp/modules/notify.tcl
     [dict getdef $change before [$self Before $chat]]
     [dict getdef $policy back ""]
     [dict getdef $policy before ""]
-tacky/xmpp/modules/omemo.tcl
-    != | $h | $v
-    != | [$self IsRoomEnabled $room] | $was
-    "[prof $p bundles]$dev" | [prof $p bundles]
-    $cond
+tacky/xmpp/encryption/omemo/chatchoice.tcl
     $mode
-    $newState
-    $nodes
-    $pending
-    $said | $state
-    $self
-    $v
-    == | $d | $own
-    == | [dict getdef $OwnListSeq $q 0] | [dict get $Retire seq $q]
+tacky/xmpp/encryption/omemo/codec.tcl
+    "[prof $p bundles]$dev" | [prof $p bundles]
+tacky/xmpp/encryption/omemo/decisions.tcl
     == | [dict getdef $kept blind 0] | $blind
-    [$self ChatState $jid]
-    [$self ListLabels $devices]
-    [$self RoomsOf $jid]
-    [$self UnknownLists $chat]
-    [$self UnknownLists $peerJid]
-    [Failed not_for_us "" $p $dev] | [Result keytransport "" "" $p $dev]
-    [dict get $Rooms $room]
-    [dict get $r envelope has_body]
-    [dict getdef $OwnResources $sid {}] | [dict getdef $PeerResources [list $jid $sid] {}]
-    [dict getdef $pending $dev ""]
-    [list $only]
+    $said | $state
+tacky/xmpp/encryption/omemo/inventory.tcl
+    $nodes
     [list $own]
-    [list $p]
+tacky/xmpp/encryption/omemo/migrate.tcl
+    != | $h | $v
+    $mode
     [list $ts]
+    $v
+tacky/xmpp/encryption/omemo/retire.tcl
+    == | [$omemo OwnListCount $q] | [dict get $Retire seq $q]
+    $cond
+tacky/xmpp/encryption/omemo/wipe.tcl
+    == | $d | $own
     [list $which]
-    [ns legacy] | [ns $p]
+    $cond
+tacky/xmpp/encryption/omemo/trust.tcl
+    $newState
+tacky/xmpp/encryption/omemo/host.tcl
+    [$omemo UnknownLists $peerJid]
+    [$omemo UnknownLists $chat]
+    $mode
+tacky/xmpp/encryption/omemo/devices.tcl
+    [dict getdef $pending $dev ""]
+    [dict getdef $OwnResources $sid {}] | [dict getdef $PeerResources [list $jid $sid] {}]
+tacky/xmpp/encryption/omemo/bundles.tcl
+    $pending
+tacky/xmpp/encryption/omemo/publish.tcl
+    [$omemo ListLabels $devices]
+tacky/xmpp/encryption/omemo/lists.tcl
+    [$omemo ChatState $jid]
+tacky/xmpp/encryption/omemo/roomplan.tcl
+    [$self RoomsOf $jid]
+tacky/xmpp/encryption/omemo/room.tcl
+    $v
+    != | [$self IsRoomEnabled $room] | $was
+tacky/xmpp/encryption/omemo/sealer.tcl
     [tacky::crypto::random 12]
-tacky/xmpp/modules/omemolink.tcl
+tacky/xmpp/encryption/omemo/read.tcl
+    [dict get $r envelope has_body]
+    [Failed not_for_us "" $p $dev] | [Result keytransport "" "" $p $dev]
+    [ns legacy] | [ns $p]
+tacky/xmpp/encryption/omemo/unwrap.tcl
+    $pending
+tacky/xmpp/encryption/omemo/omemo.tcl
+    $self
+    [list $p]
+tacky/xmpp/devices/link.tcl
     $condition
-tacky/xmpp/modules/otr.tcl
+tacky/xmpp/encryption/otr/otr.tcl
     != | $changed | [dict get $Chats $jid fpchanged]
     [dict get $Chats $jid ended]
     [dict get $Chats $jid since]
-tacky/xmpp/modules/pepexpiry.tcl
+tacky/xmpp/people/pepexpiry.tcl
     != | [$self Pending] | $pending
     == | [$self Pending] | $pending
-tacky/xmpp/modules/presencemod.tcl
+tacky/xmpp/people/presence.tcl
     == | $since | $IdleSince
-tacky/xmpp/modules/privacy.tcl
+tacky/xmpp/client/privacy.tcl
     != | $rWin | $rMine
     [$T own_get $::tacky_privacy::PREFIX$key]
-tacky/xmpp/modules/pubsub.tcl
+tacky/xmpp/discovery/pubsub.tcl
     $kinds | [list ""]
-tacky/xmpp/modules/push.tcl
+tacky/xmpp/notify/push.tcl
     != | $went | $apush
     != | [dict getdef $Gone $key 0] | $gone
-tacky/xmpp/modules/register.tcl
+tacky/xmpp/account/register.tcl
     $tls
     [::tacky::xmpp::proxy::route $proxy $tor [dict get $row jid] $i2p]
     [dict get $stage default]
-tacky/xmpp/modules/roster.tcl
+tacky/xmpp/people/roster.tcl
     $yes | $no
     [dict get $item subscription]
     [xsearch $q -get @seconds]
-tacky/xmpp/modules/s5b.tcl
+tacky/xmpp/files/s5b.tcl
     $head | [string range $head 0 end-1]
     $w
     [scan $hex %llx]
     [split [string map {:: |} $a] |] | [list $a]
-tacky/xmpp/modules/search.tcl
+tacky/xmpp/discovery/search.tcl
     [dict get $old jids]
-tacky/xmpp/modules/serverclock.tcl
+tacky/xmpp/client/serverclock.tcl
     != | $off | $held
-tacky/xmpp/modules/serverinfo.tcl
+tacky/xmpp/account/serverinfo.tcl
     [$client conn features]
     [dict get $status link]
-tacky/xmpp/modules/setting.tcl
+tacky/xmpp/store/setting.tcl
     $other | $self
-tacky/xmpp/modules/spaces.tcl
+tacky/xmpp/rooms/spaces.tcl
     == | [dict getdef $Verified $room 0] | $v
     [::tacky::spaces::filtered_items_request $service] | [::tacky::spaces::items_request $service]
     [::tacky::spaces::parse_meta $stanza]
-tacky/xmpp/modules/stickers.tcl
+tacky/xmpp/files/stickers.tcl
     [StickerPackUri $own $NS $id]
-tacky/xmpp/modules/storage.tcl
+tacky/xmpp/store/storage.tcl
     $kind
     $s
     == | $autolock | $mainAutolock
@@ -383,11 +424,11 @@ tacky/xmpp/modules/storage.tcl
     == | $sa(ino) | $sb(ino)
     == | [dict get [$self MainKeyringInfo] autolock] | $want
     [$self MainKeyringInfo] | $li
-tacky/xmpp/modules/sync.tcl
+tacky/xmpp/devices/sync.tcl
     != | $ta | $tb
     $Hlc | $stamp
     $stamp
-tacky/xmpp/modules/vcard.tcl
+tacky/xmpp/people/vcard.tcl
     $::tacky::vcardmap::MaxNote | $::tacky::vcardmap::MaxText
     $adr
     [$self Access]
@@ -397,11 +438,11 @@ tacky/xmpp/modules/vcard.tcl
     [Tz4 $v]
     [lindex $vcards 0]
     [lindex [::tacky::vcardmap::Kids $OwnV4 n] 0]
-tacky/xmpp/modules/verify.tcl
+tacky/xmpp/devices/verify.tcl
     [dict get $s uri]
-tacky/xmpp/modules/webxdc.tcl
+tacky/xmpp/messages/webxdc.tcl
     $atts
-tacky/xmpp/mtproto.tcl
+tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl
     != | $fp | [dict get $a key_fingerprint]
     != | $id | $ours
     != | [::tacky::mtproto::key_fingerprint $key] | [Signed64 $fp]
@@ -412,24 +453,24 @@ tacky/xmpp/mtproto.tcl
     == | $fp | [dict get $st prev_fp]
     == | $id | $ours
     == | [dict get $h seq_out] | $out
-tacky/xmpp/mucservice/admin.tcl
+tacky/xmpp/services/mucservice/admin.tcl
     [dict get $v extra]
-tacky/xmpp/mucservice/disco.tcl
+tacky/xmpp/services/mucservice/room-disco.tcl
     $it
     [HostItems $H $viewer]
     [{*}$value $from ""] | $value
-tacky/xmpp/mucservice/mam.tcl
+tacky/xmpp/services/mucservice/room-archive.tcl
     [Getd $page messages]
     [lreverse $msgs] | $msgs
-tacky/xmpp/mucservice/messages.tcl
+tacky/xmpp/services/mucservice/roommessages.tcl
     $g
     $room
-tacky/xmpp/mucservice/mucservice.tcl
+tacky/xmpp/services/mucservice/mucservice.tcl
     != | [dict get $o -max-occupants] | [dict get $old -max-occupants]
     $t
-tacky/xmpp/mucservice/occupants.tcl
+tacky/xmpp/services/mucservice/occupants.tcl
     $room
-tacky/xmpp/otr.tcl
+tacky/xmpp/encryption/otr/otr-protocol.tcl
     != | $receiver | [dict get $st tag]
     != | $sender | [dict get $st their_tag]
     == | $recipient | [dict get $st our_keyid]
@@ -437,13 +478,13 @@ tacky/xmpp/otr.tcl
     == | $sender | [dict get $st their_tag]
     == | [dict get $st frag_k] | [dict get $st frag_n]
     [dict get $st smpstate]
-tacky/xmpp/sce.tcl
+tacky/xmpp/base/sce.tcl
     != | [clock format $t -format %d -gmt 1] | $d
 tacky/xmpp/session/console.tcl
     $bytes
 tacky/xmpp/session/csi.tcl
     == | [IsActive $S] | $saidInactive
-tacky/xmpp/session/iap.tcl
+tacky/xmpp/session/pipelining.tcl
     [dict get $v scheme]
 tacky/xmpp/session/sasl.tcl
     $used

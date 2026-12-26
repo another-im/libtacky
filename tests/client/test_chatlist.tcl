@@ -1293,7 +1293,7 @@ proc room_answers_kind {room kind} {
 }
 
 proc forget_room_kinds {} {
-    foreach v [c.muc info vars KindOfRoom] { array unset $v * }
+    foreach v [c.muc.roominfo info vars KindOfRoom] { array unset $v * }
 }
 
 # --- mux_room, mux_kind: a MUX channel's row ------------------------------
@@ -1365,7 +1365,7 @@ test chatlist-room-name-kept-across-a-restart {the room's disco#info name is kep
     -body {
         bookmark_insert news@tg.example.com
         room_answers_kind news@tg.example.com ""
-        foreach v [c.muc info vars NameOfRoom] { array unset $v * }
+        foreach v [c.muc.roominfo info vars NameOfRoom] { array unset $v * }
         list [[c store] module_get_text [c account_id] muc_name {news@tg.example.com}] \
             [by_jid [c chatlist get] name]
     } -result {News {news@tg.example.com?join News}}
@@ -1947,7 +1947,7 @@ proc chatlist_change {i} {
         }
         18 {
             dict set [c mtproto info vars DomainFeat] gw.example.com [apply $pick {0 1}]
-            dict set [c matrix info vars Gw] mx.example.com [apply $pick {0 1}]
+            c matrixgateway SetPin [apply $pick {{} mx.example.com}]
         }
     }
     return $what
@@ -2007,3 +2007,68 @@ test chatlist-a-hidden-room-is-no-row \
         list [c muc is_joined -jid call@muc.example.com] \
             [dict exists [by_jid [c chatlist get]] call@muc.example.com?join] $::rowlog
     } -result {1 0 {}}
+
+# -- what the owners of a kind of chat say of theirs (client/ask.tcl) ------
+
+foreach {how cmd} {
+    throws {apply {{args} { error "store is locked" }}}
+    answers-nonsense {apply {{args} { return perhaps }}}
+    is-gone {::chatlist_gone say}
+} {
+    test chatlist-rings-$how-is-not-callable \
+        "an owner of chats that $how when asked whether a contact's chat rings: the row is not callable, in `get`, made alone and at a presence, though the contact's caps carry calls; with the owner's word that it is none of its own, the caps say" \
+        {*}$chatlist_common -body [string map [list @CMD@ [list $cmd]] {
+            roster_insert alice@example.com name Alice
+            presence_with_caps alice@example.com/phone [calling_disco]
+            set out {}
+            foreach answer [list @CMD@ {apply {{bare} { return "" }}}] {
+                c ask answer rings other $answer
+                lappend out [dict get [by_jid [c chatlist get] callable] alice@example.com] \
+                    [dict get [c chatlist EntryFor alice@example.com] callable] [c chatlist Callable alice@example.com]
+            }
+            set out
+        }] -result {0 0 0 1 1 1}
+
+    test chatlist-secret-row-$how-is-no-row \
+        "a secret chat whose owner $how when asked for its row has none, in `get` or alone, never a contact's in its place, and the other chats' rows stand; it is there again with the answer" \
+        -constraints otrBuilt {*}$chatlist_common -body [string map [list @CMD@ [list $cmd]] {
+            roster_insert alice@example.com name Alice subscription both
+            roster_insert bob@example.com name Bob
+            c otr start -jid alice@example.com/phone
+            chatlist_chat_insert alice@example.com/phone from_jid alice@example.com/phone encryption otr
+            set kinds {{} { lsort [lmap e [c chatlist get] { list [dict get $e jid] [dict get $e kind] }] }}
+            set out [list [apply $kinds]]
+            set was [dict get [set [info object namespace ::c.ask]::Answers] secretRow otr]
+            c ask answer secretRow otr @CMD@
+            lappend out [apply $kinds]
+            if {[catch {c chatlist EntryFor alice@example.com/phone} row]} { set row "" }
+            lappend out $row
+            c ask answer secretRow otr $was
+            lappend out [expr {[apply $kinds] eq [lindex $out 0]}]
+        }] -result {{{alice@example.com chat} {alice@example.com/phone secret} {bob@example.com chat}} {{alice@example.com chat} {bob@example.com chat}} {} 1}
+
+    test chatlist-row-fields-$how-the-rows-stand \
+        "an owner that $how when asked what it says in the rows of its chats: every row stands, and what the others say of theirs with it" \
+        {*}$chatlist_common -body [string map [list @CMD@ [list $cmd]] {
+            roster_insert alice@example.com name Alice
+            c ask answer rowFields other @CMD@
+            c ask answer rowFields third {apply {{chats online} {
+                concat {*}[lmap c $chats { list $c [dict create otr_tagged 1] }]
+            }}}
+            set out {}
+            foreach e [list {*}[c chatlist get] [c chatlist EntryFor alice@example.com]] {
+                lappend out [dict get $e jid] [dict get $e name] [dict get $e otr_tagged] [dict get $e otr_capable] [dict get $e mtproto_capable]
+            }
+            set out
+        }] -result {alice@example.com Alice 1 0 0 alice@example.com Alice 1 0 0}
+}
+
+test chatlist-secret-chats-unanswered-the-list-stands \
+    {an owner that fails when asked for the secret chats it holds leaves its own without a row where nothing was said in them, and the list stands; an address that is no secret chat's is no row} \
+    {*}$chatlist_common -body {
+        roster_insert alice@example.com name Alice
+        c ask answer secretChats bad {apply {{} { error "store is locked" }}}
+        c ask answer secretChats worse {apply {{} { return carol@example.com }}}
+        dict keys [by_jid [c chatlist get]]
+    } -result alice@example.com
+

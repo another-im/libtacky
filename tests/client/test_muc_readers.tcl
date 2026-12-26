@@ -1,6 +1,6 @@
 # Unit tests for a room's readers: the occupants' XEP-0333 displayed markers
 # kept per reader (chat_reader), `message readers`, `message <Readers>`
-# (message.tcl RoomMarker), and the markers we send a room (RoomDisplayed,
+# (markers.tcl RoomMarker), and the markers we send a room (RoomDisplayed,
 # since 1.2.20; since 1.2.22 private rooms alone unless room_markers_public
 # is "1", RoomMarkersAllowed).
 package require tcltest
@@ -213,6 +213,48 @@ test muc-readers-unknown-target-ignored \
         rd_displayed alice occ-a nowhere
         rd_readers
     } -result {}
+
+test muc-readers-marker-by-our-own-id-counts \
+    {a marker that names our message by the id we gave it, though the room stamped it, counts as one by the room's} \
+    {*}$readers_env -body {
+        rd_join
+        c.conn feed [rd_presence alice occ-a]
+        set oid [xsearch [rd_send "one" s1] -get @id]
+        rd_displayed alice occ-a $oid
+        list [rd_readers [rd_ts s1]] [rd_status s1]
+    } -result {{{occ:occ-a alice {}}} read}
+
+# A `displayed` of an occupant as the room's archive has it.
+proc rd_archived_displayed {queryid id nick occ sid} {
+    j result -ns urn:xmpp:mam:2 -id $id -queryid $queryid {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp 2026-11-01T10:00:00Z
+            j message -type groupchat -id d-$id -from $::ROOM/$nick {
+                j displayed -ns urn:xmpp:chat-markers:0 -id $sid
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+            }
+        }
+    }
+}
+
+test muc-readers-of-the-rooms-archive-are-told-when-it-settles \
+    {markers read out of the room's archive are told when its page is in: each reader once, however many of theirs it held, and each row once} \
+    {*}$readers_env -body {
+        rd_join {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2}
+        rd_send "one" s1
+        rd_send "two" s2
+        set iq ""
+        foreach st [c.conn get_written] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq $::ROOM} { set iq $st }
+        }
+        set q [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
+        set ::_emitted {}
+        tacky_mam_answer $iq [list [rd_archived_displayed $q a1 alice occ-a s1] \
+            [rd_archived_displayed $q a2 alice occ-a s2] [rd_archived_displayed $q a3 bob occ-b s1]] false c
+        set names [dict create [rd_ts s1] s1 [rd_ts s2] s2]
+        list [rd_status s1] [rd_status s2] [rd_events <Readers>] \
+            [lmap e [rd_events <Status>] { lreplace $e 0 0 [dict get $names [lindex $e 0]] }]
+    } -result {read read {{occ:occ-a alice} {occ:occ-b bob}} {{s1 read} {s2 read}}}
 
 test muc-readers-marker-not-stored-as-message \
     {a room's bodyless marker is no row of the chat} \
@@ -473,6 +515,19 @@ test muc-readers-unknown-room-held-then-sent \
         set after [rd_sent_displayed]
         list $before [lmap d $after { lindex $d 2 }]
     } -result {{} s2}
+
+test muc-readers-a-held-read-is-told-once \
+    {a read held until the room answered is told then and no more held: another answer of the room tells nothing the host has not marked} \
+    {*}$readers_env -body {
+        set q [rd_join_begin]
+        rd_incoming alice occ-a "one" s1
+        c message mark_displayed -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s1]]
+        rd_join_answer $q $::PRIVATE
+        rd_incoming bob occ-b "two" s2
+        c message mark_own_read -chat $::CHAT -id [row_id_of c $::CHAT [rd_ts s2]]
+        c bus publish muc:<RoomInfo> -jid $::ROOM -info [c muc room_info -jid $::ROOM]
+        lmap d [rd_sent_displayed] { lindex $d 2 }
+    } -result {s1}
 
 test muc-readers-unknown-room-held-then-dropped-when-public \
     {a held read is not marked when the room then says it is not private} \

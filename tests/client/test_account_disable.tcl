@@ -1,4 +1,4 @@
-# `account disable`, the offline mode per account (tacky/xmpp/modules/
+# `account disable`, the offline mode per account (tacky/xmpp/
 # client.tcl `disable`; since 1.2.0, when the installation-wide `offline`
 # setting went -- the user, 2026-11-02: "it should go away and we should
 # have disconnect (offline mode) per account"): the account's push targets

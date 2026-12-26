@@ -1,4 +1,4 @@
-# Matrix 1:1 calls (tacky/xmpp/modules/matrixcall.tcl over calls.tcl's
+# Matrix 1:1 calls (tacky/xmpp/networks/matrix/matrixcall.tcl over calls.tcl's
 # signalling seam): a call with a Matrix user through the gateway is a
 # tacky_calls call whose JMI and Jingle are turned into the Matrix VoIP
 # module's events and back. On matrix_fixture.tcl's fake gateway and
@@ -148,9 +148,9 @@ test matrix-calls-a-chat-is-callable-when-its-gateway-carries-calls \
         ::mxg::up c
         set with [dict get [c chatlist EntryFor $::mxg::BOBJID] callable]
         set room [::mxg::newRoom !abc%matrix.org@mx.example 0 1 [dict create $::mxg::ME join $::mxg::BOB join]]
-        set roomCallable [c matrix Callable !abc%matrix.org@mx.example?join]
+        set roomCallable [c matrixgateway Callable !abc%matrix.org@mx.example?join]
         set ::mxg::Calls 0
-        c matrix OnDisco $::mxg::GW [j iq -type result { j query -ns http://jabber.org/protocol/disco#info {
+        c matrixgateway OnDisco $::mxg::GW [j iq -type result { j query -ns http://jabber.org/protocol/disco#info {
             j identity -category gateway -type matrix
             j feature -var $::mxg::NS
         }}]

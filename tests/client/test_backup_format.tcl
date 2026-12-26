@@ -12,7 +12,7 @@ package require tacky::xmpp::client
 set bf_shipped_argon2 $::tacky_backup::Argon2
 set ::tacky_backup::Argon2 {m 8 t 1 p 1}
 
-# The portable backup's format (tacky/xmpp/modules/backup.tcl), from the
+# The portable backup's format (tacky/xmpp/store/backup.tcl), from the
 # outside: what a plain export is, what a sealed one is and refuses, the
 # documents this build does not read and why, a document another program
 # wrote sloppily, and every facet of a stored row through an export and back.

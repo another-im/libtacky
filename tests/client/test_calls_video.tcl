@@ -2,7 +2,7 @@
 # 1.2.0-beta4): the host's renegotiation over the `remote` media backend
 # turned into XEP-0166 content-add, content-accept, content-reject and
 # content-remove, and the peer's back into offers and answers for the host
-# (tacky/xmpp/modules/calls.tcl, "Renegotiation"). The fake server is the
+# (tacky/xmpp/calls/calls.tcl, "Renegotiation"). The fake server is the
 # mock connection; the page is these tests calling local_description.
 package require tcltest
 namespace import ::tcltest::*
@@ -610,7 +610,7 @@ test video-hangup-mid-renegotiation {hanging up with a content-add pending leave
     {*}$video_env -body {
         set sid [v_call]
         c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
-        set timer [dict get [calls_state] $sid reneg timer]
+        set timer [calls_timer $sid reneg]
         c.calls hangup -sid $sid
         list [dict exists [calls_state] $sid] [expr {$timer in [tacky::clock after info]}]
     } -result {0 0}
@@ -907,7 +907,7 @@ test video-list-of-a-voice-call-has-the-clock {calls list has <Active>'s since o
 test video-list-of-a-video-call-has-its-pictures {calls list has the names <VideoTrack> and <VideoPreview> told, the last ones, and drops them as the video ends: the self-view when our camera's sender fails, both when the content goes} \
     {*}$native_env -body {
         set sid [vn_call]
-        dict set [lindex [lsearch -all -inline [c.calls info vars] *::Calls] 0] $sid answered_ts 42
+        dict set [lindex [lsearch -all -inline [c.calls.record info vars] *::Calls] 0] $sid answered_ts 42
         c.calls AttachVideoReceiver $sid v1
         c.calls AttachVideoSender $sid v1
         set out [list [vn_shown 42]]
@@ -2262,10 +2262,99 @@ test video-two-the-call-ends-shared {hanging up while sharing closes the pc and 
         v2_caps
         set sid [v2_shared]
         c.calls set_screen_share -sid $sid -enabled 0
-        set timer [dict get [calls_state] $sid next_timer]
+        set timer [calls_timer $sid next]
         c.calls hangup -sid $sid
         list [expr {$timer ne ""}] [expr {$timer in [tacky::clock after info]}] [llength [vn_calls close-peer]]
     } -result {1 0 1}
+
+# -- The engine dies inside a command --------------------------------------
+#
+# media.tcl: an event may be delivered before the command that caused it
+# returns, a fatal error among them. After every media command the call may
+# be gone; calls_sweep (calls_helpers.tcl) ends it inside each in turn.
+
+proc vs_up {sid} { dict exists [calls_state] $sid }
+proc vs_out {video} {
+    set sid [c.calls start -to peer@example.com -video $video]
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    # Of a call gone too: the next one's question would join this one.
+    v2_answers two
+    if {[vs_up $sid]} {
+        mockrtc::fire [vn_pc $sid] localDescription sdp [expr {$video ? $::VIDEO_OFFER : $::AUDIO_OFFER}] sdpType offer
+    }
+    if {[vs_up $sid]} {
+        c.conn feed [va_accept $sid [if {$video} { list [va_audio 0] [va_video 1] } else { list [va_audio 0] }]]
+    }
+    return $sid
+}
+proc vs_candidate {sid n {ufrag def}} {
+    v_action $sid transport-info [list [j content -creator initiator -name 0 {
+        j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag $ufrag -pwd ${ufrag}defdefdef {
+            j candidate -component 1 -foundation $n -generation 0 -id c$n -ip 192.0.2.$n -port 5000 -priority 1 -protocol udp -type host
+        }
+    }]] ti$n
+}
+proc vs_in {} {
+    set sid vs[incr ::vs_n]
+    c.conn feed [calls_jmi_in propose $sid $::VPEER]
+    c.calls accept -sid $sid
+    c.conn feed [v_action $sid session-initiate [list [va_audio 0]] si1]
+    foreach n {1 2} { c.conn feed [vs_candidate $sid $n] }
+    v_answer_extdisco
+}
+# Each of STEPS while the call still is.
+proc vs_steps {sid steps} {
+    foreach step $steps { if {[vs_up $sid]} $step }
+}
+
+test video-the-engine-dies-setting-up-our-call {a video call of ours, the engine dying in any command from its pc to the peer's answer: one end told, nothing left of the call, no error} \
+    {*}$native_env -body {
+        v2_caps
+        calls_sweep { vs_out 1 }
+    } -result {8 {}}
+
+test video-the-engine-dies-setting-up-their-call {a call of the peer's, its candidates here before the pc: the same} \
+    {*}$native_env -body {
+        v2_caps
+        calls_sweep vs_in
+    } -result {5 {}}
+
+test video-the-engine-dies-in-a-renegotiation {their screen and ours added to a voice call, a hold, both taken off: the same} \
+    {*}$native_env -body {
+        v2_caps
+        calls_sweep {
+            vs_steps [vs_out 0] {
+                { v2_theirs $sid }
+                { mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {s1 "" recvonly 9}] }
+                { c.calls set_screen_share -sid $sid -enabled 1 }
+                { mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list s1 "" recvonly 9 2 [v2_track $sid] sendonly 9]] }
+                { v2_taken $sid }
+                { c.calls set_hold -sid $sid -on 1 }
+                { c.calls set_mute -sid $sid -on 1 }
+                { c.calls set_hold -sid $sid -on 0 }
+                { c.calls set_mute -sid $sid -on 0 -media audio }
+                { c.calls MuteLeg $sid audio 1 }
+                { c.calls set_screen_share -sid $sid -enabled 0 }
+                { c.conn feed [v_action $sid content-remove [list [j content -creator responder -name s1]] cr1] }
+                { c.calls hangup -sid $sid }
+            }
+        }
+    } -result {33 {}}
+
+test video-the-engine-dies-in-an-ice-restart {the path breaks and we restart it, the peer answers, and a candidate after: the same} \
+    {*}$native_env -body {
+        v2_caps
+        calls_sweep {
+            vs_steps [vs_out 0] {
+                { mockrtc::fire [vn_pc $sid] connectionState state failed }
+                { mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [string map {abcd wxyz} $::AUDIO_OFFER] }
+                { c.conn feed [vs_candidate $sid 3 new] }
+                { c.conn feed [vs_candidate $sid 4 new] }
+                { c.calls hangup -sid $sid }
+            }
+        }
+    } -result {8 {}}
 
 # The page, one that says it has two videos.
 set page_two_env [tacky_env -mock conn -capture-emit 1 -backend-client {
@@ -2326,7 +2415,283 @@ test video-two-the-page-and-a-one-video-peer {the same page with a peer that tak
         list [v2_page $sid] [v_sent] [dict get [c.calls status -sid $sid] screen_with_camera]
     } -result {{} {{description-info 1}} 0}
 
-test video-hung-up-inside-video-ended {a host that hangs up when <VideoEnded> tells it of the end, whoever ended the call and however: told once, one end, no record left behind, and the next call can be placed} \
+# -- Exchanges a suite had not reached ------------------------------------
+
+test video-peer-add-malformed {a content-add with no content, one with no name, the same name twice: bad-request; one with no creator is the peer's own} \
+    {*}$video_env -body {
+        set sid [v_call]
+        set noname [v_content responder v1]
+        dict unset noname attrs name
+        set nocreator [v_content responder v1]
+        dict unset nocreator attrs creator
+        set out {}
+        foreach nodes [list {} [list $noname] [list [v_content responder v1] [v_content responder v1]] [list $nocreator]] {
+            c.conn feed [v_action $sid content-add $nodes]
+            lappend out [xsearch [calls_last_iq] error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
+        }
+        lappend out [dict get [calls_state] $sid contents v1 creator]
+    } -result {bad-request bad-request bad-request {} responder}
+
+test video-accept-of-nothing-we-added {a content-accept naming a content we did not add, one twice, or none is bad-request and our content-add still waits; with none under way, and for a content-reject, out-of-order} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        set out [list [xsearch [calls_last_iq] error * -ns urn:xmpp:jingle:errors:1 -get tag]]
+        c.conn feed [v_action $sid content-reject [list [j content -creator initiator -name 1]]]
+        lappend out [xsearch [calls_last_iq] error * -ns urn:xmpp:jingle:errors:1 -get tag]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        foreach nodes [list {} [list [v_content initiator 9]] [list [v_content initiator 1] [v_content initiator 1]]] {
+            c.conn feed [v_action $sid content-accept $nodes]
+            lappend out [xsearch [calls_last_iq] error * -ns urn:ietf:params:xml:ns:xmpp-stanzas -get tag]
+        }
+        lappend out [dict get [calls_state] $sid reneg names]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        lappend out [v_events $sid <Renegotiated>]
+    } -result {out-of-order out-of-order bad-request bad-request bad-request 1 {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}}}
+
+test video-the-peer-removes-what-we-are-adding {a content-remove of our content-add's content before it was answered is a refusal of it: nothing is withdrawn a second time, the call goes on} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn feed [v_action $sid content-remove [list [j content -creator initiator -name 1]]]
+        list [v_sent] [v_mlines [v_remote_sdp $sid answer]] [v_events $sid <Renegotiated>] [dict get [calls_state] $sid state]
+    } -result {{{content-add 1}} {{audio 9 0} {video 0 1}} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer removed the content}}} active}
+
+test video-our-content-accept-refused-only-warns {an error to our content-accept is a <Warning>} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        set answer [vsdp [concat [vhead "0 v1" 3] [string map {actpass active} $::AUDIO_SECTION] [video_section v1 9 active recvonly]]]
+        c.calls local_description -sid $sid -sdp $answer -type answer
+        set id ""
+        foreach w [c.conn get_written] { if {[xsearch $w jingle -get @action] eq "content-accept"} { set id [xsearch $w -get @id] } }
+        c.conn feed [j iq -type error -from $::VPEER -to user@test.example.com -id $id { j error -type cancel }]
+        v_events $sid <Warning>
+    } -result {{<Warning> -sid SID -reason {content-accept rejected}}}
+
+test video-native-an-offer-the-backend-could-not-make {the backend fails to make the offer that was to add our camera: the exchange is not held open, and the peer's content-add that came meanwhile is taken up} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee]
+        c.calls set_video -sid $sid -on 1
+        v2_theirs $sid s1 initiator
+        set held [v2_media]
+        vn_mark
+        mockrtc::fire [vn_pc $sid] error op setLocalDescription reason "no codecs" fatal 0
+        v2_settle
+        list [llength [lsearch -all -index 0 $held set-remote-description]] [v2_media] [dict get [calls_state] $sid offering]
+    } -result {0 {{set-remote-description offer} {set-local-description answer}} 0}
+
+test video-two-one-of-theirs-is-held {while our offer is being made one content-add of the initiator's is held, a second told to come again} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee]
+        c.calls set_screen_share -sid $sid -enabled 1
+        v2_theirs $sid s1 initiator ca1
+        v2_theirs $sid s2 initiator ca2
+        list [v2_error ca1] [v2_error ca2]
+    } -result {{} {conflict tie-break}}
+
+test video-two-camera-lost-to-theirs-comes-again {our camera's content-add gives way to the initiator's action, and the camera is offered again after it} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee]
+        c.calls set_video -sid $sid -on 1
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer {1 video-1 sendrecv 9}]
+        v2_theirs $sid s1 initiator
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {s1 "" recvonly 9}]
+        vn_mark
+        v2_settle
+        list [v2_media] [v_sent]
+    } -result {{{add-track video-2 -kind video -direction sendrecv -own-line 1} {attach-video-sender video-2 -device-id {}} {set-local-description offer}} {{content-add 1} {content-accept s1}}}
+
+test video-two-a-screen-that-cannot-be-offered-again-ends {the backend cannot put the screen on a line of the next offer: the share ends and is said to have} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee_share]
+        mockrtc::fail republish-track "no sender"
+        v2_theirs $sid s1 initiator
+        list [dict get [lindex [c.calls list] 0] screen] [lsearch -inline [v2_told $sid] *-enabled*0*] [dict get [calls_state] $sid state]
+    } -result {0 {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0} active}
+
+test video-two-stopped-while-offered-with-the-camera {camera and screen go in one content-add; the screen taken back before the answer is removed alone, and the accept of both brings the camera} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call two 0]
+        c.calls set_screen_share -sid $sid -enabled 1
+        set t [v2_track $sid]
+        c.calls set_video -sid $sid -on 1
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 video-9 sendrecv 9 2 $t sendonly 9]]
+        c.calls set_screen_share -sid $sid -enabled 0
+        set sent [v_sent]
+        set scr [v_content initiator 2 CC:DD]
+        dict set scr attrs senders initiator
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1 CC:DD] $scr] ca9]
+        list $sent [v_events $sid <Renegotiated>] [dict get [lindex [c.calls list] 0] screen] [v_mlines [vn_remote_sdp answer]]
+    } -result {{{content-add {1 2}} {content-remove 2}} {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}} 0 {{audio 9 0} {video 9 1} {video 0 2}}}
+
+test video-two-the-accept-leaves-the-screen-out {camera and screen in one content-add, the peer takes the camera alone: the share ends with a warning and the call says two at once no more} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call two 0]
+        c.calls set_screen_share -sid $sid -enabled 1
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 video-9 sendrecv 9 2 [v2_track $sid] sendonly 9]]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1 CC:DD]] ca9]
+        list [v2_told $sid] [dict get [c.calls status -sid $sid] screen_with_camera] [dict get [lindex [c.calls list] 0] video_local]
+    } -result {{{<ScreenShare> -sid SID -jid user@test.example.com -enabled 1} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0} {<ScreenWithCamera> -sid SID -enabled 0} {<Warning> -sid SID -reason {the screen was not shared: the peer took no second video}}} 0 1}
+
+test video-two-the-page-gives-way {the page's content-add crossing the initiator's: its contents go, it is told so, and it gets the peer's offer over its own} \
+    {*}$page_two_env -body {
+        c.conn feed [calls_jmi_in propose vpin $::VPEER]
+        c.calls accept -sid vpin
+        c.conn feed [v_action vpin session-initiate [list [va_audio 0]] si1]
+        v_answer_extdisco
+        v2_answers two
+        c.calls local_description -sid vpin -type answer -sdp [vsdp [concat [vhead 0] [string map {actpass active} $::AUDIO_SECTION]]]
+        c.calls local_description -sid vpin -type offer -sdp $::VIDEO_OFFER
+        set ::_emitted {}
+        v2_theirs vpin s1 initiator
+        list [v_events vpin <Renegotiated>] [v_mlines [v_remote_sdp vpin offer]] [dict exists [calls_state] vpin contents 1]
+    } -result {{{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer's own change came first}}} {{audio 9 0} {video 9 s1}} 0}
+
+test video-an-accept-that-does-not-read {a content-accept that makes no description is bad-request, our content taken off again and the call as it was} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        rename ::jinglesdp::to_sdp ::v_to_sdp
+        proc ::jinglesdp::to_sdp {jingle args} {
+            if {[llength [xsearch $jingle content]] > 1} { error "no such line" }
+            ::v_to_sdp $jingle {*}$args
+        }
+        try {
+            c.conn feed [v_action $sid content-accept [list [v_content initiator 1]] bad1]
+        } finally {
+            rename ::jinglesdp::to_sdp {}
+            rename ::v_to_sdp ::jinglesdp::to_sdp
+        }
+        set answer ""
+        foreach w [c.conn get_written] { if {[xsearch $w -get @id] eq "bad1"} { set answer [xsearch $w error * -gather tag] } }
+        list $answer [v_sent] [dict exists [calls_state] $sid contents 1] [dict get [calls_state] $sid state] \
+            [dict get [lrange [lindex [v_events $sid <Renegotiated>] 0] 1 end] -reason]
+    } -result {bad-request {{content-add 1} {content-remove 1}} 0 active {malformed content-accept}}
+
+test video-the-backend-refuses-the-peers-offer-at-once {the peer's content-add the backend will not take, said while it is applied: rejected, the call going on; a content-remove it will not take is over all the same} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        rename ::tacky::media::setRemoteDescription ::v_srd
+        proc ::tacky::media::setRemoteDescription {pc args} { ::tacky::media::emit $pc error op setRemoteDescription reason "bad line" sdpType offer fatal 1 }
+        try {
+            c.conn feed [v_action $sid content-add [list [v_content responder v1]]]
+        } finally {
+            rename ::tacky::media::setRemoteDescription {}
+            rename ::v_srd ::tacky::media::setRemoteDescription
+        }
+        set out [list [v_sent] [dict exists [calls_state] $sid contents v1] [dict get [calls_state] $sid reneg] [dict get [calls_state] $sid state]]
+        c.conn feed [v_action $sid content-add [list [v_content responder v2]]]
+        lappend out [dict get [calls_state] $sid reneg names]
+    } -result {{{content-reject v1}} 0 {} active v2}
+
+test video-the-backend-refuses-the-peers-content-remove {the peer takes its content off and the backend will not take the offer that says so: the content is gone for the host, nothing goes to the peer, and the next exchange goes} \
+    {*}$native_env -body {
+        set sid [vn_video_call]
+        rename ::tacky::media::setRemoteDescription ::v_srd
+        proc ::tacky::media::setRemoteDescription {pc args} { ::tacky::media::emit $pc error op setRemoteDescription reason "bad line" sdpType offer fatal 1 }
+        try {
+            c.conn feed [v_action $sid content-remove [list [j content -creator initiator -name 1]]]
+        } finally {
+            rename ::tacky::media::setRemoteDescription {}
+            rename ::v_srd ::tacky::media::setRemoteDescription
+        }
+        set out [list [v_sent] [dict get [calls_state] $sid contents 1 removed] [dict get [calls_state] $sid reneg] [dict get [calls_state] $sid state]]
+        c.conn feed [v_action $sid content-add [list [v_content responder v2]]]
+        lappend out [dict get [calls_state] $sid reneg names]
+    } -result {{} 1 {} active v2}
+
+test video-two-a-screen-that-does-not-start-in-a-voice-call {the screen fails to start beside no camera at all: the share is over, a warning, the voice goes on} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call two 0]
+        c.calls set_screen_share -sid $sid -enabled 1
+        mockrtc::fire [vn_pc $sid] deviceLost kind camera id screen reason "no portal"
+        list [v2_told $sid] [dict get [lindex [c.calls list] 0] screen] [dict get [calls_state] $sid state]
+    } -result {{{<ScreenShare> -sid SID -jid user@test.example.com -enabled 1} {<Warning> -sid SID -reason {screen sharing ended: no portal}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} 0 active}
+
+test video-a-late-word-on-a-content-add-over {the peer's plain result to our content-add says nothing; its error once the content was accepted changes nothing} \
+    {*}$video_env -body {
+        set sid [v_call]
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        set id [v_last_set_id]
+        c.conn feed [j iq -type result -from $::VPEER -to user@test.example.com -id $id]
+        set waits [dict get [calls_state] $sid reneg names]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        list $waits [v_events $sid <Renegotiated>]
+    } -result {1 {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}}}
+
+test video-two-set-video-off-ends-the-screen-beside {set_video -source screen while the screen goes beside the camera: on changes nothing, off ends the share and leaves the camera} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        v2_mark
+        c.calls set_video -sid $sid -on 1 -source screen
+        set on [v2_media]
+        c.calls set_video -sid $sid -on 0 -source screen
+        list $on [v2_told $sid] [dict get [lindex [c.calls list] 0] video_muted] [v_sent]
+    } -result {{} {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} 0 {{content-remove 2}}}
+
+test video-two-their-picture-after-the-accept {the peer's screen shown once accepted, and said again with its stream when the frames' channel comes later} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_theirs $sid
+        set pc [vn_pc $sid]
+        mockrtc::fire $pc track track peer-s kind video mid s1
+        mockrtc::fire $pc localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+        mockrtc::fire $pc videoChannel track peer-s direction incoming mid s1 channel {kind stream name /f/their-screen}
+        list [v2_told $sid] [dict get [lindex [c.calls list] 0] peer_screen_track]
+    } -result {{{<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s1} {<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s1 -name /f/their-screen}} /f/their-screen}
+
+test video-two-the-page-turned-away-and-nothing-after {the page's content-add turned away with a tie-break and nothing of the peer's after it: refused, the page told; it offers again by itself or not} \
+    {*}$page_two_env -body {
+        set ::tacky_calls::TIE_WAIT_MS 10
+        try {
+            c.conn feed [calls_jmi_in propose vpin $::VPEER]
+            c.calls accept -sid vpin
+            c.conn feed [v_action vpin session-initiate [list [va_audio 0]] si1]
+            v_answer_extdisco
+            v2_answers two
+            c.calls local_description -sid vpin -type answer -sdp [vsdp [concat [vhead 0] [string map {actpass active} $::AUDIO_SECTION]]]
+            c.calls local_description -sid vpin -type offer -sdp $::VIDEO_OFFER
+            set ::_emitted {}
+            v2_tie vpin
+            set early [v_events vpin <Renegotiated>]
+            after 60 {set ::v2_t 1}; vwait ::v2_t
+            list $early [v_events vpin <Renegotiated>] [v_mlines [v_remote_sdp vpin answer]]
+        } finally { set ::tacky_calls::TIE_WAIT_MS 1500 }
+    } -result {{} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer's own change came first}}} {{audio 9 0} {video 0 1}}}
+
+test video-two-a-restart-held-as-the-tie-break-comes {the caller's ICE restart came while our screen was being added, and the tie-break after it: ours gives way at once, the restart is followed} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee_share]
+        c.conn feed [v_action $sid transport-info [list [j content -creator initiator -name 0 {
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew
+        }]] ti1]
+        v2_tie $sid
+        vn_mark
+        v2_settle
+        list [dict get [calls_state] $sid reneg] [dict get [calls_state] $sid restarting] [v_lines [vn_remote_sdp offer] {^a=ice-ufrag:}]
+    } -result {{} 1 a=ice-ufrag:new}
+
+test video-matrix-like-call-does-not-renegotiate {a driven call refuses the peer's content-add and says why to a camera turned on} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        c.calls AddDriver far {list} "Far"
+        dict set [lindex [lsearch -all -inline [c.calls.record info vars] *::Calls] 0] $sid driver far
+        c.calls set_video -sid $sid -on 1
+        v_events $sid <Renegotiated>
+    } -result {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a Far call does not renegotiate}}}
+
+test video-hung-up-inside-video-ended {a host that hangs up when <VideoEnded> tells it of the end, whoever ended the call and however: told once, one end, one session-terminate at most, no record left behind, and the next call can be placed} \
     {*}$native_env -body {
         lmap how {hangup terminate finish failed closed stream} {
             set sid [vn_call]
@@ -2346,11 +2711,12 @@ test video-hung-up-inside-video-ended {a host that hangs up when <VideoEnded> te
             c bus unsubscribe vended
             set names [lmap e [calls_events] { lindex $e 0 }]
             set left [calls_state]
+            set ends [llength [lsearch -all -exact [lmap w [c.conn get_written] { xsearch $w jingle -get @action }] session-terminate]]
             set next [c.calls start -to $::VPEER]
             c.calls hangup -sid $next
-            list $how [lsearch -all -inline $names <VideoEnded>] [llength [lsearch -all -regexp $names {^<(Ended|Failed)>$}]] $left
+            list $how [lsearch -all -inline $names <VideoEnded>] [llength [lsearch -all -regexp $names {^<(Ended|Failed)>$}]] $left $ends
         }
-    } -result {{hangup <VideoEnded> 1 {}} {terminate <VideoEnded> 1 {}} {finish <VideoEnded> 1 {}} {failed <VideoEnded> 1 {}} {closed <VideoEnded> 1 {}} {stream <VideoEnded> 1 {}}}
+    } -result {{hangup <VideoEnded> 1 {} 1} {terminate <VideoEnded> 1 {} 0} {finish <VideoEnded> 1 {} 0} {failed <VideoEnded> 1 {} 1} {closed <VideoEnded> 1 {} 1} {stream <VideoEnded> 1 {} 0}}
 
 test video-hung-up-inside-ended {a host that hangs up, or turns away, when <Ended> or <Failed> tells it a call is over, however it ended: told once, one row, nothing sent twice; and one that calls again there has its call} \
     {*}$native_env -body {

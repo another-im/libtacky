@@ -1,8 +1,8 @@
 # https://ns.another.im/mail/0 — Delta Chat (chatmail) mail relayed by a gateway
 
-Status: Implemented on the device (since 1.5.0; off until the account turns it on), the wire as 1.3.0's betas had it; the gateway is a server-side component of the domain. Code: `tacky/xmpp/modules/chatmail.tcl` (the device),
-`tacky/xmpp/chatmail/` (the chatmail MIME, Autocrypt, SecureJoin and groups,
-no XMPP), `tacky/xmpp/modules/ox.tcl` (the user's OpenPGP key, XEP-0373),
+Status: Implemented on the device (since 1.5.0; off until the account turns it on), the wire as 1.3.0's betas had it; the gateway is a server-side component of the domain. Code: `tacky/xmpp/networks/deltachat/deltachat.tcl` (the device),
+`tacky/xmpp/networks/deltachat/` (the chatmail MIME, Autocrypt, SecureJoin and groups,
+no XMPP), `tacky/xmpp/encryption/openpgp/openpgp.tcl` (the user's OpenPGP key, XEP-0373),
 `tacky::openpgp` (the cryptography). A gateway that relays this
 extension is the mail edge of an XMPP domain: it takes SMTP for the domain's
 addresses and sends the domain's users' mail out. libtacky names none.
@@ -30,7 +30,7 @@ Hints (below) are iqs.
 - The contact `bob@example.org` is `bob\40example.org@D` (XEP-0106: the
   whole address escaped into the local part). The device unescapes the local
   part of a JID of D to get the address and escapes an address to write to
-  it (chatmail.tcl `JidOf`, `AddrOf`). An address of the user's own domain
+  it (deltachat.tcl `JidOf`, `AddrOf`). An address of the user's own domain
   is the user's XMPP contact, and beside that a contact here when a key is
   known for it: somebody who uses only a Delta Chat app on this server. With
   no key known nothing is sent to it here.
@@ -55,7 +55,7 @@ Hints (below) are iqs.
 - D, every contact JID and every room advertise `https://ns.another.im/mail/0` in
   disco#info (so the contacts' XEP-0115 caps carry it). A device treats a
   1:1 chat with a contact of such a domain, or a room of it, as a *mail
-  chat* (chatmail.tcl `Capable`, `DiscoDomain`, as mtproto.tcl's).
+  chat* (mtproto.tcl `Capable`, `DiscoDomain`, as mtproto.tcl's).
 - The device advertises `https://ns.another.im/mail/0` in its caps while the
   account has Delta Chat on (its setting `chatmail_enabled`, off by
   default). With it off a `<mail>` is an unknown element: the stanza is
@@ -633,7 +633,7 @@ An SDP is one RFC 2047 B word. Offer and answer are complete: the device
 gathers its candidates before it sends either, and nothing trickles over
 mail. The device writes no In-Reply-To outside the encryption for these.
 
-What the device holds to (`tacky/xmpp/modules/chatmailcall.tcl`):
+What the device holds to (`tacky/xmpp/networks/deltachat/deltachatcall.tcl`):
 
 - The mail authenticates the call: the DTLS fingerprints are inside the
   signature. A start mail rings only when signed by a key known before it

@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/jingle/gateway-sas/0` (a payload of a XEP-0166 `session-info`) |
 | **Status** | Implemented (read; tackygram writes it) |
 | **Since** | v1.1.15 (under the `urn:tacky:` prefix until v1.3.0-beta4) |
-| **Code** | `tacky/xmpp/modules/calls.tcl` (`NS_GW_SAS`, `HandleSessionInfo`, `HandleGatewaySas`, `GatewayAsked`, `TakeGatewaySas`, `LearnGateway`, `SasFields`; the file header's "A gateway's SAS") |
+| **Code** | `tacky/xmpp/calls/jinglenodes.tcl` (`NS_GW_SAS`), `tacky/xmpp/calls/emoji.tcl` (`HandleGatewaySas`, `GatewayAsked`, `TakeGatewaySas`, `LearnGateway`, `SasFields`), `tacky/xmpp/calls/holdmute.tcl` (`HandleSessionInfo`), `tacky/xmpp/calls/calls.tcl` (the file header's "A gateway's SAS") |
 | **Disco feature** | none |
 | **Depends on** | XEP-0166, XEP-0167, XEP-0320 (DTLS-SRTP); a disco#info identity of category `gateway` on the peer's domain |
 

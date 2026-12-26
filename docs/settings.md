@@ -36,7 +36,7 @@ settings are `1` and `0`.
 | `chatmail_enabled` | 0 | Delta Chat through a mail gateway (*account*) |
 | `otr_enabled` | 1 | OTR secret chats |
 | `mtproto_enabled` | 1 | Telegram-style secret chats |
-| `matrix_e2e_enabled` | 1 | Matrix encryption |
+| `olm_enabled` | 1 | Matrix encryption (`matrix_e2e_enabled` before 1.5-rc3, still taken) |
 | `matrix_encrypt_dms` | 1 | encrypt new Matrix direct chats |
 | `legacy_file_metadata` | 0 | show a file's name, size and type outside OMEMO 0.3 |
 | `retract_hint` | 1 | tell the server that a message was retracted (*account*) |

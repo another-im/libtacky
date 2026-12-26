@@ -1,6 +1,6 @@
 # The room and group skeletons of 1.1.6: XEP-0488 MUC token invites
-# (muctoken.tcl), XEP-0452 MUC mention notifications (mucmention.tcl),
-# XEP-0463 MUC affiliations versioning (mucaffver.tcl), XEP-0317 hats
+# (roominvite.tcl), XEP-0452 MUC mention notifications (mentionnotice.tcl),
+# XEP-0463 MUC affiliations versioning (affiliationversions.tcl), XEP-0317 hats
 # (hats.tcl) and XEP-0503 spaces (spaces.tcl's ::tacky::spaces). Their wire
 # methods answer the reserved "not implemented" error and send nothing; their
 # builders and parsers read the specifications' own examples (fetched from

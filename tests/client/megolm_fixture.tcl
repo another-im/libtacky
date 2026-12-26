@@ -549,7 +549,7 @@ proc ::mgx::makeEnv {{setup {}} {backend {-transfer host}}} {
         -backend-client {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony \
             -owner ::mgx::owner} \
         -extra-setup [string cat {
-        [c cget -owner] setting set -key matrix_e2e_enabled -value 1
+        [c cget -owner] setting set -key olm_enabled -value 1
         set ::mgx::dir [makeDirectory megolm]
         foreach cl {d e} { file mkdir [file join $::mgx::dir $cl data] [file join $::mgx::dir $cl cache] }
         tacky_client e -host capulet.lit -port 5222 -username juliet -password pass -resource tomb \
@@ -558,7 +558,7 @@ proc ::mgx::makeEnv {{setup {}} {backend {-transfer host}}} {
             -owner ::mgx::owner -data-dir [file join $::mgx::dir d data] -cache-dir [file join $::mgx::dir d cache]
         foreach cl {c e d} {
             $cl conn configure -bound-jid [::mgx::full $cl]
-            $cl matrix OnSetting matrix_e2e_enabled 1
+            $cl matrix OnSetting olm_enabled 1
         }
         foreach {cl contact} [list c $::mgx::ROMEO e $::mgx::ROMEO d $::mgx::JULIET] {
             [$cl store] commit [list [::tacky::core::storage::op_roster_put [$cl account_id] $contact \
@@ -569,7 +569,7 @@ proc ::mgx::makeEnv {{setup {}} {backend {-transfer host}}} {
         } "\n" $setup] -extra-cleanup {
         catch {e destroy}
         catch {d destroy}
-        catch {[c cget -owner] setting set -key matrix_e2e_enabled -value ""}
+        catch {[c cget -owner] setting set -key olm_enabled -value ""}
         removeDirectory megolm
     }
 }

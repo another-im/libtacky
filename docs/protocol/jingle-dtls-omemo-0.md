@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/jingle/dtls-omemo/0` (a disco feature only; no element of this namespace is ever sent). The sealed element itself is `<fingerprint xmlns='http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification'/>`. |
 | **Status** | Implemented. features.md: 🔵 MOSTLY |
 | **Since** | libtacky v1.1.0-beta1 (commit 17ae9a75, not yet in a tag) |
-| **Code** | `tacky/xmpp/modules/jinglefile.tcl` ("Sealed DTLS fingerprints"), `tacky/xmpp/modules/calls.tcl` (`jingle_seal_transport`, `jingle_open_transport`), `tacky/xmpp/modules/omemo.tcl` (`encrypt`, `encrypt_content`, `decryptElement`) |
+| **Code** | `tacky/xmpp/files/direct/datachannel.tcl` (`SealTransport`), `tacky/xmpp/calls/jingleseal.tcl` (`jingle_seal_transport`, `jingle_open_transport`), `tacky/xmpp/encryption/omemo/omemo.tcl` (`encrypt`, `encrypt_content`, `decryptElement`) |
 | **Disco feature** | `https://ns.another.im/jingle/dtls-omemo/0`, added by `jinglefile.tcl:constructor` when `HaveSeal` holds |
 | **Depends on** | XEP-0166, XEP-0176, XEP-0234, XEP-0320, XEP-0343, XEP-0384 (OMEMO 0.3 and OMEMO 2), XEP-0420; the OMEMO-verified DTLS draft calls use; [JET-OMEMO 2](jingle-jet-omemo-2.md) for the profile choice |
 
@@ -42,7 +42,7 @@ xmlns='urn:xmpp:jingle:transports:ice-udp:1'/>` that XEP-0343 wraps, the
 plain `<fingerprint xmlns='urn:xmpp:jingle:apps:dtls:0'/>` is replaced by
 one in the draft's namespace, with the same `hash` and `setup` attributes,
 holding an OMEMO `<encrypted/>` whose plaintext is the fingerprint text
-(`calls.tcl:jingle_seal_transport`):
+(`jingleseal.tcl:jingle_seal_transport`):
 
 ```xml
 <iq type='set' from='juliet@capulet.lit/balcony' to='romeo@montague.lit/garden' id='init1'>
@@ -78,7 +78,7 @@ holding an OMEMO `<encrypted/>` whose plaintext is the fingerprint text
 </iq>
 ```
 
-The `<encrypted/>` is one of two profiles (`jinglefile.tcl:SealTransport`,
+The `<encrypted/>` is one of two profiles (`datachannel.tcl:SealTransport`,
 `SealProfile`):
 
 - **OMEMO 2** (`urn:xmpp:omemo:2`) when this build speaks JET-OMEMO 2
@@ -91,31 +91,31 @@ The `<encrypted/>` is one of two profiles (`jinglefile.tcl:SealTransport`,
 
 The same sealing applies to every Jingle action that carries a data-channel
 transport: `session-initiate`, `session-accept`, and the `transport-replace`
-and `transport-accept` of a data-channel retry (`jinglefile.tcl:OnLocalDescription`
+and `transport-accept` of a data-channel retry (`datachannel.tcl:OnLocalDescription`
 calls `WithSealed` for each).
 
 ## 4. Node and configuration
 
 Not applicable: no PEP node; the feature is read from the peer resource's
-XEP-0115 capabilities (`jinglefile.tcl:PeerFeatures`).
+XEP-0115 capabilities (`peers.tcl:PeerFeatures`).
 
 ## 5. Processing
 
-**Advertising.** `jinglefile.tcl:HaveSeal`: the client has the omemo module
+**Advertising.** `peers.tcl:HaveSeal`: the client has the omemo module
 (not the call tier's client) and the OMEMO native extension is present.
 
-**Whether a session seals** (`jinglefile.tcl:SealWanted`): this build can seal
+**Whether a session seals** (`peers.tcl:SealWanted`): this build can seal
 and the peer's full JID advertises the feature. The chat's OMEMO switch is
 not consulted. A session also seals once a sealed fingerprint has been
 received from the peer (`OpenSealed` sets `seal 1`).
 
-**Sending** (`jinglefile.tcl:WithSealed`): a data-channel transport is sealed
+**Sending** (`datachannel.tcl:WithSealed`): a data-channel transport is sealed
 before it is sent. Keys still being fetched (`TACKY_OMEMO_NOT_READY`) hold it
 up to `SEAL_WAIT_STEPS` (20) steps of `SEAL_WAIT_STEP_MS` (250 ms); any other
 failure, or running out of steps, ends the session `security-error`, and a
 send falls back to upload.
 
-**Receiving** (`jinglefile.tcl:OpenSealed`, over `calls.tcl:jingle_open_transport`),
+**Receiving** (`datachannel.tcl:OpenSealed`, over `jingleseal.tcl:jingle_open_transport`),
 for every ice-udp transport inside a data-channel transport:
 
 1. a transport with both a plain and a sealed fingerprint fails when the

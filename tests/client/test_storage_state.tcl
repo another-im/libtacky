@@ -1,4 +1,4 @@
-# tacky_storage's raw state and Readable (modules/storage.tcl): unlike
+# tacky_storage's raw state and Readable (store/storage.tcl): unlike
 # `status`, which reports a pending encrypt or decrypt, `state` is only ever
 # plaintext, unlocked, locked or, on a store split into two tiers, call --
 # what file.tcl's at-rest encryption gate reads -- and Readable is true

@@ -1,7 +1,7 @@
 # Test-only stand-ins for what the OMEMO 2 work's other halves provide, so
 # omemo.tcl's OMEMO 2 path is tested before they are merged:
 #
-#   Contract A (omemo2-spec.md): the ratchet binding's `-profile v2` forms,
+#   Contract A: the ratchet binding's `-profile v2` forms,
 #       `identity_convert` and `session profile`. Installed only when the
 #       loaded tacky::omemo does not take `-profile v2` (the binding of
 #       feat/omemo2-ratchet does, and then this half does nothing).

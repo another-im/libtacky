@@ -1,12 +1,12 @@
 # The connection, discovery and trust skeletons of 1.1.6 and what became of
-# them: XEP-0390 Entity Capabilities 2.0 (tacky/xmpp/caps2.tcl, spoken by
+# them: XEP-0390 Entity Capabilities 2.0 (tacky/xmpp/discovery/caps2.tcl, spoken by
 # the caps module since 1.2.0), XEP-0509 Initial Authentication Pipelining
-# (tacky/xmpp/session/iap.tcl; spoken since 1.2.0, test_session_iap.tcl),
+# (tacky/xmpp/session/pipelining.tcl; spoken since 1.2.0, test_session_iap.tcl),
 # XEP-0495 Happy Eyeballs (tacky/xmpp/session/eyeballs.tcl; the core races
 # since 1.2.0), XEP-0434 trust messages and XEP-0450 automatic trust
-# management (tacky/xmpp/tm.tcl, atm.tcl; the omemo module speaks them since
+# management (tacky/xmpp/encryption/omemo/trustmessages.tcl, autotrust.tcl; the omemo module speaks them since
 # 1.2.0, test_omemo_atm.tcl) and XEP-0401 account invitations
-# (tacky/xmpp/invite.tcl, `register invite` and `create_account`, live
+# (tacky/xmpp/account/invite.tcl, `register invite` and `create_account`, live
 # since 1.2.0: test_register_invite.tcl). The builders and
 # parsers read the specs' own examples; the session's two knobs are
 # booleans, off by default.

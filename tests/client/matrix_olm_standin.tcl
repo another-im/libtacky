@@ -1,6 +1,6 @@
 # A test-only stand-in for the package tacky::olm (ext/olm over tacky-olm,
-# vodozemac: matrix-e2ee-design.md section 3.1), so tacky/xmpp/matrix.tcl and
-# modules/matrix.tcl run their suites before that binding is merged.
+# vodozemac), so tacky/xmpp/encryption/olm/olm-protocol.tcl and
+# encryption/olm/matrix.tcl run their suites before that binding is merged.
 # Installed only when `package require tacky::olm` finds no binding (or
 # TACKY_OLM_STANDIN=1 asks for it); with the real one it installs nothing,
 # and the suites run on that.

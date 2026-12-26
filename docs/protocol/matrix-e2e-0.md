@@ -52,7 +52,7 @@ The Matrix side is spec.matrix.org v1.19 (the client-server API's
   advertises `https://ns.another.im/matrix-e2e/0#calls` on `G` and its user JIDs; a 1:1
   chat on such a gateway is callable.
 - The device advertises `https://ns.another.im/matrix-e2e/0` in its XEP-0115 caps while
-  the installation setting `matrix_e2e_enabled` is not `0` (unset is on since
+  the installation setting `olm_enabled` is not `0` (unset is on since
   1.3.0; it was off in 1.2) and it has a gateway: one it registered with, or
   one found through its server's disco#items or the roster's transports.
   Until then it sends the gateway nothing and registers no device (since
@@ -239,7 +239,7 @@ there when the event comes. An item naming another device id is answered
 `not-acceptable` + `<not-mine/>`, except a device id this installation
 had before (a `<device-deleted/>` or a reinstall started it over), whose
 items are answered `result` and dropped so that queue drains; with
-`matrix_e2e_enabled` at 0 every item is answered `service-unavailable`.
+`olm_enabled` at 0 every item is answered `service-unavailable`.
 An Olm message from a device whose keys are not here yet stays in the
 device's inbox, and the items after it wait, until its keys are answered.
 
@@ -501,7 +501,7 @@ xmlns='https://ns.another.im/matrix-e2e/0'>` holding one operation:
 
 What the device does:
 
-- **On by default** while `matrix_e2e_enabled` is on, as Element has it. A
+- **On by default** while `olm_enabled` is on, as Element has it. A
   cross-signed device that finds no backup (`item-not-found`) once it has
   read the account's secrets list makes one: a fresh Curve25519 key, the
   version created with `auth_data` signed by the account's master key

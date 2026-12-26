@@ -1,4 +1,4 @@
-# XEP-0392 Consistent Color Generation (modules/color.tcl): the XEP's own
+# XEP-0392 Consistent Color Generation (people/color.tcl): the XEP's own
 # test vectors (v1.0.1, appendix) for the angle and for the HSLuv colour at
 # S=100 L=50, the JID preparation of §6.2, and the module on backend.
 package require tcltest

@@ -1,4 +1,4 @@
-# XEP-0511 Link Metadata (tacky/xmpp/modules/linkmeta.tcl, since 1.1.6):
+# XEP-0511 Link Metadata (tacky/xmpp/messages/linkpreview.tcl, since 1.1.6):
 # the setting `link_previews` (never, sender, always), a preview made by
 # the sender over the public-only path and attached to what it sends
 # (inside an OMEMO 2 envelope, never beside a ciphertext), a send that
@@ -299,7 +299,7 @@ test linkmeta-a-preview-kept-with-a-line-goes-only-with-its-link \
         set row [lindex [$::_client message messagestore rows bob@example.com] end]
         lmap b {"look https://ex.example/r" "never mind"} {
             dict set row body $b
-            llength [lmap n [dict get [$::_client message RowParts bob@example.com $row $row ""] extra] {
+            llength [lmap n [dict get [$::_client message compose row bob@example.com $row $row ""] extra] {
                 if {[dict get $n tag] ne "Description"} continue
                 set n
             }]

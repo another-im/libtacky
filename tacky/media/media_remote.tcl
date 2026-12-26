@@ -69,7 +69,7 @@
 #                          audioLevel), four a second at most
 #
 # The candidate channel (since 1.5.0). A pc created with `-candidate-channel
-# 1` is of a call with a Delta Chat app (chatmailcall.tcl), whose offer and
+# 1` is of a call with a Delta Chat app (deltachatcall.tcl), whose offer and
 # answer travel whole in two mails and are never renegotiated; <MediaOpen>
 # then carries `-candidate_channel 1`, and the page, before its offer or
 # answer, creates two negotiated data channels on the pc beside the media,

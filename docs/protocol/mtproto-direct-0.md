@@ -10,5 +10,5 @@ tests/integration/test_mtproto_direct.tcl) are kept by the tag
 `park/mls-1.4`. Until it comes back a device neither advertises the
 namespace nor answers its iqs, and a chat of it in a store loads `ended`,
 reason `parked`, its history kept. The end-to-end engine it ran
-(`tacky/xmpp/mtproto.tcl`, tacky-mtproto) is the gateway mode's,
+(`tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl`, tacky-mtproto) is the gateway mode's,
 [mtproto-1.md](mtproto-1.md), and stays tested there.

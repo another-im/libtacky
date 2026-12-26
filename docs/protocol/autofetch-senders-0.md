@@ -16,7 +16,7 @@
 | **Namespace** | `https://ns.another.im/autofetch-senders/0` (node and payload) |
 | **Status** | Superseded since 1.4.0 by the sync store's verified tier ([sync-0.md](sync-0.md) §7.4); read once per device for the move, never written |
 | **Since** | libtacky v1.3.0-beta6 |
-| **Code** | `tacky/xmpp/modules/file.tcl` (`trust_sender`, `untrust_sender`, `trusted_senders`, `SenderTrusted`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
+| **Code** | `tacky/xmpp/files/trustedsenders.tcl` (`trust_sender`, `untrust_sender`, `trusted_senders`, `SenderTrusted`), `tacky/xmpp/devices/seal.tcl` (`tacky_pte_list`) |
 | **Disco feature** | `https://ns.another.im/autofetch-senders/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0421, XEP-0477, [sealed-1.md](sealed-1.md) |
 
@@ -48,7 +48,7 @@ senders, never servers: the auto-download hosts list
 ## 3. Wire format
 
 The plaintext (the payload sealed into the item), built by
-`tacky/xmpp/modules/file.tcl:SendersItem`:
+`tacky/xmpp/files/file.tcl:SendersItem`:
 
 ```xml
 <senders xmlns='https://ns.another.im/autofetch-senders/0'>
@@ -78,12 +78,12 @@ As [chatpins-0.md](chatpins-0.md) section 4, on node
 
 ## 5. Processing
 
-Until 1.3.10 declared by `tacky/xmpp/modules/file.tcl` as `pte_seal sync
+Until 1.3.10 declared by `tacky/xmpp/files/file.tcl` as `pte_seal sync
 autofetch-senders` with `-signer verified`, `-stamp sendersTs`, `-snapshot
 SendersItem`, `-apply ApplySendersItem`, `-lazy UsesSenders` (the node was
 read at `<Ready>` only once the account had a list; another device's list
 came as the node's PEP notification), no `-merge`. Since 1.4.0 it is a
-`-legacy 1` list (`file.tcl:SendersLegacy`), read only at the move's
+`-legacy 1` list (`trustedsenders.tcl:SendersLegacy`), read only at the move's
 `want` with the same `-signer`, `-stamp` and `-apply`; the writer below is
 1.3.10's.
 
@@ -94,7 +94,7 @@ Writer:
 - `trust_sender`/`untrust_sender` stamp the list past both the clock and the
   stamp it had, then publish. One that changes nothing publishes nothing.
 
-Reader (`tacky_pte_list Apply`, then `file.tcl:ApplySendersItem`):
+Reader (`tacky_pte_list Apply`, then `trustedsenders.tcl:ApplySendersItem`):
 
 1. The item is opened as [sealed-1.md](sealed-1.md) says, signed by this
    device or another of ours the user verified; otherwise it is refused,
@@ -110,7 +110,7 @@ Reader (`tacky_pte_list Apply`, then `file.tcl:ApplySendersItem`):
 ## 6. Business rules
 
 - A trusted sender counts as a contact for `attachment_autofetch` and
-  `attachment_autofetch_stickers` (`file.tcl:AdmitsSender`): it follows the
+  `attachment_autofetch_stickers` (`autofetch.tcl:AdmitsSender`): it follows the
   same policy (`never` refuses them too) and the same host and size rules.
 - A `jid` entry counts wherever that person is the sender: a one-to-one
   chat, or a room whose message the room shows to be theirs (by the

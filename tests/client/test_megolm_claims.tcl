@@ -475,7 +475,7 @@ test claims-a-headline-goes-through-the-whole-client \
         # The client's filling over too, not the server's fifty items alone:
         # its last round counts the pool once more, and a key taken before
         # that is made up for by a new one, as it should be.
-        set filling [lindex [c matrix info vars PoolFilling] 0]
+        set filling [lindex [c.matrix.pool info vars PoolFilling] 0]
         ::chaos::until {[llength [::mgx::pool juliet@localhost]] == 50 && ![set $filling]} 20000
         set ids [::mgx::pool juliet@localhost]
         set id [lindex $ids 0]

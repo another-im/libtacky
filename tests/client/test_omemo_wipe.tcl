@@ -619,7 +619,7 @@ test omemo-retired-stays-off {a retired device is not put back by its list's +no
         lappend out [::test::omwipe::here] [::test::omwipe::served legacy]
         c resumed
         ::test::omwipe::settle
-        c omemo FlushPublishBundle
+        c.omemo.publishing FlushPublishBundle
         c omemo set_device_label -label other
         ::test::omwipe::settle
         lappend out [::test::omwipe::here]
@@ -864,3 +864,72 @@ test omemo-retire-refused-the-second-time-is-said {a list written back that the 
         ::test::omwipe::tripAll
         list [string map [list $own OWN] [::test::omwipe::rows $::got]] [dict get $::got ok] [c omemo listed_device_id]
     } -match glob -result {{{OWN legacy forbidden removed} {OWN v2 removed removed}} 0 *}
+
+# ---- what a server's odd answers do to a wipe and a retire (2026-12-25) ----------------
+
+test omemo-retire-lists-that-keep-changing-change-nothing {our lists written by another device at every read end the retire after RETIRE_ROUNDS with nothing published or removed} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        srv clear_publishes
+        unset -nocomplain ::got ::err
+        c omemo retire -command {set ::got} -onerror {set ::err}
+        set node [::test::omwipe::dnode legacy]
+        for {set i 0} {$i < 10 && ![info exists ::err] && ![info exists ::got]} {incr i} {
+            # Another device's list, before the read is answered.
+            c feed [j message -from $::test::omwipe::JBARE { j event -ns $::test::omwipe::NS_EVENT {
+                j items -node $node { j item -id current {
+                    j #as-is [::xmpp::client::omemo::deviceListToNode legacy [list $own 111 [expr {1000 + $i}]]]
+                } } } }]
+            srv answer c $::test::omwipe::JBARE
+        }
+        list $::err [srv publishes] [srv removals] $i
+    } -result [list "our device lists keep changing" {} {} $::xmpp::client::omemo::RETIRE_ROUNDS]
+
+test omemo-retire-an-item-with-no-list-changes-nothing {a list node whose item holds no list is no empty list: the retire ends with nothing written, or our other devices would go off it} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        srv put $::test::omwipe::JBARE [::test::omwipe::dnode v2] current [j other -ns x:y]
+        srv clear_publishes
+        list [::test::omwipe::call retire] [srv publishes] [srv removals]
+    } -result {{error {our v2 device list could not be read: its item holds no list}} {} {}}
+
+test omemo-retire-bundle-refused-is-said {a server that refuses the bundle's removal says so in the row, the lists being without this device} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        srv refuse [::test::omwipe::bnode legacy $own] forbidden
+        set r [::test::omwipe::call retire]
+        list [string map [list $own OWN] [::test::omwipe::rows $r]] [dict get $r ok] \
+            [::test::omwipe::served legacy] [::test::omwipe::served v2]
+    } -result {{{OWN legacy removed forbidden} {OWN v2 removed removed}} 0 111 {111 222}}
+
+test omemo-own-devices-no-nodes-at-all {an account whose nodes are all gone still lists this device alone; a bundles node that cannot be read, or one 0.3 bundle that cannot, fails the listing} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        set own [c omemo device_id]
+        srv refuse_read [::test::omwipe::bnode v2 0] forbidden
+        set v2 [::test::omwipe::call own_devices]
+        srv accept [::test::omwipe::bnode v2 0]
+        srv refuse_read [::test::omwipe::bnode legacy 111] forbidden
+        set legacy [::test::omwipe::call own_devices]
+        srv accept [::test::omwipe::bnode legacy 111]
+        foreach n [list [::test::omwipe::dnode legacy] [::test::omwipe::dnode v2] [::test::omwipe::bnode v2 0] \
+                [::test::omwipe::bnode legacy 111] [::test::omwipe::bnode legacy 333] [::test::omwipe::bnode legacy $own]] {
+            srv drop $::test::omwipe::JBARE $n
+        }
+        list $v2 $legacy [string map [list $own OWN] [::test::omwipe::listing]]
+    } -result {{error {our OMEMO 2 bundles could not be read: forbidden}} {error {our legacy bundle of 111 could not be read: forbidden}} {{OWN 1 {} {} {}}}}
+
+test omemo-wipe-unreadable-publications-wipe-nothing {a wipe whose publications cannot be read is refused with nothing written, and the next one is taken; one with nothing to wipe is answered ok} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        srv refuse_read [::test::omwipe::dnode v2] forbidden
+        srv clear_publishes
+        set r [::test::omwipe::call wipe_own_devices]
+        set wrote [list [srv publishes] [srv removals]]
+        srv accept [::test::omwipe::dnode v2]
+        set again [dict get [::test::omwipe::call wipe_own_devices] ok]
+        set none [::test::omwipe::call wipe_own_devices]
+        list $r $wrote $again [dict get $none ok] [dict get $none results]
+    } -result {{error {our v2 device list could not be read: forbidden}} {{} {}} 1 1 {}}

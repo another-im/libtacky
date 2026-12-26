@@ -16,7 +16,7 @@ libolm's PkEncryption) with the spec's base58 recovery key.
 Nothing of Matrix above the ratchets is here: the JSON (canonical, signed,
 checked), the device lists, who gets a room key, the to-device envelopes and
 their five checks, rotation, trust and the store are the caller's. In
-libtacky that is `tacky/xmpp/matrix.tcl` and its module, over the Tcl binding
+libtacky that is `tacky/xmpp/encryption/olm/olm-protocol.tcl` and its module, over the Tcl binding
 `ext/olm` (the package `tacky::olm`). The crate is a sibling of tacky-omemo
 and not part of it: tacky-omemo is the OMEMO ratchet over tacky-crypto alone,
 and vodozemac brings serde, prost and its own RustCrypto stack, which OMEMO
@@ -52,8 +52,7 @@ tier's key), as tacky-omemo's `to_bytes` are. The header says which calls
 change a handle and so when to persist it; after `session_inbound` the
 account and the new session go to disk in one transaction.
 
-The ABI is the design's (`matrix-e2ee-design.md` at the workspace, section
-3.1) with one addition its section 3.2 asked for: `tacky_olm_keypair_*`, an
+The ABI is the first design's with one addition: `tacky_olm_keypair_*`, an
 Ed25519 keypair from a 32-byte seed for the cross-signing keys, which belong
 to no device's account.
 

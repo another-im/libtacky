@@ -206,7 +206,7 @@ endif()
 # program over the compiler's own standard library -- the header needs nothing
 # of libwebrtc, and an executable could not link the archive's private libc++
 # anyway -- so it runs here as a ctest wherever the library is built natively
-# (`ctest --test-dir <build>`; platforms/webrtc.mk test-linux). Not when
+# (`ctest --test-dir <build>`; webrtc.mk test-webrtc). Not when
 # cross-compiling: an arm64 Android executable has nowhere to run.
 if(NOT WEBRTC_ANDROID_NDK)
     enable_testing()

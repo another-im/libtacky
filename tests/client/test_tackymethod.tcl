@@ -1,4 +1,4 @@
-# tackymethod (tacky/xmpp/client/client.tcl): how a method's answer and its error reach
+# tackymethod (tacky/xmpp/client/installation.tcl): how a method's answer and its error reach
 # the caller. A body may fail with `error` or with `return -code error`; the
 # second is caught as a return carrying -code 1, and both must take the
 # error's way -- -onerror, or the error itself when the call has no

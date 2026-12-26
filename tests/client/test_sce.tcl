@@ -1,4 +1,4 @@
-# ::tacky::xmpp::sce (tacky/xmpp/sce.tcl): the XEP-0420 envelope OMEMO 2
+# ::tacky::xmpp::sce (tacky/xmpp/base/sce.tcl): the XEP-0420 envelope OMEMO 2
 # encrypts -- wrap, serialize, parse, unwrap -- against the package alone,
 # no client: round trips, every refusal, hostile input, and the vectors of a
 # second implementation (fixtures/sce: Python's ElementTree and slixmpp's

@@ -58,7 +58,7 @@ set sealed_common [tacky_env -mock conn -account $acc -extra-setup {
             }
             nothing {
                 if {$peek} { return [$self SynthesisePlain $msgNode "" "" legacy {} crypto 1] }
-                return [$self SynthesiseBodyless $msgNode legacy]
+                return [$reader SynthesiseBodyless $msgNode legacy]
             }
         }
         error "unknown payload $what"
@@ -529,6 +529,33 @@ test sealed-search-counts-what-cannot-be-read \
         set run [$::_client message messagestore runOf alice@example.com [ParseTimestamp 2024-01-01T00:00:00Z]]
         list $hits [sealed_row s1] [expr {$run eq "" ? "" : [dict get $run run crypto]}]
     } -result {{} gone 1}
+
+test sealed-search-that-opens-what-a-run-counted-tells-the-run-gone \
+    {a message counted as unreadable, its sender not known then, is opened by a remote search: it is a hit, and the row that counted it alone is told as <Removed>} \
+    {*}$sealed_common -body {
+        sealed_anchor
+        sealed_searchable
+        set at [ParseTimestamp 2024-01-01T00:00:00Z]
+        $::_client message messagestore absorbUnreadable alice@example.com [dict create timestamp $at \
+            chat_jid alice@example.com from_jid alice@example.com server_id s1 origin_id "" body ""] unknown_sender
+        set ::_events {}
+        list [sealed_search {{s1 2024-01-01T00:00:00Z plain}}] \
+            [lsearch -all -inline -index 0 $::_events <Removed>]
+    } -result [list {{{} {opened text}}} [list [list <Removed> 1704067200000000 {} {}]]]
+
+test sealed-page-that-opens-what-a-run-counted-tells-the-run-gone \
+    {a message counted as unreadable, its sender not known then, is opened by a page paged back: it is on the page, and the row that counted it alone is told as <Removed>} \
+    {*}$sealed_common -body {
+        set at [ParseTimestamp 2024-01-01T00:00:00Z]
+        $::_client message messagestore absorbUnreadable alice@example.com [dict create timestamp $at \
+            chat_jid alice@example.com from_jid alice@example.com server_id s1 origin_id "" body ""] unknown_sender
+        $::_client message messagestore hole add alice@example.com older [ParseTimestamp 2024-01-01T01:00:00Z]
+        set ::_events {}
+        $::_client message history -chat alice@example.com -before [ParseTimestamp 2024-01-01T01:00:00Z] \
+            -command {apply {{rows} { set ::_page [lmap m $rows { dict get $m content body }] }}}
+        sealed_answer {{s1 2024-01-01T00:00:00Z plain}} true
+        list $::_page [lsearch -all -inline -index 0 $::_events <Removed>]
+    } -result [list {{opened text}} [list [list <Removed> 1704067200000000 {} {}]]]
 
 test sealed-a-page-that-opens-a-row-spans-it \
     {a page paged back to brings the archive's copy of a sealed row and opens it: the page reaches to that row, so the hole a search left above it goes and the page is answered with it, no further one asked} \

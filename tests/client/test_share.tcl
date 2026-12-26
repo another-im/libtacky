@@ -1,4 +1,4 @@
-# ::tacky::xmpp::share::* (tacky/xmpp/share.tcl): the files a message shares,
+# ::tacky::xmpp::share::* (tacky/xmpp/files/share.tcl): the files a message shares,
 # read and written with no client; what is read is a stranger's.
 package require tcltest
 namespace import ::tcltest::*

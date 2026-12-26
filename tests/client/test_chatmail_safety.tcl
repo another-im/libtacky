@@ -1,4 +1,4 @@
-# What the Delta Chat module (tacky/xmpp/modules/chatmail.tcl) must never
+# What the Delta Chat module (tacky/xmpp/networks/deltachat/deltachat.tcl) must never
 # do, and what it must survive: nothing of it while the account has it off;
 # nothing in the clear into a chat that was encrypted; SecureJoin steps
 # forged, replayed or late; a contact's changed key; a mail that cannot be
@@ -804,6 +804,7 @@ test chatmail-a-ciphertext-that-did-not-come-is-asked-again {
     a live mail by url whose server refuses it is a placeholder, and reads as a message after the next sign-in; one the server no longer has stays the notice and is not asked again
 } {*}$::mf::common -body {
     ::cs::hello
+    set had [lmap r [::cs::rows c [::cs::bob]] { dict get $r id }]
     set u1 https://upload.example.org/get/71/a.pgp
     set u2 https://upload.example.org/get/72/b.pgp
     set ::mf::Status($u1) 403
@@ -811,7 +812,15 @@ test chatmail-a-ciphertext-that-did-not-come-is-asked-again {
     set ct $::cs::Ct
     ::cs::feed c $s1
     ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text "gone"] [e ox secret] -url $u2]
-    set first [lmap r [lrange [::cs::rows c [::cs::bob]] end-1 end] { dict get $r unreadable }]
+    # The two mails' rows by their ids, not by their place: one that opens
+    # moves to the Date its sender signed, a whole second, which may be the
+    # one our own message was sent in (message.tcl CarrierAt).
+    set ids {}
+    set first [lmap r [::cs::rows c [::cs::bob]] {
+        if {[dict get $r id] in $had} continue
+        lappend ids [dict get $r id]
+        dict get $r unreadable
+    }]
     unset ::mf::Status($u1)
     set ::mf::Blobs($u1) $ct
     set ::_emitted {}
@@ -819,7 +828,10 @@ test chatmail-a-ciphertext-that-did-not-come-is-asked-again {
     c chatmail OnReady
     ::mf::pump
     set asked [lmap e [::mf::events file <Transfer>] { file tail [dict get $e -url] }]
-    list $first $asked [lmap r [lrange [::cs::rows c [::cs::bob]] end-1 end] { list [dict get $r body] [dict get $r encryption] }]
+    list $first $asked [lmap id $ids {
+        foreach r [::cs::rows c [::cs::bob]] { if {[dict get $r id] eq $id} break }
+        list [dict get $r body] [dict get $r encryption]
+    }]
 } -result {{waiting {}} a.pgp {{late openpgp} {{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0}}}
 
 test chatmail-a-live-mail-on-its-way-survives-the-process {

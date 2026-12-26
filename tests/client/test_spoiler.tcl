@@ -1,5 +1,5 @@
 # XEP-0382 spoiler messages, whole messages: the sends' -spoiler and
-# -spoiler_hint (message.tcl SpoilerArgs, BuildMessageStanza's `spoiler`),
+# -spoiler_hint (spoilers.tcl SpoilerArgs, message.tcl BuildMessageStanza's `spoiler`),
 # what a received <spoiler/> makes of a row (ParseSpoiler, live, carbons,
 # the archive, corrections), its alert (notify.tcl SpoilerPreview) and the
 # disco feature. The OMEMO placements are test_omemo_client.tcl's. At the

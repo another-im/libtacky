@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/push/register/0` (a XEP-0050 command node and a disco#info feature) |
 | **Status** | Implemented (the client side: `push set_public_target`; the App Server is apushd) |
 | **Since** | v1.2.17 |
-| **Code** | `tacky/xmpp/modules/push.tcl` (`set_public_target`, `OnPublicRegistered`) |
+| **Code** | `tacky/xmpp/notify/push.tcl` (`set_public_target`, `OnPublicRegistered`) |
 | **Disco feature** | `https://ns.another.im/push/register/0` on the App Server (push.another.im) |
 | **Depends on** | XEP-0357 (§5 `secret` in publish-options), XEP-0050, XEP-0004 |
 

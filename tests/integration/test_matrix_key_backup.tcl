@@ -362,7 +362,7 @@ namespace eval ::test::mxb_int {
         variable Installs
         if {[incr Installs] == 1} { ::mg::purge $ROMEO }
         server_tacky
-        tacky setting set -key matrix_e2e_enabled -value 1
+        tacky setting set -key olm_enabled -value 1
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account enable -acc $ROMEO
         wait_events {
@@ -376,12 +376,12 @@ namespace eval ::test::mxb_int {
                 error "the gateway never approved the subscription"
             }
         }
-        $acc matrix Disco [gw]
+        ::tacky::disco::ask $acc [gw] [list $acc matrixgateway OnDisco [gw]]
         if {[until { $acc matrix IsMatrix [bobJid] } 1] ne 1} { error "the gateway is not seen as Matrix" }
         # The account's gateway chosen: not before the services walk is
         # over (matrix ChooseGateway), which can be after bob's first
         # message is in; backup_restore before it is NOT_READY.
-        if {[until { expr {[$acc matrix OwnGateway] ne ""} } 1] ne 1} { error "the device never chose its gateway" }
+        if {[until { expr {[$acc matrixgateway OwnGateway] ne ""} } 1] ne 1} { error "the device never chose its gateway" }
         if {[until { expr {[dict get [$acc matrix own_keys] device_id] ne ""} } 1] ne 1} {
             error "the device never had its keys"
         }
@@ -413,7 +413,7 @@ namespace eval ::test::mxb_int {
                 }
             }
         }
-        catch {tacky setting set -key matrix_e2e_enabled -value ""}
+        catch {tacky setting set -key olm_enabled -value ""}
         uninstall
     }
 

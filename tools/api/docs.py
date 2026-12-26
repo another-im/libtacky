@@ -172,6 +172,20 @@ def _guides():
     return out
 
 
+# Where a module's doc describes its settings one after another: a sentence
+# that opens with the key (or two), its values in brackets.
+_SETTING = re.compile(r'(?<=[.):]) (?=`\w+`(?: and `\w+`)?,? \()')
+
+
+def _doc_lines(mod):
+    """A module's doc: the paragraph as it is, but one bullet per setting
+    where it has settings."""
+    if not mod.get('settings'):
+        return [_escape(mod['doc'])]
+    first, *rest = _SETTING.split(mod['doc'])
+    return [_escape(first), ''] + ['- ' + _escape(p) for p in rest] if rest else [_escape(first)]
+
+
 def generate(schema):
     mods = schema['modules']
     types = schema.get('types', {})
@@ -237,7 +251,7 @@ def generate(schema):
         mod = mods[mname]
         w('## %s' % mname)
         w('')
-        w(_escape(mod['doc']))
+        L.extend(_doc_lines(mod))
         w('')
         meths = sorted(mod.get('methods', {}).items())
         public = [(n, m) for n, m in meths if not m.get('internal')]
@@ -318,7 +332,7 @@ def generate(schema):
         w('# Guides')
         w('')
         for _, body in guides:
-            w(body)
+            w(body.replace('](../', '](docs/'))  # HANDBOOK.md is at the root
             w('')
     L.extend(tclref.render(_escape))
     for title, name in PARTS:

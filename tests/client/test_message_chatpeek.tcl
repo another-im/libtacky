@@ -1,4 +1,4 @@
-# The active chats' peek (message.tcl StartChatPeeks, libtacky#82): a new
+# The active chats' peek (chatpeek.tcl StartChatPeeks, libtacky#82): a new
 # account's first walk stops at its page cap, every archived item counting,
 # so a busy chat with its markers took the whole of it and a contact whose
 # newest message lay below got no row. Each chat known by other means (the
@@ -455,7 +455,7 @@ test chatpeek-a-timeout-leaves-the-pass-to-run-again \
 # ---- the chats another device of ours told (history/0) ----------------------
 
 test chatpeek-known-chats-of-another-device-are-asked \
-    {the chats another device of ours told (history.tcl, <chats all='true'/>) that lie inside the window and hold no row are asked like the roster's, strangers to the roster and the read points among them; an older one, a room and one with rows are not; such a pass alone does not mark the store done} \
+    {the chats another device of ours told (devicehistory.tcl, <chats all='true'/>) that lie inside the window and hold no row are asked like the roster's, strangers to the roster and the read points among them; an older one, a room and one with rows are not; such a pass alone does not mark the store done} \
     {*}$cp_common -body {
         cp_on
         cp_ready

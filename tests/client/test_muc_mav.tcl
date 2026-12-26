@@ -1,5 +1,5 @@
 # XEP-0463 MUC Affiliations Versioning (since 1.2.0, muc.tcl's Mav* over
-# mucaffver.tcl): a room that advertised urn:xmpp:muc:affiliations:1 is
+# affiliationversions.tcl): a room that advertised urn:xmpp:muc:affiliations:1 is
 # joined with <mav/> (a bootstrap, or since the version kept), its answer
 # laid over the kept list, the version confirmed by its self-presence and
 # moved on by each stamped change; `members` answers from a confirmed list.

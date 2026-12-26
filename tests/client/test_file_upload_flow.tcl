@@ -364,6 +364,28 @@ test file-upload-that-stalls-fails-and-stops-the-put \
         }
     } -result {{failed timeout} 1 1}
 
+test file-upload-the-watch-does-not-read-the-time-of-day \
+    {the wall clock set an hour on under a PUT that moves does not stop it, and set two hours back does not keep one that stands still} \
+    {*}$upf_env -body {
+        upf_short_watch {
+            upf_upload [upf_file pic.png 2048]
+            upf_serve_disco
+            upf_serve_slot
+            set tok [dict get [lindex [upf_events <Transfer>] 0] -id]
+            tacky file transfer_progress -id $tok -received 200 -total 2048
+            tacky::clock shift 3600000
+            set out {}
+            for {set i 2} {$i <= 5} {incr i} {
+                upf_wait 30
+                tacky file transfer_progress -id $tok -received [expr {$i * 200}] -total 2048
+                lappend out [lindex [upf_last] 0]
+            }
+            tacky::clock shift -7200000
+            upf_wait 200
+            list $out [upf_last] [llength [upf_events <TransferCancel>]]
+        }
+    } -result {{active active active active} {failed timeout} 1}
+
 # -- the transfer id and the redirect rule (the audit of 2026-10-08) -----------
 
 # S5: the completion callback is where an album starts its next file under the
@@ -837,6 +859,33 @@ test file-upload-gateway-put-failure-then-own-failure-fails \
         tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] end] -id] -status 500 -error ""
         list [xsearch $req request -get @size] [llength [upf_events <Transfer>]] [upf_last] $::upf_res
     } -result {2048 2 {failed {PUT status=ok code=500}} {}}
+
+test file-upload-a-backend-that-throws-at-the-put \
+    {a transfer backend that raises at the PUT fails the upload with its words, its timer gone; at a gateway's slot the file goes to the account's own service first} \
+    {*}$upf_env -body {
+        set out {}
+        mock_rename ::tacky_file_transfers Transfer Transfer.real
+        mock_proc ::tacky_file_transfers Transfer {args} {
+            if {[lindex $args 0] ne "request"} return
+            lappend ::upf_puts [dict get [lrange $args 1 end] -url]
+            error "no such backend"
+        }
+        try {
+            set ::upf_puts {}
+            upf_gw_roster
+            upf_upload [upf_file pic.png 2048] -peer $UPF_GWUSER
+            upf_gw_info
+            upf_gw_slot
+            lappend out $::upf_puts [lindex [upf_last] 0]
+            upf_serve_disco
+            upf_serve_slot
+            lappend out [lindex $::upf_puts end] [upf_last] $::upf_res [$::_client file live_count]
+        } finally {
+            mock_rename ::tacky_file_transfers Transfer {}
+            mock_rename ::tacky_file_transfers Transfer.real Transfer
+        }
+        set out
+    } -result [list [list $UPF_GWPUT] active $UPF_PUT {failed {PUT: no such backend}} {} 0]
 
 # A1-L17 of the tackygram 0.5 audit: a gateway's slot on a host of neither
 # the gateway (its domain, the one above it) nor the server: the PUT is
@@ -1521,7 +1570,7 @@ test file-upload-data-that-cannot-be-staged-fails-and-leaves-nothing \
             file delete -force [file join $dir upload]
         }
         list [lindex [upf_last] 0] [lindex $::upf_res 0] [string match "data not staged:*" [lindex $::upf_res 1]] \
-            [info exists ::tacky_file::Transfers(7705)] [llength [array names [$::_client.file info vars Transfers]]] \
+            [info exists ::tacky_file_transfers::Transfers(7705)] [llength [array names [$::_client.file.transfers info vars Transfers]]] \
             [llength [lmap w [$::_client conn get_written] { if {[dict get $w tag] ne "iq"} continue; set w }]]
     } -result {failed error 1 0 0 0}
 

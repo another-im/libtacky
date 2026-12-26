@@ -143,6 +143,29 @@ test chatunread-mark-sets-the-flag-not-the-count {mark_unread -on 1 sets the row
             [chatunread_flag bob@example.com] $::chatunread_events [expr {[chatunread_ts] eq $ts}]
     } -result {0 1 0 0 {alice@example.com 1} 1}
 
+test chatunread-a-thread-read-tells-the-row {a thread read past the unread of another tells the chat's row its new count, though the chat's read point stands, and takes the mark away; the same read again, with no mark, tells nothing} \
+    {*}$chatunread_env -body {
+        chatunread_roster alice@example.com
+        $::_client message messagestore store [lmap {ts thread} {1000000 B 2000000 A} {
+            dict create chat_jid alice@example.com timestamp $ts from_jid alice@example.com/phone \
+                body hello server_id s$ts own_id "" raw_xml "" server_status "" thread $thread
+        }]
+        update
+        set id [row_id_of $::_client alice@example.com 2000000]
+        set out [dict get [chatunread_row alice@example.com] unread]
+        # Unmarked first: the row is told for its count alone.
+        set ::chatunread_events {}
+        $::_client message mark_own_read -chat alice@example.com -thread A -id $id
+        lappend out $::chatunread_events [dict get [chatunread_row alice@example.com] unread]
+        $::_client chatlist mark_unread -jid alice@example.com -on 1
+        set ::chatunread_events {}
+        foreach _ {1 2} {
+            $::_client message mark_own_read -chat alice@example.com -thread A -id $id
+            lappend out $::chatunread_events
+        }
+        lappend out [chatunread_flag alice@example.com]
+    } -result {2 {alice@example.com 0} 1 {alice@example.com 0} {alice@example.com 0} 0}
+
 test chatunread-mark-needs-a-row-and-on {marking a chat with no row fails as a pin does, and so does a call without -on; unmarking a chat with no row is no error} \
     {*}$chatunread_env -body {
         list [catch {$::_client chatlist mark_unread -jid ghost@example.com -on 1} e1] $e1 \

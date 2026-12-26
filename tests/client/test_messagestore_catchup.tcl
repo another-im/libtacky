@@ -260,23 +260,6 @@ test messagestore-catchup-sealed-rows \
             [dict get [lindex [store sealedRows alice@example.com] 0] raw_xml]
     } -result {9000 {{bob@example.com b8} {alice@example.com s9}} {<message id='s9'><encrypted/></message>}}
 
-test messagestore-catchup-sealed-classify \
-    {sealedClassify settles a placeholder as one this device cannot read} \
-    {*}$mc_common \
-    -body {
-        store store [list [mc_sealed 9000 s9] [mc_sealed 9500 s95]]
-        list [store sealedClassify alice@example.com 9000 not_for_us "not for this device"] \
-            [store sealedClassify alice@example.com 9000 crypto] \
-            [store sealedClassify alice@example.com 9500 crypto] \
-            [dict get [store rowAt alice@example.com 9000] unreadable] \
-            [dict get [store rowAt alice@example.com 9000] body] \
-            [dict get [store rowAt alice@example.com 9500] body] \
-            [store sealedRows] \
-            [catch {store sealedClassify alice@example.com 9000 bogus}]
-    } -result {9000 {} 9500 not_for_us {not for this device} {} {} 1}
-
-cleanupTests
-
 test messagestore-catchup-older-row-goes-under-the-row-at-its-stamp \
     {a row stored with before_stored (older than the row at its stamp, the caller's archive order) goes under it, a millisecond's room below it kept for others of that stamp; without the word it is bumped above, as a newer one} \
     {*}$mc_common -body {
@@ -345,3 +328,5 @@ test messagestore-catchup-older-rows-at-one-stamp-from-afar \
             list [dict get $m content body] [dict get $m timestamp]
         }
     } -result {{long-ago 100000} {walk1 499000} {walk2 499001} {peek 500000}}
+
+cleanupTests

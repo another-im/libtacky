@@ -33,7 +33,7 @@ proc ::same::pick {l} { lindex $l [rnd [llength $l]] }
 proc ::same::call {args} {
     variable Answers
     variable Errors
-    if {[catch {::same_ms {*}$args} r]} {
+    if {[catch {::same_ms {*}[lindex $args 0] {*}[lrange $args 1 end]} r]} {
         lappend Errors "[lrange $args 0 1]: $r"
         set r "error"
     }
@@ -382,7 +382,6 @@ proc ::same::scene {} {
     call matrixHandled $c [at 13]
     call matrixHide $c [at 14]
     call matrixRemarked $c [at 15] fp15
-    call sealedClassify $c [at 16] crypto "cannot be read"
     call setInvite $c [at 17] {kind room room q@muc.example folded 1}
     call foldCaption $c [at 18] [at 1]
     call reconcile $room rs1 rw1 "" [at 1] occ-me 0 1
@@ -561,7 +560,7 @@ proc ::same::run {seed steps {keep 1}} {
 # table's rows, to compare with the same of the code before.
 foreach {seed keep want} {
     1 1 {
-        chat_message        {332 ea75749bde245c07}
+        chat_message        {332 3bb09d772d484686}
         message_reaction    {52 bdfe24004f5488cf}
         message_patch       {13 47ecc9a73caa87ab}
         message_alias       {33 7c016e4da09e1b55}
@@ -574,10 +573,10 @@ foreach {seed keep want} {
         chat_reader         {11 9fe97c55e5fda975}
         chat_unreadable_msg {33 63153d1180c261b4}
         module_state        {20 87aef6adac53844f}
-        answers             7564c4c2afe7024b
+        answers             2e90f5def1e10fc4
     }
     20261225 1 {
-        chat_message        {351 253198a397bd36dc}
+        chat_message        {351 f474b73fa9a75093}
         message_reaction    {43 137d46ed978c720a}
         message_patch       {13 b7bf97fdc0e54bf6}
         message_alias       {46 aa529c98732224e7}
@@ -590,7 +589,7 @@ foreach {seed keep want} {
         chat_reader         {8 8e9dee63a6d13617}
         chat_unreadable_msg {33 dc6ac1be91ca81f8}
         module_state        {15 4431f7d376117186}
-        answers             f5e52da08edb70fa
+        answers             9a8963ce1dd90b6b
     }
     77 0 {
         chat_message        {359 91de6b617414d1ce}
@@ -719,8 +718,8 @@ test store-tally-of-a-chat-never-read-is-counted-once {in a chat with many unrea
     ::same_ms store [lmap k [lseq 1 150] { msg busy@x $k }]
     ::same_ms store [list [msg calm@x 1]]
     set ::counted 0
-    oo::objdefine ::same_ms method CountUnread {chat} { incr ::counted; next $chat }
-    oo::objdefine ::same_ms export CountUnread
+    oo::objdefine ::same_ms.unread method CountUnread {chat} { incr ::counted; next $chat }
+    oo::objdefine ::same_ms.unread export CountUnread
     set out {}
     foreach chat {busy@x calm@x} {
         set ::counted 0
@@ -797,9 +796,8 @@ proc ::same::pages {} {
             [list get after $chat $ts 20] [list get around $chat $ts 30] [list get latest $chat 30 -thread t1] \
             [list get latest $chat 30 -thread ""] [list get ids $chat $stamps] [list mediaRows $chat "" 30]] {
         set name [lindex $ask 0]
-        if {$name eq "get"} { set ask [lreplace $ask 0 1 [lrange $ask 0 1]] }
         set page [::same_ms {*}$ask]
-        if {[lindex $ask 0] ni {"get ids" mediaRows}} { set page [dict get $page messages] }
+        if {$name eq "get" && [lindex $ask 1] ne "ids"} { set page [dict get $page messages] }
         foreach m $page {
             foreach k {caption_id reactions thread_root_ts reply_body has_history unread_again} {
                 if {[dict exists $m $k]} { dict incr Seen $k }

@@ -119,7 +119,7 @@
 # PLAIN alone) with its self-signed certificate pinned. A bearer token,
 # HT-SHA-256-NONE and OAuth discovery stay refused there too; with `sasl2`
 # unset or 1, PLAIN under a pin is refused (its CA, `tls_ca_file`, is the
-# way then). Pins are kept per use since 1.3.8 (certtrust.tcl `pin_use`): one
+# way then). Pins are kept per use since 1.3.8 (certificates.tcl `pin_use`): one
 # taken for an HTTPS transfer does not let an XMPP connection through.
 #
 # XEP-0474: the first SCRAM challenge's h= must be the hash of what this
@@ -155,7 +155,7 @@
 # resume; features offering SASL2 alone end it with the condition
 # `sasl2-only` (code SASL2_ONLY), nothing sent. Neither touches an
 # anonymous or OAuth-discovery dial (no credential goes out), which stay
-# `auto`; XEP-0509 pipelining (iap.tcl) is SASL2's and never runs under
+# `auto`; XEP-0509 pipelining (pipelining.tcl) is SASL2's and never runs under
 # `off`. `require` is `auto` on a WebSocket stream (RFC 7395) the account
 # names (-url) or whose TLS is not this client's (the browser's wss://):
 # ejabberd 26.09 offers no SASL2 over its WebSocket listener at all, and
@@ -191,6 +191,9 @@
 # -PLUS still refuses PLAIN, and a PLAIN pin takes PLAIN), and SASL2, the
 # channel binding and h= are not asked (FALLBACK_SSDP); nothing a fallback
 # sign-in reaches is recorded, so it neither raises nor lowers the pin.
+# The price, known: whoever blocks the XMPP ports and holds a certificate
+# valid for the WebSocket's host gets SCRAM unbound from an account pinned to
+# -PLUS, and an HT-SHA-256-NONE token shown or asked for (fast.tcl BoundHere).
 # `nofast 1` in a pin (since 1.5-rc3, left out otherwise): the server took a
 # FAST token without the proof that it knows it (fast.tcl's Unproven), so no
 # token is shown to it or asked of it until the pin is forgotten.
@@ -274,7 +277,8 @@ namespace eval ::tacky::xmpp::session::sasl {
     # does, Prosody 13 does not (test_sasl2_switch's fallback case).
     variable FALLBACK_SSDP 0
     # The <failure/> conditions that are no verdict on the credential
-    # (Refused), and how many of them in a row are retried.
+    # (Refused), and how many in a row are retried of those that are not
+    # an account's temporary-auth-failure.
     variable TRANSIENT {temporary-auth-failure aborted malformed-request}
     variable TRANSIENT_MAX 3
 }
@@ -409,9 +413,12 @@ proc ::tacky::xmpp::session::sasl::Fail {S reason {condition ""} {relink ""}} {
 # hiccup, a cluster node restarting, a request the server could not read.
 # Under -autoreconnect they end the connection as a transport failure, so
 # the reconnect backoff tries again (without it nothing would, and they are
-# the auth end they always were), up to TRANSIENT_MAX of them in a row
-# (session.tcl's Ready starts the count over, and so does the host's
-# connect): a server that keeps refusing that way is final then, not
+# the auth end they always were). temporary-auth-failure is retried for as
+# long as the server says it: its database may be away for longer than a few
+# waits. The other two, and any of them for a guest (a full guest server
+# says it too, and each dial may cost a proof of work), up to TRANSIENT_MAX
+# in a row (session.tcl's Ready starts the count over, and so does the
+# host's connect): a server that keeps refusing that way is final then, not
 # dialled for ever. Every other
 # condition (not-authorized, credentials-expired, account-disabled,
 # invalid-mechanism, mechanism-too-weak, encryption-required, ...) is final
@@ -421,11 +428,12 @@ proc ::tacky::xmpp::session::sasl::Refused {S cond {relink ""}} {
     variable TRANSIENT_MAX
     set reason "authentication failed: $cond"
     if {$cond in $TRANSIENT && [dict get [Get $S config] -autoreconnect]} {
-        set n [expr {[Get $S auth_transient 0] + 1}]
+        set lasting [expr {$cond eq "temporary-auth-failure" && ![Cfg $S -anonymous]}]
+        set n [expr {[Get $S auth_transient 0] + !$lasting}]
         Set $S auth_transient $n
-        if {$n <= $TRANSIENT_MAX} {
+        if {$lasting || $n <= $TRANSIENT_MAX} {
             Put $S mech ""
-            session::Log $S info "the server refused the sign-in with $cond, a passing condition: retrying ($n of $TRANSIENT_MAX)"
+            session::Log $S info "the server refused the sign-in with $cond, a passing condition: retrying[expr {$lasting ? "" : " ($n of $TRANSIENT_MAX)"}]"
             session::End $S transport $reason $cond
             return
         }
@@ -911,7 +919,7 @@ proc ::tacky::xmpp::session::sasl::PinBelow {S pin class cb fallback} {
 
 # Why the pre-authentication FEATURES offer this stream less than the pin
 # says, "" when they do not (or no pin holds, or a fallback's transport
-# could not): XEP-0509 pipelining's check (iap.tcl) of the offer it kept
+# could not): XEP-0509 pipelining's check (pipelining.tcl) of the offer it kept
 # before it signs in from it, and of the server's live one, which the
 # pipelined <authenticate/> never answered. Sets nothing.
 proc ::tacky::xmpp::session::sasl::PinShort {S features} {
@@ -1065,14 +1073,27 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
     variable NS_SASL
     Put $S sasl2 0
     Put $S offered $offered
+    # The pin first: an offer below what the account signed in with is said as
+    # that, and no host is told to ask for a password on such a stream.
+    if {![PinCheck $S $offered [Take $S cbtypes absent] 0]} return
     # A device linked by a FAST token holds nothing RFC 6120 SASL can
-    # present: say so under -sasl2 off rather than run SCRAM with an empty
-    # password to a not-authorized.
-    if {[Which $S] eq "off" && [Cfg $S -password] eq "" && [OAuth $S] eq "" && [fast::Held $S] ne ""} {
-        Fail $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and signs in with RFC 6120 SASL (its modern sign-in protocol is off)"
+    # present, whether the account's -sasl2 or the server's offer left SASL2
+    # out: say so rather than run SCRAM with an empty password to a
+    # not-authorized, which reads as a wrong password. An account with no
+    # credential at all ends as it does over SASL2 (Start2).
+    if {![Cfg $S -anonymous] && ![Cfg $S -oauth-discover]
+            && [Cfg $S -password] eq "" && [OAuth $S] eq ""} {
+        if {[fast::Held $S] eq ""} {
+            Fail $S "authentication failed: no password and no FAST token"
+        } elseif {[Which $S] eq "off"} {
+            Fail $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and signs in with RFC 6120 SASL (its modern sign-in protocol is off)" \
+                token-unusable
+        } else {
+            Fail $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and the server offers none; nothing was sent" \
+                token-unusable
+        }
         return
     }
-    if {![PinCheck $S $offered [Take $S cbtypes absent] 0]} return
     if {[catch {Pick $S $offered [Take $S cbtypes absent]} pick popts]} {
         PickFailed $S $pick $popts
         return
@@ -1291,7 +1312,8 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
             if {$held ne "" && !$allowToken} {
                 Fail $S "authentication failed: the FAST token for $held was refused and no password is held"
             } elseif {$held ne ""} {
-                Fail $S "authentication failed: the FAST token needs $held, which this stream cannot offer, and no password is held"
+                Fail $S "authentication failed: the FAST token needs $held, which this stream cannot offer, and no password is held" \
+                    token-unusable
             } else {
                 Fail $S "authentication failed: no password and no FAST token"
             }

@@ -1,5 +1,5 @@
 # Tests for XEP-0439 Quick Responses in a room's chat (since 1.4.0;
-# message.tcl ParseQuick with $room, select_action, PressHolder,
+# quickresponses.tcl ParseQuick with $room, message.tcl select_action, PressHolder,
 # ActionPmBounced): a room occupant's actions on the room's row (its
 # responses and web app marks left out), pressed with a private message to
 # that occupant (XEP-0045 7.5) only while the same occupant holds its nick,

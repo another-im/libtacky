@@ -772,7 +772,7 @@ test media-setdevices-warns-on-failure {a mic that will not reopen warns and kee
 
 # What the backend refuses after it took the call is an `error` event. A
 # backend that reports it while the call is still on the stack lets backend
-# answer the IQ accordingly (calls.tcl, TakeSdpError); this makes the mock
+# answer the IQ accordingly (peerconnection.tcl, TakeSdpError); this makes the mock
 # such a backend for the next $command whose -type matches $type (for a
 # candidate, any): it fires `error op $op reason $reason fatal $fatal` as
 # the call returns, with sdpType for a description.
@@ -1744,7 +1744,7 @@ test media-ice-restart-started-by-the-caller {on a backend with restartIce, a fa
             $sent [xsearch $ti content transport -get {@ufrag @pwd}] \
             [media_opt $applied -type] \
             [expr {"a=ice-ufrag:newu" in [split [string map {"\r" ""} [media_opt $applied -sdp]] "\n"]}] \
-            [dict get $call restarting] [dict exists $call restart_timer] \
+            [dict get $call restarting] [expr {[calls_timer $sid restart] ne ""}] \
             [lsearch -index 0 [calls_events] <Failed>] [lindex [calls_events] end 0]
     } -result {offer 0 1 {{set transport-info}} {ours2 ourpw2ourpw2} answer 1 0 0 -1 <Active>}
 
@@ -2068,6 +2068,324 @@ test media-finish-from-a-stranger-is-ignored {a <finish/> from anyone but the se
         c.conn feed [calls_jmi_in finish $sid stranger@example.com/x]
         dict exists [calls_state] $sid
     } -result 1
+
+test media-failed-twice-while-the-restart-runs {the old path's `failed` again while our ICE restart waits for its answer is the old path's: the call goes on, one restart asked} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        media_with_restart {
+            mockrtc::fire $pc connectionState state connected
+            mockrtc::fire $pc connectionState state failed
+            mockrtc::fire $pc connectionState state failed
+        }
+        list [dict exists [calls_state] $sid] [llength [mockrtc::calls restart-ice]] [lsearch -index 0 [calls_events] <Failed>]
+    } -result {1 1 -1}
+
+test media-candidate-of-a-line-with-no-credentials-of-its-own {under BUNDLE a candidate named by a line our description gives no credentials goes with the session's} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        mockrtc::fire [media_pc $sid] iceCandidate candidate "candidate:1 1 udp 2122260223 192.0.2.1 54321 typ host" mid video
+        list [xsearch [media_jingle_sent] content -get @name] [xsearch [media_jingle_sent] content transport -get {@ufrag @pwd}]
+    } -result {video {abc xyzxyzxyzxyz}}
+
+test media-a-seal-with-nothing-in-it-in-a-transport-info {a transport-info whose sealed fingerprint carries no <encrypted/> fails the call closed} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        c.conn feed [media_ti $sid $::MEDIA_PEER def defdefdefdef {
+            j fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS -hash sha-256 -setup active
+        }]
+        list [xsearch [calls_last_iq] jingle reason * -get tag] [lindex [calls_events] end end] [dict exists [calls_state] $sid]
+    } -result {security-error {sealed fingerprint carries no <encrypted/>} 0}
+
+test media-an-accept-asking-for-more-stays-inside-the-offer {the peer's accept may narrow who sends, not widen it: a content we offered to send on alone stays so} \
+    {*}$media_env -body {
+        set sid [media_caller]
+        mockrtc::fire [media_pc $sid] localDescription sdp [string map {a=sendrecv a=sendonly} $::MEDIA_OFFER_SDP] sdpType offer
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        set c [dict get [calls_state] $sid contents audio]
+        list [dict get $c senders] [dict get $c negotiated]
+    } -result {initiator initiator}
+
+test media-hold-and-mute-said-once {a hold or a mute that is so already sends nothing; a medium there is none of is an error} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        foreach - {1 2} { c.calls set_hold -sid $sid -on 1; c.calls set_mute -sid $sid -on 1 -media audio }
+        list [lmap i [media_session_infos] { lindex $i 0 }] [catch {c.calls set_mute -sid $sid -on 1 -media smell} err] $err
+    } -result {{hold mute} 1 {set_mute: -media must be audio or video}}
+
+test media-preferences-of-calls-with-nothing-to-set {a new camera, volume or device while a voice call is up and another only rings the peer sets what there is and raises nothing} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        c.calls start -to other@example.com
+        c.calls apply_preferred_camera -id cam9
+        c.calls apply_volume -kind capture -volume 0.3
+        c.calls apply_preferred_device -kind capture -id mic9
+        list [llength [mockrtc::calls set-video-device]] [media_volume capture] \
+            [lmap c [mockrtc::calls set-audio-device] { list [lindex $c 0] [media_opt $c -id] }]
+    } -match glob -result {0 0.3 {{* mic9}}}
+
+# -- What waits, and what the engine or the store will not do --
+
+# An omemo that seals for the devices in ::ms_rids, or is not ready, and
+# trusts by ::ms_trust; everything else is the real one's.
+set seal_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+    -owner ::tacky
+} -bound-jid user@test.example.com/res -extra-setup {
+    mockrtc::reset
+    set ::ms_rids {}
+    set ::ms_ready 1
+    set ::ms_trust ""
+    set ::ms_step $::tacky_calls::KEY_WAIT_STEP_MS
+    set ::tacky_calls::KEY_WAIT_STEP_MS 5
+    rename ::c.omemo ::c.omemo.real
+    proc ::c.omemo {method args} {
+        switch -- $method {
+            usable - usableAnnounced { return 1 }
+            listed_device_id { return 9 }
+            prepare_chat { return }
+            trustOf { return $::ms_trust }
+            encrypt {
+                if {!$::ms_ready} { return -code error -errorcode TACKY_OMEMO_NOT_READY "not ready" }
+                return [j encrypted -ns eu.siacs.conversations.axolotl { j header { foreach r $::ms_rids { j key -rid $r } } }]
+            }
+        }
+        ::c.omemo.real $method {*}$args
+    }
+} -extra-cleanup {
+    set ::tacky_calls::KEY_WAIT_STEP_MS $::ms_step
+    catch {rename ::c.omemo {}}
+    catch {rename ::c.omemo.real ::c.omemo}
+}]
+
+# Our call to a peer whose proceed announced device 7, its offer made.
+proc media_sealed_offer {} {
+    set sid [c.calls start -to peer@example.com]
+    set m [calls_jmi_in proceed $sid $::MEDIA_PEER]
+    set node [lindex [dict get $m children] 0]
+    dict lappend node children [j device -ns $::tacky_jingle::NS_OMEMO_DTLS -id 7]
+    dict set m children [list $node]
+    c.conn feed $m
+    media_answer_extdisco
+    c.conn clear
+    mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+    return $sid
+}
+proc media_actions {} {
+    lmap w [c.conn get_written] { if {[set a [xsearch $w jingle -get @action]] eq ""} continue; set a }
+}
+
+test media-an-offer-waits-for-a-key-of-unknown-trust {sealed, but not for the device that announced itself, whose key has not come (no trust known): the offer waits, and goes once it is sealed for it} \
+    {*}$seal_env -body {
+        set ::ms_rids 3
+        set sid [media_sealed_offer]
+        media_wait 15
+        set early [media_actions]
+        set ::ms_rids {3 7}
+        media_wait 30
+        list $early [media_actions] [dict exists [calls_state] $sid]
+    } -result {{} session-initiate 1}
+
+test media-an-offer-does-not-wait-for-a-key-declined {the same with a device the user declined: failed at once, the peer told no more than security-error} \
+    {*}$seal_env -body {
+        set ::ms_rids 3
+        set ::ms_trust untrusted
+        set sid [media_sealed_offer]
+        set term [xsearch [calls_last_iq] jingle -get node]
+        list [media_actions] [xsearch $term reason * -gather tag] [dict exists [calls_state] $sid] [lindex [calls_events] end end]
+    } -result {session-terminate security-error 0 {peer@example.com is on a device (7) whose OMEMO key you declined}}
+
+test media-an-offer-whose-key-never-comes-fails {no key within KEY_WAIT_STEPS: failed, never sent unsealed} \
+    {*}$seal_env -body {
+        set ::ms_ready 0
+        set sid [media_sealed_offer]
+        media_wait 250
+        list [media_actions] [dict exists [calls_state] $sid] [lindex [calls_events] end 0]
+    } -result {session-terminate 0 <Failed>}
+
+test media-gone-again-while-its-packets-are-awaited {connected after an interruption, and gone again before a packet came: no <Active>, no restart asked for a silent path; the next connect looks anew} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        mockrtc::stats $pc {rtpPacketsReceived 500}
+        mockrtc::fire $pc connectionState state connected
+        media_watch_fast {
+            mockrtc::fire $pc connectionState state disconnected
+            media_wait 30
+            mockrtc::fire $pc connectionState state connected
+            set n [llength [calls_events]]
+            mockrtc::fire $pc connectionState state disconnected
+            media_wait 60
+            set out [list [lmap e [lrange [calls_events] $n end] { lindex $e 0 }] [llength [mockrtc::calls restart-ice]]]
+            mockrtc::fire $pc connectionState state connected
+            mockrtc::stats $pc {rtpPacketsReceived 501}
+            media_wait 30
+        }
+        lappend out [lindex [calls_events] end 0] [dict get [calls_state] $sid state]
+    } -result {<Warning> 0 <Active> active}
+
+test media-an-ice-restart-that-does-not-read {the peer's new credentials make no description: a <Warning>, the call as it was and no restart held open} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        dict set ::tacky::media::Caps iceRestart 1
+        rename ::jinglesdp::to_sdp ::media_to_sdp
+        proc ::jinglesdp::to_sdp {args} { error "no such line" }
+        try {
+            c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
+        } finally {
+            dict set ::tacky::media::Caps iceRestart 0
+            rename ::jinglesdp::to_sdp {}
+            rename ::media_to_sdp ::jinglesdp::to_sdp
+        }
+        list [lindex [calls_events] end end] [dict get [calls_state] $sid restarting] [expr {[calls_timer $sid restart] ne ""}]
+    } -result {{ICE restart not applied: no such line} 0 0}
+
+test media-a-row-that-cannot-be-written {the history refuses the call's row: the host hears its end all the same and the call is gone} \
+    {*}$media_env -body {
+        rename ::c.message ::c.message.real
+        proc ::c.message {method args} {
+            if {$method eq "log_call"} { error "disk full" }
+            ::c.message.real $method {*}$args
+        }
+        try {
+            set sid [media_live_caller]
+            c.calls hangup -sid $sid
+        } finally {
+            rename ::c.message {}
+            rename ::c.message.real ::c.message
+        }
+        list [lindex [calls_events] end 0] [calls_state] [calls_logged peer@example.com]
+    } -result {<Ended> {} {}}
+
+test media-closing-ends-the-others-when-one-will-not {the client goes and one call cannot be ended properly (its driver is gone): it is dropped, the others still end} \
+    {*}$media_env -body {
+        set good [media_live_caller]
+        set calls [lindex [lsearch -all -inline [c.calls.record info vars] *::Calls] 0]
+        set $calls [dict merge [dict create broken [dict replace [dict get [set $calls] $good] driver gone pc -1]] [set $calls]]
+        set n [llength [calls_events]]
+        c.calls EndAll
+        list [dict keys [calls_state]] [lmap e [lrange [calls_events] $n end] { list [lindex $e 0] [expr {[dict get [lrange $e 1 end] -sid] eq $good}] }]
+    } -result {{} {{<Ended> 1}}}
+
+# -- Parts a suite had not reached --
+
+test media-a-session-ended-while-it-rings {the caller's session-terminate for a call that still rings here ends it: declined for a decline or a busy, else missed, failed for a fault} \
+    {*}$media_env -body {
+        set out {}
+        foreach {sid why} {tk-rt1 success tk-rt2 decline tk-rt3 busy tk-rt4 general-error} {
+            c.conn feed [calls_jmi_in propose $sid $::MEDIA_PEER]
+            c.conn feed [j iq -type set -from $::MEDIA_PEER -to user@test.example.com/res -id t$sid {
+                j #as-is [jingle_terminate_payload $sid $why]
+            }]
+            lappend out [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
+        }
+        set out
+    } -result {missed declined declined failed}
+
+test media-a-retract-once-the-session-came-ends-nothing {after the caller's session-initiate its <retract/> is not the call's end: the session's terminate is} \
+    {*}$media_env -body {
+        media_callee tk-rs1
+        c.conn feed [calls_jmi_in retract tk-rs1 $::MEDIA_PEER]
+        dict exists [calls_state] tk-rs1
+    } -result 1
+
+test media-mute-of-a-content-the-call-has-not {a <mute/> naming no content of the session is bad-request, nothing of the stanza applied; an unnamed one is both media's} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set out {}
+        foreach p [list [j mute -ns $::MEDIA_INFO -creator initiator -name nosuch] [j mute -ns $::MEDIA_INFO]] {
+            c.conn feed [media_action session-info $sid $::MEDIA_PEER "j hold -ns $::MEDIA_INFO; [list j #as-is $p]"]
+            set row [lindex [c.calls list] 0]
+            lappend out [media_error_condition [calls_last_iq]] [dict get $row peer_held] \
+                [dict get $row peer_audio_muted] [dict get $row peer_video_muted]
+        }
+        set out
+    } -result {bad-request 0 0 0 {} 1 1 1}
+
+test media-content-remove-of-what-is-not-there {a content-remove, content-modify or transport-info naming a content the session has not, or another creator's, is bad-request and changes nothing} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set out {}
+        foreach action {content-remove content-modify transport-info} {
+            foreach {creator name} {initiator nosuch responder audio} {
+                c.conn feed [media_action $action $sid $::MEDIA_PEER \
+                    [list j content -creator $creator -name $name -senders both]]
+                lappend out [media_error_condition [calls_last_iq]]
+            }
+        }
+        lappend out [dict get [calls_state] $sid contents audio removed]
+    } -result {bad-request bad-request bad-request bad-request bad-request bad-request 0}
+
+test media-errors-that-only-warn {a refused volume and a video receiver that did not open are warnings, the call going on} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        set n [llength [calls_events]]
+        mockrtc::fire $pc error op setAudioVolume kind capture reason "no gain" fatal 0
+        mockrtc::fire $pc error op attachVideoReceiver reason "no decoder" fatal 0
+        list [lmap e [lrange [calls_events] $n end] { lrange $e end end }] [dict exists [calls_state] $sid] \
+            [dict get [calls_state] $sid vtrack]
+    } -result {{{{input volume rejected: no gain}} {{video receiver: no decoder}}} 1 -1}
+
+test media-a-restart-the-backend-will-not-take {the backend refuses the peer's description under new credentials: the call is as it was and the next restart is followed} \
+    {*}$media_env -body {
+        set sid tk-irx
+        media_callee $sid
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType answer
+        dict set ::tacky::media::Caps iceRestart 1
+        try {
+            rename ::tacky::media::setRemoteDescription ::media_srd
+            proc ::tacky::media::setRemoteDescription {pc args} {
+                ::tacky::media::emit $pc error op setRemoteDescription reason "bad line" sdpType answer fatal 0
+                ::tacky::media::emit $pc error op setRemoteDescription reason "bad line" sdpType answer fatal 1
+            }
+            c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw $::MEDIA_RESTART_CAND]
+            set after [list [dict exists [calls_state] $sid] [dict get [calls_state] $sid restarting]]
+            rename ::tacky::media::setRemoteDescription {}
+            rename ::media_srd ::tacky::media::setRemoteDescription
+            c.conn feed [media_ti $sid $::MEDIA_PEER newu3 newpwnewpwnewp3 $::MEDIA_RESTART_CAND]
+        } finally {
+            dict set ::tacky::media::Caps iceRestart 0
+            if {[info commands ::media_srd] ne ""} {
+                rename ::tacky::media::setRemoteDescription {}
+                rename ::media_srd ::tacky::media::setRemoteDescription
+            }
+        }
+        list $after [dict get [calls_state] $sid restarting] \
+            [regexp {a=ice-ufrag:newu3} [media_opt [lindex [mockrtc::calls set-remote-description] end] -sdp]]
+    } -result {{1 0} 1 1}
+
+test media-a-second-fingerprint-after-the-sas-fails-closed {a transport-info with the known fingerprint on one content and another one beside it, the SAS already shown, is a key swapped under the session} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        dict set [lindex [lsearch -all -inline [c.calls.record info vars] *::Calls] 0] $sid contents video \
+            {creator initiator media video senders both negotiated both removed 0 screen {}}
+        c.conn feed [media_action transport-info $sid $::MEDIA_PEER {
+            foreach {name fp} {audio CC:DD video 77:77} {
+                j content -creator initiator -name $name {
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag def -pwd defdefdefdef {
+                        j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup active -body $fp
+                    }
+                }
+            }
+        }]
+        list [xsearch [calls_last_iq] jingle reason * -get tag] [dict exists [calls_state] $sid]
+    } -result {security-error 0}
+
+test media-hold-keeps-new-volumes-off {volumes changed while the call is on hold are applied when it is taken off, not before} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        c.calls set_hold -sid $sid -on 1
+        ::tacky audio set_volume -kind capture -volume 0.4
+        ::tacky audio set_volume -kind playback -volume 0.6
+        set held [media_volumes]
+        c.calls set_hold -sid $sid -on 0
+        list $held [media_volumes]
+    } -result {{0.0 0.0} {0.4 0.6}}
+
+# The peer ending $sid with a session-terminate whose <reason/> is $reason.
 
 # -- The peer's side failed --
 #
@@ -2413,5 +2731,18 @@ test media-gateway-known-late-takes-the-sas-back \
         }
         set out
     } -result {{{{} {} {}}} 0 {{} telegram} {{{} {} {}}} 7 {{} {}}}
+
+test media-gateway-sas-of-a-domain-that-will-not-say {the peer's domain refuses the disco#info: the emoji it sent are acked and change nothing} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set dtls [lindex [media_security_sas] end]
+        c.conn clear
+        c.conn feed [media_gw_sas $sid {X Y}]
+        foreach w [c.conn get_written] {
+            if {[xsearch $w -get @to] ne "example.com"} continue
+            c.conn feed [j iq -type error -from example.com -to user@test.example.com/res -id [xsearch $w -get @id] { j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas } }]
+        }
+        list [expr {[lindex [media_security_sas] end] eq $dtls}] [dict get [lindex [c.calls list] 0] gateway]
+    } -result {1 {}}
 
 mockrtc::uninstall

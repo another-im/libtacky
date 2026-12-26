@@ -3,7 +3,7 @@
 #
 # Two servers. Prosody's community mod_client_management still speaks its
 # pre-XEP namespace (xmpp:prosody.im/protocol/manage-clients), which
-# clients.tcl falls back to; it keys a SASL2 client by its user-agent id
+# clientaccess.tcl falls back to; it keys a SASL2 client by its user-agent id
 # ("client/<id>") and lists how it signed in since the last password
 # change: password, grant (an OAuth token) or fast. ejabberd runs
 # anotherim-server's mod_client_access on urn:xmpp:cam:0 when the rig has

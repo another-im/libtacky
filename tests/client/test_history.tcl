@@ -1,4 +1,4 @@
-# Tests for the archive of one's own devices (history.tcl,
+# Tests for the archive of one's own devices (devicehistory.tcl,
 # https://ns.another.im/history/0): who is answered and who is not, what a
 # page holds for each of the three questions (by ids, a range of a chat,
 # the chats), that a verified device needs no yes (since 1.4.0), what the asking device asks for and what

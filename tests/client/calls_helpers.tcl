@@ -4,10 +4,16 @@ package provide tacky::callshelpers 0.1
 # Live per-call state by sid. The snit instance number differs per test,
 # so match the variable instead of naming the instance.
 proc calls_state {} {
-    foreach v [c.calls info vars] {
+    foreach v [c.calls.record info vars] {
         if {[string match *::Calls $v]} { return [set $v] }
     }
     error "calls: no Calls variable"
+}
+
+# The `after` id of call $sid's timer NAME (record.tcl TIMERS), "" when it is
+# not armed.
+proc calls_timer {sid name} {
+    dict getdef [set [lsearch -inline [c.calls.record info vars] *::Timers]] $sid $name ""
 }
 
 # Events this module emitted, minus the -acc stamped on every one.
@@ -62,6 +68,74 @@ proc calls_last_iq {} {
     return ""
 }
 
+# What of tacky::media a call runs on (calls.tcl), for the knob below.
+set ::calls_media_commands {createPeer addTrack removeTrack attachAudio attachVideoSender
+    attachVideoReceiver setLocalDescription setRemoteDescription addRemoteCandidate
+    setAudioVolume setVideoEnabled setVideoDevice setScreenEnabled setScreenParent}
+
+# SCRIPT run with the call ended inside its Nth media command (from 1): the
+# command done, the backend says a fatal error before it returns, as
+# media.tcl lets it. N 0: nothing ended. Returns the commands SCRIPT ran.
+proc calls_end_inside {n script} {
+    set ::calls_ei [dict create n $n ran {}]
+    foreach cmd $::calls_media_commands {
+        rename ::tacky::media::$cmd ::tacky::media::${cmd}__whole
+        proc ::tacky::media::$cmd {pc args} [string map [list @CMD@ $cmd] {
+            dict lappend ::calls_ei ran @CMD@
+            set mine [expr {[llength [dict get $::calls_ei ran]] == [dict get $::calls_ei n]}]
+            set out [::tacky::media::@CMD@__whole $pc {*}$args]
+            if {$mine} { ::tacky::media::emit $pc error op engine reason "the engine died" fatal 1 }
+            return $out
+        }]
+    }
+    try {
+        uplevel 1 $script
+    } finally {
+        foreach cmd $::calls_media_commands {
+            rename ::tacky::media::$cmd {}
+            rename ::tacky::media::${cmd}__whole ::tacky::media::$cmd
+        }
+    }
+    return [dict get $::calls_ei ran]
+}
+
+# SCRIPT, which makes a call and drives it, once whole and then once for each
+# media command it ran, the call ended inside that one. {how many commands,
+# those after which something was wrong}: an error, a call still held, not one
+# end told.
+proc calls_sweep {script} {
+    set ran [calls_end_inside 0 { uplevel 1 $script }]
+    calls_sweep_clear
+    set wrong {}
+    set saved [interp bgerror {}]
+    interp bgerror {} [list apply {{msg opts} { lappend ::calls_sweep_bg $msg }}]
+    try {
+        for {set n 1} {$n <= [llength $ran]} {incr n} {
+            set ::calls_sweep_bg {}
+            set failed [catch {calls_end_inside $n { uplevel 1 $script }} err]
+            after 5 {set ::calls_sweep_t 1}
+            vwait ::calls_sweep_t
+            set ends [llength [lsearch -all -regexp [calls_events] {^<(Ended|Failed)>}]]
+            set what {}
+            if {$failed} { lappend what "error: $err" }
+            if {[llength $::calls_sweep_bg]} { lappend what "background: [lindex $::calls_sweep_bg 0]" }
+            if {[dict size [calls_state]]} { lappend what "held: [dict values [calls_state]]" }
+            if {$ends != 1} { lappend what "ends told: $ends" }
+            if {[llength $what]} { lappend wrong [list $n [lindex $ran $n-1] [string range [join $what "; "] 0 200]] }
+            calls_sweep_clear
+        }
+    } finally { interp bgerror {} $saved }
+    list [llength $ran] $wrong
+}
+proc calls_sweep_clear {} {
+    foreach v [c.calls.record info vars] { if {[string match *::Calls $v]} { set calls $v } }
+    foreach sid [dict keys [set $calls]] {
+        if {[catch {c.calls hangup -sid $sid}]} { dict unset $calls $sid }
+    }
+    set ::_emitted {}
+    c.conn clear
+}
+
 # The calls' question to $domain, whether it is a gateway: the id of the last
 # one written, "" for none.
 proc calls_domain_question {{domain example.com}} {
@@ -95,12 +169,12 @@ proc calls_domain_answers {id what {domain example.com}} {
 # $domains have said, earlier in the session, that they are no gateways: a
 # call with a contact there shows its SAS.
 proc calls_plain_domains {args} {
-    set v [lsearch -inline [c.calls info vars] *::GatewayDomain]
+    set v [lsearch -inline [c.calls.emoji info vars] *::GatewayDomain]
     foreach domain $args { dict set $v $domain "" }
 }
 
 # No domain has said anything yet, whoever remembers (disco.tcl does too).
 proc calls_forget_domains {} {
-    set [lsearch -inline [c.calls info vars] *::GatewayDomain] {}
+    set [lsearch -inline [c.calls.emoji info vars] *::GatewayDomain] {}
     if {[c has disco]} { set [lsearch -inline [c.disco info vars] *::Answers] {} }
 }

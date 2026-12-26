@@ -2,7 +2,7 @@
 # socket `tacky::core::net::socket::connect` dials and, for an https URL,
 # over the channel a TLS library wraps around it (the handle's `-tls`, by
 # default `tacky::core::net::tls::import`, rustls). The client of the
-# builtin transfer backend (tacky/xmpp/modules/transfer.tcl) and of any Tcl
+# builtin transfer backend (tacky/xmpp/client/httptransfer.tcl) and of any Tcl
 # program. This file is the package: its public commands, the handle API's
 # four and the errors; the other files of tacky/http/ hold one concern each
 # (README.md has the map). It is not a general HTTP client: one request per

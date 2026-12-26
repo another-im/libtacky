@@ -23,10 +23,12 @@ set direct_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     # The account's OMEMO identity, as a session that is up has it: a direct
     # start waits for no server, but is not made before the identity is
     # loaded (DirectForbidden; test_calls_omemo.tcl).
-    foreach v [c.omemo info vars] {
+    foreach v [c.omemo.identity info vars] {
         if {[string match *::Keys $v]} { set $v [tacky::omemo::ratchet store new] }
         # Its device on its own list, too (calls SendOpening waits for that).
         if {[string match *::Device $v]} { set $v 4242 }
+    }
+    foreach v [c.omemo.listing info vars] {
         if {[string match *::Lists $v]} { dict set $v [list user@test.example.com legacy] 4242 }
     }
 } -extra-cleanup {

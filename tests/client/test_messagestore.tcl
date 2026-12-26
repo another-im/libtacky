@@ -1729,15 +1729,15 @@ test messagestore-unread-backfill-stays-read \
         store unreadCount alice@example.com
     } -result {0}
 
-test messagestore-unreadcounts-bulk {unreadCounts covers every chat in one pass} \
+test messagestore-unreadcounts-bulk {unreadTallies covers every chat in one pass} \
     {*}$ms_common \
     -body {
         ms_batch [list [ms_msg timestamp 100 body a] [ms_msg timestamp 200 body b]]
         ms_batch [list [ms_msg timestamp 100 chat_jid bob@example.com body c]]
         store markOwnRead alice@example.com 100
-        set counts [store unreadCounts]
-        list [dict get $counts alice@example.com] \
-             [dict get $counts bob@example.com]
+        set tallies [store unreadTallies]
+        list [dict get $tallies alice@example.com unread] \
+             [dict get $tallies bob@example.com unread]
     } -result {1 1}
 
 # --- Reactions (XEP-0444) ----------------------------------------------------
@@ -2436,6 +2436,156 @@ test messagestore-matrix-hide-takes-a-placeholder-off-the-chat \
             [llength [store get ids alice@example.com {2000}]] [dict get [store rowAt alice@example.com 2000] server_id] \
             [dict get [store rowByTarget alice@example.com ev2] timestamp]
     } -result {{2 2000} 2000 {} {} 1000 1000 1 1 1000 1000 {alice@example.com 1000} {} {} 1000 0 ev2 2000}
+
+# --- branches no suite entered (the coverage of 2026-12-25) ----------------
+
+test messagestore-older-row-with-no-room-below-it {a row older than the one at its stamp, with the millisecond under it full, takes the first free stamp below and stands before it} \
+    {*}$ms_common -body {
+        set batch {}
+        foreach ts {5000000 4999999 4999998} {
+            lappend batch [ms_msg timestamp $ts body b$ts server_id s$ts origin_id o$ts]
+        }
+        ms_batch [lreverse $batch]
+        # Under a run bound of nothing the newest row below is no use to it.
+        set saved $::tacky_messagestore::BelowRunUs
+        set ::tacky_messagestore::BelowRunUs 1
+        try {
+            set r [ms_batch [list [ms_msg timestamp 5000000 body older server_id sx origin_id ox before_stored 1]]]
+        } finally { set ::tacky_messagestore::BelowRunUs $saved }
+        list [dict get $r inserted] [lmap m [ms_msgs [store get latest alice@example.com 10]] {
+            dict get $m content body }]
+    } -result {4999997 {older b4999998 b4999999 b5000000}}
+
+test messagestore-copy-of-a-deleted-message-sweeps-the-hole {the archive's copy of a message deleted here is stored no more, and as a known message it proves the page meets the cache: the hole inside the page goes} \
+    {*}$ms_common -body {
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1] \
+            [ms_msg timestamp 9000000 server_id s9 origin_id o9 body nine]]
+        store hole add alice@example.com older 9000000
+        store deleteRows alice@example.com [list [store idAt alice@example.com 1000000]]
+        set before [ms_count hole]
+        set r [ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1] \
+            [ms_msg timestamp 9500000 server_id s95 origin_id o95 body later]]]
+        list $before [dict get $r inserted] [ms_count hole] [ms_count message]
+    } -result {1 9500000 0 2}
+
+test messagestore-search-names-a-captioned-file-once {a query that matches a file's caption and the file's own row finds the row once} \
+    {*}$ms_common -body {
+        ms_batch [list \
+            [ms_msg timestamp 1000000 body "holiday https://h/a.jpg" server_id s1 origin_id o1 \
+                attachments {{url https://h/a.jpg name a.jpg mime image/jpeg}}] \
+            [ms_msg timestamp 2000000 body "holiday pictures" server_id s2 origin_id o2 attach_to o1]]
+        store foldCaption alice@example.com 2000000 1000000
+        list [ms_search_ts alice@example.com holiday] [ms_search_pairs holiday]
+    } -result {1000000 {{1000000 alice@example.com}}}
+
+test messagestore-a-reactor-with-sets-under-two-ids {a reactor whose sets came under two ids of a message before it did counts once, by the newer; one sealed goes before a newer clear one; ours are one whatever id of ours they went under} \
+    {*}$ms_common -body {
+        set jid alice@example.com
+        store applyReaction $jid s1 bob Bob 0 A 100
+        store applyReaction $jid o1 bob Bob 0 B 200
+        store applyReaction $jid s1 eve Eve 0 C 100 server {} eve@example.com
+        store applyReaction $jid o1 eve Eve 0 D 200 server {} -
+        store applyReaction $jid s1 me1 me 1 E 300
+        store applyReaction $jid o1 me2 me 1 F 250
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1]]
+        set out {}
+        dict for {who set} [store reactionSets $jid 1000000] { lappend out $who [lindex $set 2] }
+        lsort -stride 2 $out
+    } -result {bob B eve C me1 E}
+
+test messagestore-a-correction-brings-files-to-a-row-without {the files of a correction go onto a row that has none, its media kinds with them, and never replace those a row holds; a column that is no content is not taken} \
+    {*}$ms_common -body {
+        set jid alice@example.com
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1 body "a file came"] \
+            [ms_msg timestamp 2000000 server_id s2 origin_id o2 body x \
+                attachments {{url https://h/old.png name old.png mime image/png}}]]
+        set new {{url https://h/new.pdf name new.pdf mime application/pdf}}
+        foreach {ts id} {1000000 s1 2000000 s2} {
+            store applyEdit $jid $id https://h/new.pdf <m/> 5000000 \
+                [dict create encryption "" sender_fp "" columns [dict create attachments $new from_jid mallory@example.com]]
+        }
+        lmap ts {1000000 2000000} {
+            set r [store rowAt $jid $ts]
+            list [dict get [lindex [dict get $r attachments] 0] name] [dict get $r media] [dict get $r from_jid]
+        }
+    } -match glob -result {{new.pdf * alice@example.com/phone} {old.png * alice@example.com/phone}}
+
+test messagestore-what-a-message-said-at-a-time {bodyAsOf answers the newest form at or before the time asked, the first form before any correction, nothing for a message never corrected} \
+    {*}$ms_common -body {
+        set jid alice@example.com
+        set stamp {encryption "" sender_fp ""}
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 body one] [ms_msg timestamp 2000000 server_id s2 body other]]
+        store applyEdit $jid s1 two <m/> 3000000 $stamp
+        store applyEdit $jid s1 three <m/> 4000000 $stamp
+        lmap at {500000 2999999 3000000 3999999 4000000} { lindex [store bodyAsOf $jid 1000000 $at] 0 }
+    } -result {one one two two three}
+
+test messagestore-a-message-never-corrected-has-no-forms {bodyAsOf of a message with no revision is empty} \
+    {*}$ms_common -body {
+        ms_batch [list [ms_msg timestamp 2000000 server_id s2 body other]]
+        store bodyAsOf alice@example.com 2000000 9000000
+    } -result {}
+
+test messagestore-unshown-urls-of-an-unreadable-column {of many urls asked at once, one named in an attachments column that is no list of dicts still counts as shown} \
+    {*}$ms_common -body {
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 attachments {{url https://h/a.png} {oops https://h/odd.png x}}] \
+            [ms_msg timestamp 2000000 server_id s2 origin_id o2 body b2 attachments {{url https://h/b.png}}]]
+        store UnshownUrls {https://h/a.png https://h/b.png https://h/odd.png https://h/gone.png ""} 0
+    } -result {https://h/gone.png}
+
+test messagestore-an-alias-of-itself-is-none {an id is no alias of itself, by its own name nor through the alias it already has} \
+    {*}$ms_common -body {
+        set jid alice@example.com
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1]]
+        store addAlias $jid o1 o1
+        store addAlias $jid e1 s1
+        store addAlias $jid s9 e1
+        # s9 stands for s1 now, so e1 named by s9 is s1's still, and s1 none.
+        store addAlias $jid s1 s9
+        list [store aliasOf $jid e1] [store aliasOf $jid s9] [store aliasOf $jid s1] [store aliasOf $jid o1] \
+            [store aliasesRow $jid 1000000 {"" e1}] [store aliasesRow $jid 1000000 {"" zz}]
+    } -result {s1 s1 {} {} 1 0}
+
+test messagestore-an-ended-timer-ends-a-message-once {under preserve_history a message whose timer ended is retracted once, at its end; a second call, and one for a message gone, change nothing} \
+    {*}$ms_common -body {
+        set jid alice@example.com
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 body secret eph_ttl 5]]
+        set first [store expireRow $jid 1000000]
+        set again [store expireRow $jid 1000000]
+        set none [store expireRow $jid 7000000]
+        set r [store rowAt $jid 1000000]
+        list [dict get $first kept] $again $none [dict get $r retracted] [dict get $r body] \
+            [lmap f [store revisions $jid 1000000] { dict get $f kind }]
+    } -result {1 {} {} 1 {} {original retract}}
+
+test messagestore-yes-or-no-of-a-chat {the store's yes-or-no questions of a chat with several rows that answer them} \
+    {*}$ms_common -body {
+        set jid room@muc.example.com
+        set mk {{jid rows} {
+            set i 0
+            store store [lmap r $rows {
+                incr i
+                ms_msg chat_jid $jid from_jid $jid timestamp [expr {$i * 1000000}] body b$i server_id s$i origin_id o$i {*}$r
+            }]
+        }}
+        set inv [list invite [dict create kind room room $jid]]
+        apply $mk $jid [list $inv $inv [list from_jid me@x own_id w1]]
+        apply $mk declined@x [list [list invite {kind room room r@x} invite_state declined] \
+            [list invite {kind room room r@x} invite_state declined]]
+        apply $mk plain@x {{} {} {own_id w2}}
+        lmap c [list $jid declined@x plain@x none@x] {
+            list [store hasArchived $c] [store ownBetween $c 0 9000000] [store onlySelfInvites $c] \
+                [store onlyRoomChatRows $c] [store onlyDeclinedInvites $c]
+        }
+    } -result {{1 1 0 1 0} {1 0 0 0 1} {1 1 0 0 0} {0 0 0 0 0}}
+
+test messagestore-a-file-less-offer-is-counted-for-a-pull {transferHeld counts the sealed messages up to a time, no others} \
+    {*}$ms_common -body {
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 body a encryption omemo] \
+            [ms_msg timestamp 2000000 server_id s2 body b] \
+            [ms_msg timestamp 3000000 server_id s3 body c encryption omemo]]
+        list [store transferHeld alice@example.com ""] [store transferHeld alice@example.com 2500000]
+    } -result {2 1}
 test messagestore-a-page-of-deleted-copies-leaves-the-hole {the archive's page holds copies of messages deleted here alone: no row would say where it ended, so the hole inside it stands and what is below is asked for} \
     {*}$ms_common -body {
         ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1] \

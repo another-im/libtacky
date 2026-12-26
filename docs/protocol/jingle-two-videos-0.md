@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/jingle/two-videos/0` (a disco feature; no element) |
 | **Status** | Implemented |
 | **Since** | v1.5.0 |
-| **Code** | `tacky/xmpp/modules/calls.tcl` ("Two videos": `AskTwoVideos`, `ScreenStart`, `ScreenOffer`, `ScreenStop`, `HandlePeerContentAdd`), `tacky/xmpp/modules/groupcall.tcl` (`ShareLeg`, `LegShareWay`), tacky-media's `tacky_media_add_screen_track` (ABI 1.10) and `tacky_media_set_screen_enabled` (ABI 1.11) |
+| **Code** | `tacky/xmpp/calls/calls.tcl` ("Two videos": `AskTwoVideos`, `ScreenStart`, `ScreenOffer`, `ScreenStop`, `tacky/xmpp/calls/renegotiation.tcl` `HandlePeerContentAdd`), `tacky/xmpp/calls/groupcall.tcl` (`ShareLeg`, `LegShareWay`), tacky-media's `tacky_media_add_screen_track` (ABI 1.10) and `tacky_media_set_screen_enabled` (ABI 1.11) |
 | **Disco feature** | the namespace itself |
 | **Depends on** | XEP-0030, XEP-0166, XEP-0167, XEP-0338, XEP-0507 |
 

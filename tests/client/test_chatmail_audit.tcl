@@ -1,4 +1,4 @@
-# Findings of the audit of 2026-12-24 (notes/review-15-audit.md, M2 and M3)
+# Findings of the audit of 2026-12-24
 # in the Delta Chat module, as cases: a SecureJoin step taken once is not
 # taken again after a restart, and a change of ours that cannot be sent is
 # refused, not shown as done.

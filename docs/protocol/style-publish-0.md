@@ -12,8 +12,8 @@
 | **Namespace** | `https://ns.another.im/style-publish/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY, the chatstyle/0 row) |
 | **Since** | libtacky v1.3.0-rc7 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (`set_style -publish`, `SetPublish`, `PublishItem`, `ApplyPublishItem`, `LoadPublish`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/style-publish/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Code** | Until 1.3.0: `tacky/xmpp/notify/mute.tcl` (`set_style -publish`, `SetPublish`, `PublishItem`, `ApplyPublishItem`, `LoadPublish`), `tacky/xmpp/devices/seal.tcl` (`tacky_pte_list`) |
+| **Disco feature** | `https://ns.another.im/style-publish/0+notify` (XEP-0163 notification filter; `tacky/xmpp/devices/seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md), [chatstyle-0.md](chatstyle-0.md), [profile-style-0.md](profile-style-0.md) |
 
 ## 1. Purpose and requirements
@@ -47,7 +47,7 @@ the account.
 ## 3. Wire format
 
 The plaintext (the payload sealed into the item), built by
-`chatsync.tcl:PublishItem`:
+`mute.tcl:PublishItem`:
 
 ```xml
 <publish xmlns='https://ns.another.im/style-publish/0' on='1'/>
@@ -67,7 +67,7 @@ As [chatpins-0.md](chatpins-0.md) section 4, under the node
 
 ## 5. Processing
 
-Declared by `chatsync.tcl` (constructor) as `pte_seal sync style-publish`
+Declared by `mute.tcl` (constructor) as `pte_seal sync style-publish`
 with `-signer verified`, `-stamp publishTs`, `-snapshot PublishItem`,
 `-apply ApplyPublishItem`.
 
@@ -82,8 +82,8 @@ Writer:
   chosen (stamp 0) is never published.
 - `clear_style` of the account's default leaves the flag.
 
-Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
-`chatsync.tcl:ApplyPublishItem`):
+Reader (`seal.tcl:tacky_pte_list Apply`, then
+`mute.tcl:ApplyPublishItem`):
 
 1. As [chatstyle-0.md](chatstyle-0.md) §5 step 1.
 2. A stamp no newer than `chatsync_style_publish_ts` is ignored.

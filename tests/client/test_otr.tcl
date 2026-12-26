@@ -1,4 +1,4 @@
-# tacky_otr (tacky/xmpp/modules/otr.tcl): OTR v3 secret chats between two
+# tacky_otr (tacky/xmpp/encryption/otr/otr.tcl): OTR v3 secret chats between two
 # clients, juliet (c) and romeo (d), each on a mock connection, with this
 # file playing the servers in between: what one writes is stamped with its
 # full JID and fed to the other. Every message is built by one real engine
@@ -1323,6 +1323,24 @@ test otr-a-contact-announcing-otr-is-capable-and-start-asks-that-device \
             [lindex $ranked 0] [c otr start -jid $::otrt::RBARE]
     } -result {0 1 0 romeo@montague.lit/phone romeo@montague.lit/garden}
 
+proc ::otrt::log_capture {record} { lappend ::otrt::log [dict get $record -text] }
+
+test otr-a-presence-from-the-bare-jid-is-no-device \
+    {a presence from a bare JID (a room's own, a gateway's) is no device to speak to: it is not among the resources, whether a device offers OTR is answered 0 with nothing logged, and with a device beside it that announces OTR the answer is 1 and a bare start asks that device} \
+    {*}$::otrt::common -body {
+        set ::otrt::log {}
+        set saved [list [jlog cget -logproc] [jlog cget -defaultlevel]]
+        jlog configure -logproc ::otrt::log_capture -defaultlevel debug
+        c conn feed [j presence -from $::otrt::RBARE -to $::otrt::JFULL { j priority -body 9 }]
+        update
+        set out [list [c ask of offersSecret $::otrt::RBARE] [c otr resources -jid $::otrt::RBARE]]
+        ::otrt::online $::otrt::RFULL
+        lappend out [c ask of offersSecret $::otrt::RBARE] [c otr resources -jid $::otrt::RBARE] \
+            [c otr start -jid $::otrt::RBARE]
+        jlog configure -logproc [lindex $saved 0] -defaultlevel [lindex $saved 1]
+        lappend out [lsearch -all -inline $::otrt::log {ask: * did not answer *}]
+    } -result {0 {} 1 romeo@montague.lit/garden romeo@montague.lit/garden {}}
+
 test otr-a-contact-announcing-only-the-removed-otr-0-is-not-capable \
     {romeo's garden announces only https://ns.another.im/otr/0 (as a 1.3.10 device did before XEP-0378): since 1.4.0 that is not read, his row is not otr_capable, and a bare start asks the most available device, phone} \
     {*}$::otrt::common -body {
@@ -1559,3 +1577,39 @@ test otr-rows-a-0.8.1-store-filed-leave-the-secret-chat-at-start \
         $fresh destroy
         set out
     } -result {1 0 1}
+
+test otr-a-secret-chat-s-words-are-not-forwarded-into-another-network \
+    {a forward out of a secret chat into a chat that another module carries (an encrypted Matrix one) is refused as any other, and that module is handed nothing} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set ts [c message send -chat $::otrt::RFULL -body "x"]
+        ::otrt::pump
+        mock_rename ::tacky_message_writers of of.real
+        mock_proc ::tacky_message_writers of {chat} { if {[string match *matrix* $chat]} { string cat matrix } }
+        try {
+            ::otrt::code {c message forward -chat $::otrt::RFULL -id [row_id_of c $::otrt::RFULL $ts] -to bob@matrix.example}
+        } finally {
+            mock_rename ::tacky_message_writers of {}
+            mock_rename ::tacky_message_writers of.real of
+        }
+    } -result {OTR REFUSED secret}
+
+test otr-no-file-is-put-up-ahead-for-a-secret-chat \
+    {upload_file for a secret chat: {OTR REFUSED secret}, nothing put up} \
+    {*}$::otrt::common -body {
+        ::otrt::ake
+        set path [file join [temporaryDirectory] otr-ahead.txt]
+        set f [open $path w]; puts $f x; close $f
+        c conn clear
+        set ::ups {}
+        mock_rename ::tacky_file upload upload.real
+        mock_proc ::tacky_file upload {args} { lappend ::ups $args }
+        try {
+            list [::otrt::code [list c message upload_file -chat $::otrt::RFULL -path $path -id -2 -command list -onerror list]] \
+                [llength $::ups] [llength [c conn get_written]]
+        } finally {
+            mock_rename ::tacky_file upload {}
+            mock_rename ::tacky_file upload.real upload
+            file delete $path
+        }
+    } -result {{OTR REFUSED secret} 0 0}

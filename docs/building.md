@@ -5,7 +5,7 @@ podman or docker.
 
     git clone --recurse-submodules ssh://git@dev.another.im:3022/another-im/libtacky.git
     cd libtacky
-    make                    # dist/libtacky.a and dist/tackyd-json
+    make all tackyd-json    # dist/libtacky.a and dist/tackyd-json
     make test               # every suite that needs no server
     make all test REQUIRE=1 # the release gate
 
@@ -25,7 +25,8 @@ What `make` builds:
 
 - the Rust crates, the Tcl extensions and one media backend
 - `dist/libtacky.a`, the archive a host links
-- `dist/tackyd-json`, the JSON daemon
+
+`make tackyd-json` and `make tackyd` add the JSON daemon and the Tcl one.
 
 The Rust is built in release unless `CARGO_PROFILE=debug` says otherwise
 (the default was debug until 1.3.0). A debug tacky-core is several times

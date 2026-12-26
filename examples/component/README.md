@@ -4,7 +4,7 @@
 registers one disco identity, one two-stage ad-hoc command ("greet": a form
 asking a name, then a note greeting it), and echoes every message it
 receives back to its sender with the roles swapped (to <-> from). It is
-here to be read; tacky/xmpp/component/README.md is the contract for every
+here to be read; tacky/xmpp/services/component/README.md is the contract for every
 call it makes. No test runs it; check it loads instead (below).
 
 ## Running it against a rig

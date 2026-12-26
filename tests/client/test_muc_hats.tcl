@@ -1,4 +1,4 @@
-# XEP-0317 Hats (since 1.2.0, tacky/xmpp/modules/muc.tcl and hats.tcl): an
+# XEP-0317 Hats (since 1.2.0, tacky/xmpp/rooms/muc.tcl and hats.tcl): an
 # occupant's hats read from their presence into Occupant.hats where the room
 # advertises urn:xmpp:hats:0, and the room's six commands run through the
 # adhoc module, single-stage or with the room's form sent back filled.

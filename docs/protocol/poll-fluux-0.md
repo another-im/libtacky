@@ -5,7 +5,7 @@
 | **Namespace** | `urn:fluux:poll:0` (elements on a `<message/>`, an IQ payload and a disco feature), ProcessOne's, from Fluux Messenger's "Proto-XEP: Client-Side Polls via Reactions" |
 | **Status** | Implemented |
 | **Since** | v1.2.0 (in place of libtacky's own `https://ns.another.im/poll/0` of v1.1.5, [poll-0.md](poll-0.md)) |
-| **Code** | `tacky/xmpp/modules/polls.tcl` (send, vote, close, results; `ParsePoll`, `OnStored`, `Verify`, `FetchPoll`, `OnResultsQuery`, `Ask`, `PollNode`, `ClosedNode`, `FallbackBody`, `ClosedBody`), `tacky/xmpp/modules/messagestore.tcl` (the `poll` column, `poll_view`, `reactionSets`, `pollRows`, `setPoll`), `tacky/xmpp/modules/message.tcl` (ParseMessage's and ParseCorrection's hooks, OnInserted, EmitReactionPatch, `StoreFetched`), `tacky/xmpp/modules/mam.tcl` (`-ids`) |
+| **Code** | `tacky/xmpp/messages/polls.tcl` (send, vote, close, results; `ParsePoll`, `OnStored`, `Verify`, `FetchPoll`, `OnResultsQuery`, `Ask`, `PollNode`, `ClosedNode`, `FallbackBody`, `ClosedBody`), `tacky/xmpp/messages/messagestore.tcl` (the `poll` column, `poll_view`), `tacky/xmpp/messages/store/reactionrows.tcl` (`reactionSets`), `tacky/xmpp/messages/store/pollrows.tcl` (`pollRows`, `setPoll`), `tacky/xmpp/messages/message.tcl` (ParseMessage's and ParseCorrection's hooks, OnInserted, EmitReactionPatch), `tacky/xmpp/messages/message/pages.tcl` (`storeFetched`), `tacky/xmpp/messages/mam.tcl` (`-ids`) |
 | **Disco feature** | `urn:fluux:poll:0` |
 | **Depends on** | XEP-0444 (the votes), XEP-0045, XEP-0421 (the voters and the creator in a room), XEP-0428, XEP-0334 (`<store/>`), XEP-0313 (the poll fetched by id), XEP-0359 |
 

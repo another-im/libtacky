@@ -448,8 +448,8 @@ test mod-an-archived-edit-under-an-id-handed-on-is-not-its-first-holders \
         mod_page [mod_archived mallory occ-r e1 "hers, seen" 60 m1]
         set out [mod_shown "his words" "hers, seen" "his, mended"]
         # As the next start has it.
-        array unset [$c.muc info vars TakenOccupants]
-        set [$c.muc info vars TakenRead] 0
+        array unset [$c.muc.occids info vars TakenOccupants]
+        set [$c.muc.occids info vars TakenRead] 0
         mod_page [mod_archived mallory occ-r e2 "hers, again" 61 m1]
         mod_page [mod_archived mallory occ-r m3 "her line" 62]
         mod_page [mod_archived mallory occ-r e3 "her line, mended" 63 m3]
@@ -499,3 +499,109 @@ test mod-a-live-edit-with-an-old-delay-is-not-the-first-holders \
         mod_live_edit romeo occ-r e9 "his, mended" m1 $ROOM
         lappend out [mod_shown "his words" "his, mended"]
     } -result {{1 1} {1 1} {1 1} {1 1} {0 1}}
+
+# Whose a room's message is, asked place by place (message.tcl
+# ArchivedOwnIdOf, RoomCopyOfOurs, ArchivedOwnOrHold, RoomCopyOwnOrHold,
+# settle, PendingOwnIdOf): what no whole way above misses
+# when one line of it changes.
+proc mod_line {nick occ args} {
+    array set o {-type groupchat -id "" -origin "" -room "" -by "" -sid ""}
+    array set o $args
+    if {$o(-room) eq ""} { set o(-room) $::ROOM }
+    j message -type $o(-type) -from $o(-room)/$nick {*}[if {$o(-id) ne ""} {list -id $o(-id)}] {
+        j body -body x
+        if {$occ ne ""} { j occupant-id -ns $::NS_OCC -id $occ }
+        if {$o(-origin) ne ""} { j origin-id -ns urn:xmpp:sid:0 -id $o(-origin) }
+        if {$o(-sid) ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by $o(-by) -id $o(-sid) }
+    }
+}
+proc mod_held {{room ""}} {
+    if {$room eq ""} { set room $::ROOM }
+    dict getdef [set [$::_client message senders info vars ProvisionalOwn]] $room?join {}
+}
+
+test mod-an-archived-line-s-own-id \
+    {an archived line of ours has its id for our own, its origin-id when it has none; another occupant's under our nick has none, nor what is no groupchat} \
+    {*}$mod_common -body {
+        mod_join me occ-me $FEATURES
+        lmap line [list [mod_line phone occ-me -id i1 -origin o1] [mod_line phone occ-me -origin o1] \
+                [mod_line me occ-bob -id i1] [mod_line me "" -id i1] [mod_line phone occ-me -id i1 -type chat]] {
+            $::_client message ArchivedOwnIdOf $::ROOM?join $line
+        }
+    } -result {i1 o1 {} {} {}}
+
+test mod-a-room-s-copy-is-ours-by-nick-or-by-occupant-id \
+    {a copy from the room under our nick, or with our occupant id under another, is ours; not another's, not our nick's in another room, and none in a one-to-one chat} \
+    {*}$mod_common -body {
+        mod_join me occ-me $FEATURES
+        lmap {chat occ line} [list \
+            $::ROOM?join "" [mod_line me ""] \
+            $::ROOM?join occ-me [mod_line phone occ-me] \
+            $::ROOM?join occ-bob [mod_line bob occ-bob] \
+            $::ROOM?join "" [mod_line me "" -room other@muc.example.com] \
+            $::ROOM/bob occ-me [mod_line me occ-me]] {
+            $::_client message RoomCopyOfOurs $chat $line $occ
+        }
+    } -result {1 1 0 0 0}
+
+test mod-nothing-is-held-where-the-answer-is-in \
+    {with the room's word and our own id in, another's line is not held for later; nor is any of a room that answered without occupant ids} \
+    {*}$mod_common -body {
+        mod_join me occ-me $FEATURES
+        $::_client message ArchivedOwnOrHold $::ROOM?join a1 [mod_line bob occ-bob -id i1]
+        set out [list [mod_held]]
+        set ::ROOM other@muc.example.com
+        try {
+            mod_join me occ-me [list http://jabber.org/protocol/muc]
+            $::_client message ArchivedOwnOrHold $::ROOM?join a2 [mod_line me occ-me -id i2]
+            lappend out [$::_client muc TrustsOccupantId $::ROOM] [mod_held]
+        } finally { set ::ROOM room@muc.example.com }
+        set out
+    } -result {{} 0 {}}
+
+test mod-a-live-copy-is-held-by-the-room-s-own-stanza-id \
+    {a copy replayed at the join, before the room has answered, is held under the stanza-id the room gave it; one that names only somebody else's archive is not} \
+    {*}$mod_common -body {
+        $::_client muc join -jid $::ROOM -nick me
+        $::_client message RoomCopyOwnOrHold $::ROOM?join [mod_line me occ-me -id i1 -by evil@example.org -sid e1]
+        set out [list [mod_held]]
+        $::_client message RoomCopyOwnOrHold $::ROOM?join [mod_line me occ-me -id i2 -by $::ROOM -sid r2]
+        lappend out [mod_held]
+    } -result {{} {r2 occ-me i2}}
+
+test mod-what-is-held-waits-for-both-the-room-and-our-own-id \
+    {a line held before the room answered stays held when the room vouches and our own id is not in yet, and is ours when it comes; a room that answers without occupant ids lets it go} \
+    {*}$mod_common -body {
+        $::_client muc join -jid $::ROOM -nick me
+        $::_client message messagestore store [list [dict create timestamp 1000000 chat_jid $::ROOM?join \
+            from_jid $::ROOM/me body "from my phone" server_id S1 origin_id i1]]
+        $::_client message ArchivedOwnOrHold $::ROOM?join S1 [mod_line me occ-me -id i1]
+        set out [list [llength [mod_held]]]
+        mod_info_answer $FEATURES
+        lappend out [llength [mod_held]] [mod_own "from my phone"]
+        mod_presence me 1 occ-me
+        lappend out [llength [mod_held]] [mod_own "from my phone"]
+        set ::ROOM other@muc.example.com
+        try {
+            $::_client muc join -jid $::ROOM -nick me
+            $::_client message ArchivedOwnOrHold $::ROOM?join S2 [mod_line me occ-me -id i2]
+            lappend out [llength [mod_held]]
+            mod_info_answer [list http://jabber.org/protocol/muc]
+            lappend out [llength [mod_held]]
+        } finally { set ::ROOM room@muc.example.com }
+        set out
+    } -result {3 3 0 0 1 3 0}
+
+test mod-a-pending-send-alone-is-confirmed-by-its-copy \
+    {our copy in the archive names a send of ours by origin-id, else by id, while that send is pending; one the server has had already is not named again, nor is one by another's copy} \
+    {*}$mod_common -body {
+        mod_join me occ-me $FEATURES
+        foreach {ts own status} {1000000 sent "" 2000000 waits pending} {
+            $::_client message messagestore store [list [dict create timestamp $ts chat_jid $::ROOM?join \
+                from_jid $::ROOM/me body $own server_id "" own_id $own origin_id $own server_status $status]]
+        }
+        lmap line [list [mod_line me occ-me -id x -origin waits] [mod_line me occ-me -id waits] \
+                [mod_line me occ-me -id sent -origin sent] [mod_line bob occ-bob -id waits]] {
+            $::_client message PendingOwnIdOf $::ROOM?join $line
+        }
+    } -result {waits waits {} {}}

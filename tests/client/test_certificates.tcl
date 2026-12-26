@@ -471,7 +471,7 @@ tacky_test cert-pin-use-given-or-both {-source names the use whatever was refuse
             [llength [lsearch -all -glob [tacky account TlsOverrides user@example.com] *sha256*]]
     } -result {https {} {} 1 1 2 2}
 
-tacky_test cert-pin-use-records {certtrust.tcl: a record stored before 1.3.8 (no pin_use) or with a use that reads as neither pins for both; one for xmpp or https only for that; an exception is for both whatever the pin's use} \
+tacky_test cert-pin-use-records {certificates.tcl: a record stored before 1.3.8 (no pin_use) or with a use that reads as neither pins for both; one for xmpp or https only for that; an exception is for both whatever the pin's use} \
     {*}$common \
     -body {
     set fp [join [lrepeat 32 AB] :]

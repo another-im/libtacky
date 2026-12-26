@@ -50,7 +50,7 @@ namespace eval ::tacky::xmpp::session::console {
     variable NS_STREAM http://etherx.jabber.org/streams
     # The capabilities a stanza carries, by namespace and tag: one rule
     # set, read by Rule here and by jlog's log_redact_node
-    # (tacky/xmpp/modules/jlog.tcl), so the console hides what the log
+    # (tacky/xmpp/base/log.tcl), so the console hides what the log
     # blanks (audit 2026-12-07 B5). `text` hides the element's text,
     # `attrs NAMES` those attributes. A child element inherits its
     # parent's namespace (a node built with `j` carries none of its own).

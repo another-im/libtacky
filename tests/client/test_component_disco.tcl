@@ -1,4 +1,4 @@
-# tacky::xmpp::component's disco.tcl (tacky/xmpp/component/disco.tcl): the
+# tacky::xmpp::component's disco.tcl (tacky/xmpp/services/component/component-disco.tcl): the
 # XEP-0030 responder over a component on fakepeer, like test_component.tcl --
 # info on the domain (identities sorted, features sorted and unique, a
 # XEP-0128 form through offer with type result), info on a registered node,
@@ -95,7 +95,7 @@ proc condition {node} {
 set common {-cleanup cleanup}
 set ::H ""
 
-# -- parsing a disco answer (the client half's own shapes, tacky/xmpp/modules/disco.tcl) --
+# -- parsing a disco answer (the client half's own shapes, tacky/xmpp/discovery/disco.tcl) --
 
 proc query {r} { return [lindex [dict get $r children] 0] }
 

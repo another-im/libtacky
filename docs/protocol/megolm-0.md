@@ -2,10 +2,10 @@
 
 Status: Implemented, the device side (since 1.3.0-rc9; replaces
 [matrix-e2e-0.md](matrix-e2e-0.md), which is retired: neither spoken nor
-read, §11). Code: `tacky/xmpp/modules/matrix.tcl` (the
-device; the module and its API keep the name `matrix`), `tacky/xmpp/megolm.tcl`
+read, §11). Code: `tacky/xmpp/encryption/olm/matrix.tcl` (the
+device; the module and its API keep the name `matrix`), `tacky/xmpp/encryption/olm/megolm-rules.tcl`
 (the rules of this document that need no XMPP: ids, items, the binding's
-bytes), `tacky/xmpp/matrix.tcl` (the Matrix JSON, no XMPP), `tacky::olm`
+bytes), `tacky/xmpp/encryption/olm/olm-protocol.tcl` (the Matrix JSON, no XMPP), `tacky::olm`
 (Olm, Megolm, SAS and Ed25519 over vodozemac, `ext/olm`). Suites:
 `tests/client/test_megolm_rules.tcl`, `test_megolm.tcl` (two accounts,
 three devices, no gateway), `test_matrix*.tcl` (a gateway that only
@@ -25,7 +25,7 @@ keys: from the fourth change within 24 hours, the first pool counted, the
 old pool is retracted and no new one may be published, so claims get the
 fallback key until the oldest batch is a day old. Not implemented: a
 device being removed (its account removed or disabled,
-`matrix_e2e_enabled` turned off) retracts neither its pool items nor its
+`olm_enabled` turned off) retracts neither its pool items nor its
 device item. (The pool items of an id the same device had before, §1.2, do
 go, when the pool is next read.)
 
@@ -205,7 +205,7 @@ its contacts' and its own items.
   so it enforces what it can: an id once seen with one Ed25519 key is
   never taken with another (blocked until the user decides, `<KeyChanged>`);
   and where it learns the device's full JID (a voice call, §9) the id must
-  be §1.2's for that JID (`megolm.tcl:bound_to`).
+  be §1.2's for that JID (`megolm-rules.tcl:bound_to`).
 - A device gone from the node is kept as it was last known (its key and
   trust), so one that comes back is the one we knew.
 - `<omemo/>` is optional: §8.3.

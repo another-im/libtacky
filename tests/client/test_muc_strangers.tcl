@@ -653,6 +653,19 @@ test muc-strangers-second-mediated-invite-from-a-room-folds-into-the-first \
         list [ms_invite_rows new@muc.example.org?join] $deleted
     } -result {{{{the team} pending}} 1}
 
+test muc-strangers-the-row-an-invite-folds-into-is-told-with-its-reason \
+    {the row a second invitation was merged into is told again (<Edited>), once, with the reason it took} \
+    {*}$ms_common -body {
+        ms_open
+        ms_invite_reason new@muc.example.org friend@example.org ""
+        set ::_emitted {}
+        ms_invite_reason new@muc.example.org friend@example.org "the team"
+        lmap e $::_emitted {
+            if {[lrange $e 0 1] ne {message <Edited>}} continue
+            dict get [lrange $e 2 end] -message content reason
+        }
+    } -result {{the team}}
+
 test muc-strangers-invites-from-two-rooms-stay-two-rows \
     {invitations from two different rooms are not merged} \
     {*}$ms_common -body {
@@ -739,6 +752,24 @@ test muc-strangers-an-invite-while-in-the-room-is-used-up-by-the-stay \
         ms_occupant_invite again
         lappend out [ms_events <Invite>]
     } -result {accepted {accepted {}} 2}
+
+test muc-strangers-invites-used-up-leave-the-chat-list-told \
+    {the invitations of a room with no bookmark used up: the chat list tells the room's entry once, and not again when none waits} \
+    {*}$ms_common -body {
+        ms_open
+        set room new@muc.example.org
+        ms_invite_reason $room friend@example.org a
+        set out {}
+        foreach again {0 1} {
+            set ::_emitted {}
+            $::_client message InvitesAccepted $room
+            lappend out [llength [lmap e $::_emitted {
+                if {[lindex $e 0] ne "chatlist" || [dict get [lrange $e 2 end] -jid] ne "$room?join"} continue
+                set e
+            }]]
+        }
+        lappend out [ms_states $room?join]
+    } -result {1 0 accepted}
 
 test muc-strangers-invites-accepted-before-are-marked-once \
     {issue #134, rows an earlier version stored: at the first start an unanswered invitation of a room this account was in (its features kept) is marked accepted, one of a room never entered stays pending, a direct one in its inviter's chat is left alone; it runs once} \

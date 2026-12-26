@@ -8,7 +8,7 @@
 | **Namespace** | `https://ns.another.im/silent/0` (an element on a `<message/>`) |
 | **Status** | Legacy since v1.4.0: read and advertised, never written; superseded by [hints-0.md](hints-0.md), removed in the release after 1.4.0 |
 | **Since** | v1.1.4 |
-| **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `WithSilent`, `IsSilent`, the sends' `silent` argument, `WriteOrFail`, Classify), `tacky/xmpp/modules/messagestore.tcl` (the `silent` column), `tacky/xmpp/modules/omemo.tcl` (`SERVER_SIDE`: read outside the envelope only), `tacky/xmpp/modules/notify.tcl` (`<Notify>`'s `silent`), `tacky/xmpp/modules/callinbox.tcl` (`<Sealed>`'s), `tacky/xmpp/modules/mtproto.tcl` (a Telegram secret chat's flag), `tacky/xmpp/modules/otr.tcl` (beside an OTR body) |
+| **Code** | `tacky/xmpp/messages/message/content/silent.tcl` (`SilentEl`, `WithSilent`, `IsSilent`), `tacky/xmpp/messages/message.tcl` (the sends' `silent` argument, `WriteOrFail`, Classify), `tacky/xmpp/messages/messagestore.tcl` (the `silent` column), `tacky/xmpp/encryption/omemo/outside.tcl` (`SERVER_SIDE`: read outside the envelope only), `tacky/xmpp/notify/notify.tcl` (`<Notify>`'s `silent`), `tacky/xmpp/notify/lockedinbox.tcl` (`<Sealed>`'s), `tacky/xmpp/encryption/mtproto/mtproto.tcl` (a Telegram secret chat's flag), `tacky/xmpp/encryption/otr/otr.tcl` (beside an OTR body) |
 | **Disco feature** | `https://ns.another.im/silent/0` (`message.tcl` constructor): this client reads the marker |
 | **Depends on** | RFC 6121; read beside XEP-0334's proposed `<no-notify/>` |
 
@@ -41,7 +41,7 @@ read as this marker (§4) and never written.
 
 ## 3. Wire format
 
-An empty element, a direct child of the `<message/>` (`message.tcl
+An empty element, a direct child of the `<message/>` (`silent.tcl
 SilentEl`):
 
 ```xml

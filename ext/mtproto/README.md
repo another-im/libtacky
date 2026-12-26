@@ -4,7 +4,7 @@ The Tcl 9 binding of `tacky-mtproto` (`include/tacky_mtproto.h`): MTProto
 2.0's end-to-end encryption as the package `tacky::mtproto`, commands
 `tacky::mtproto::*`, bytes in and bytes out. The protocol above it (the TL
 objects, layers, sequence numbers, re-keying and the store) is
-`tacky/xmpp/mtproto.tcl`. Until 1.3 these were the commands
+`tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl`. Until 1.3 these were the commands
 `tacky::crypto::mtproto::*` of the package `tacky::crypto`; the names after
 the namespace, the arguments and the results are unchanged.
 

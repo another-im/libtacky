@@ -1,10 +1,167 @@
 # Changes
 
-## Unreleased
+## 1.5-rc3 — 2026-12-26
 
-Changed
-- The licence is GPL-3.0-only from here on, it was GPL-3.0-or-later. Versions
-  up to 1.5.0-rc2 stay under what they were released with.
+Changes since 1.5.0-rc2. Versions are named 1.5-rc3, 1.5, 1.5-1 from here on.
+
+Closed issues
+- calls: a call with Psi 2.0 in an OMEMO chat connects (#135)
+- calls: ending a screen share with no camera to open ends the picture on the other side too (#139)
+- history: a device of yours older than 1.4 is named once, by `<DeviceOutdated>` (#81)
+- mux: the library goes on answering after Leave in a voice channel whose sound server was restarted (#106)
+
+For the host application
+- licence: GPL-3.0-only from this version on, was GPL-3.0-or-later
+- storage: stores of 1.4.6 and 1.5.0-rc2 open as they are; going back to those versions works
+- schema: regenerate host bindings from `schema/tacky.schema.json`; no method, event, argument or field was removed
+- tcl: the files of `tacky/xmpp` are in other folders; `package require` names are unchanged, a program that sources files by path has to follow
+- storage: `import` answers `BackupRestored`: the fields of before and `enabled`, the accounts the backup had enabled
+- account: `link_device` and `parse_uri` answer `way` (`tor`, `i2p`, `proxy` or empty): ask the user before `account enable`
+- account: `change_password` fails with `TACKY ACCOUNT PASSWORD_NEEDED` where the server wants the current password
+- conn: `resume` with `acc` does not connect a disabled account
+- message: a retraction refused after it was sent is undone and told as `<EditRefused>` with `change` `retract`
+- message: `retry` and `retry_upload` encrypt where the chat is encrypted by now
+- message: `history` of a stranger's chat not written to and with no messages here is an empty page while `messages_from_strangers` is off; what was held back comes after the yes, told by `<CatchupDone>`
+- message: `history`, `goto`, `search` and `fetch` fail with "The messages could not be saved on this device" when the store fails; they were never answered
+- message: `untrusted_sender` is set in more cases for Megolm; `sender_fp` can be `claimed:` and a key
+- setting: `matrix_e2e_enabled` is now `olm_enabled`; the stored value stays, the old name is still taken by `get` and `set`
+- matrix: with `olm_enabled` 0, sending to a Megolm chat fails with `MESSAGE CARRIER_OFF matrix`
+- notify: `<MissedCall>` comes also while the main tier is locked, with an empty `nick`
+- media: a host that names no `-media-backend` gets `auto`; it did not start before
+- calls: `<Ended>` and `<Failed>` have `peer` and `timestamp`
+- storage: `import` takes `enable`; with 0 every account is restored disabled
+
+New
+- account: `set` takes `resource`, the resource name asked of the server
+- megolm: mentions in chats between XMPP accounts, in messages, captions and corrections
+- message: `send_file` and `send_album` take `require_encryption`: encrypted or not at all
+- notify: `told`, the host names the messages it has shown itself
+- notify: `confirms`, a locked message counts as told only once the host says it was shown
+- notify: `<Notify>` has `told`; `<Sealed>` has `again` and `more`
+- sync: `set` and `delete` take `seen` and `seen_dev` and do not write over a newer entry; the answer has `written`
+
+Security
+- deltachat: a mail its domain did not sign changes no key held for its sender
+- file: leave no decrypted copy on disk after a crash or a failed download
+- matrix: do not upload the keys of chats known to be between XMPP accounts to the server's key backup
+- megolm: encrypt only to verified devices once a contact is verified
+- megolm: keep a chat encrypted once it was, whatever a gateway says of its room
+- megolm: limit the one-time keys handed out
+- megolm: mark messages as not trusted when their device, or another with the same key, is not trusted or not known
+- megolm: take a claimed one-time key only from the device asked
+- message: apply the rule for corrections to retractions in a room's private chat
+- message: encrypt what still waits in a chat that was switched to encryption: messages, files, albums, direct transfers; a file already uploaded in the clear fails
+- muc: hold messages and files for a room followed over MUC/Sub while it is being made private
+- omemo: open an OMEMO 2 message of a room only in the room its envelope names
+- omemo: settle whose a message is before anything of it is kept
+- strangers: judge archived errors by the same rule as messages
+- strangers: let nobody but contacts in when the rule cannot be evaluated
+
+Fixes
+- account: a QR-linked device on a server that cannot take its token says so, `<AuthError>` code `TOKEN_UNUSABLE`
+- account: links accept the same room names as invitations
+- album: send files announced before the chat was set to OpenPGP once the keys are here, not at the next connect
+- avatar: keep a new picture set together with a nickname on servers that convert it into the vCard
+- backup: list pictures of restored or handed-over chats in the chat's media
+- backup: restore an account with its proxy, Tor, I2P, SASL2, sign-in pin and resource settings
+- calls: a camera that does not open in a call answered before the unlock is a warning
+- calls: decline a ringing call on all devices with `hangup`
+- calls: do not accept a video the peer took back while keys were being fetched
+- calls: do not end a connected call over a late error to our offer, or a short break in its first minute
+- calls: end a call at the other side when it is given back before its session began
+- calls: end the call with a reason when the call or the answer cannot be delivered
+- calls: end and record a call once when the host hangs up inside an event
+- calls: keep ringing when the connection is replaced; stop ringing at the other side for a call being placed
+- calls: report a missed call when the caller ends the session while it rings
+- calls: show the emoji only once the peer is known not to be behind a gateway
+- calls: wait for our own OMEMO device list when a call starts right after connecting
+- caps: answer the versions said in the last quarter of an hour, also while the phone is locked
+- conn: retry a failed first connection without network after 5, 10, 20 and 60 seconds
+- conn: a disabled account makes no connection, HTTP requests with its `acc` included
+- files: a file on the device opens with the account disabled; one that is not there is refused with `account disabled`, code `TACKY ACCOUNT DISABLED`
+- deltachat: fetch the file of a group message that comes as a second mail
+- deltachat: show a stranger's request once per start or day, not at every reconnect
+- file: do not delete another account's direct transfers or opened files
+- file: keep a file readable when encrypting it at rest was interrupted
+- file: retry an upload refused with 403 under a plain name
+- groupcall: always answer a join of the call's room that ended early or was replaced
+- jinglefile: answer an offer without a file description with bad-request
+- jinglefile: go on over the next transport when a direct transfer stalls
+- jinglefile: name the message a directly sent file answers
+- jinglefile: refuse an in-band offer at once when this build cannot take it
+- jinglefile: send the caption of a file sent directly with it, not at the next connect
+- matrix: an account has one gateway, which may move to another address
+- matrix: restore keys of XMPP chats an older version backed up when the user asks for a restore
+- megolm: apply retractions whose key comes late
+- megolm: fetch older messages for a newly linked device from the account's verified devices
+- megolm: keep the user's trust decisions on devices
+- megolm: keep room keys coming when one sender's keys cannot be read or the app stops while taking one in
+- megolm: read every waiting copy of a message, and messages without `sender_key`
+- megolm: remove one-time keys no service takes; renew the fallback key in long sessions
+- megolm: send what was written offline at the next connect, also after a restart
+- megolm: undo and report corrections and reactions that could not be sent
+- message: ask again for what the store failed to keep; it was acknowledged and lost
+- message: ask for missing parts of the archive after a sync that was cut short, refused, or ended within one second
+- message: choose with more care where a read of the archive goes on from on servers that do not announce `urn:xmpp:sid:0`
+- message: count receipts and markers in a room's private chat only for what that person was sent
+- message: take two messages with one sender's id for one message only when their words and time agree
+- message: encrypt a message once after its chat was moved from OpenPGP to OMEMO
+- message: go back a full thousand messages at a new device's first sync on Openfire
+- message: keep a live encrypted message whose opening failed, and open it later
+- message: keep a message of a followed room that came before the room said what it is, when the store fails or the app ends
+- message: keep the forward of a file uploaded again
+- message: keep the quote of a reply that waited for keys
+- message: read a page of the archive with one unreadable message in it
+- message: read on by time where the archive of such a server does not go on from the message asked after
+- message: store a message with a `<stanza-id/>` by no address
+- message: undo a refused correction of a room's private message
+- muc: ask for the member lists again after a room was left or its privacy changed
+- muc: complete a join, a leave or a nick change when the server normalises the nick
+- muc: do not come back to a room that was left while offline or that had lost us
+- muc: do not join twice a room that let us in before it said what it is
+- muc: give up a nick change the room never answers after two minutes
+- muc: keep a room joined just before the app closed (MongooseIM)
+- muc: keep a room that is destroyed or left and made again at once
+- muc: keep an invitation, and the time for a CAPTCHA, when the connection drops
+- muc: rejoin at once each time a server drops us from rooms on resume (MongooseIM)
+- muc: tell the authors of a room's messages also below one written before we had a nick
+- mucsub: send and read encrypted messages in a private room followed without joining
+- mux: do not join a room's channels again behind the leave
+- notify: do not repeat at a start what was already shown, also after the app was killed
+- notify: a locked start on Prosody does not tell again messages the open app has had
+- notify: do not withdraw a new notice because of an old read point
+- notify: report mentions from MUX channels never opened, after a lost connection and at a start
+- omemo: keep a message that waits for its sender's device list when the app is killed
+- openpgp: do not send the link of a file that was uploaded in the clear
+- otr: do not take a presence without a resource for a device
+- chatlist: keep the order of chats pinned on two devices that were apart
+- polls: keep the store hint of a poll sent again
+- pubsub: ask for a node once instead of taking events kept for an earlier session (MongooseIM)
+- push: find push on servers that announce it on their own address only (MongooseIM)
+- push: keep the other targets after one is removed, and renew registrations on resume
+- shared: ask for a contact's shared items on an event of an earlier session
+- sign-in: acknowledge messages received just before signing out
+- sign-in: use the password when a FAST token is accepted without proof (MongooseIM) or refused
+- sign-in: keep trying for as long as the server answers `temporary-auth-failure`
+- sign-in: use the password, not an unbound FAST token, on TCP where the account signs in with channel binding
+- sign-in: leave `from` out of a WebSocket stream in the clear
+- storage: keep the connection while the store is encrypted, decrypted or split
+- vcard: keep a picture, a nickname and a name changed together in vcard-temp
+
+Performance
+Work compared with 1.5.0-rc2
+- archive: shorter pages on slow devices, so that the connection stays responsive
+- http: 60-80 % less for chunked downloads, 25-40 % less for others
+- megolm: a sixteenth of the work to read a message in a room of 500, under half to send one
+- message: a quarter less to read a message, a third less to show a page of history, an eighth less to send
+- muc: a thirteenth of the work when 1,000 people of a private room of 2,000 drop out and return, a third when they leave
+- omemo: half the work to join a room of 200 and write there first, a third of it in one of 500; about half for each later message
+- start: an eighth more to load the code, a fifth more to open the store; three fifths more at the end of a catch-up with 200 new messages
+- store: no full reads of a chat for unread counts, room markers, invitations and deleted files
+
+Tests
+- features: Call Invites, Trust Messages, Automatic Trust Management, megolm/0 and the LiveKit client are implemented and tested; the import from Conversations is confirmed by the maintainer
+- servers: MongooseIM 6.13.0, with FAST, push and read points
 
 ## 1.5.0-rc2 — 2026-12-25
 

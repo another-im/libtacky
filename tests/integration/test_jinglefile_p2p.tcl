@@ -66,9 +66,9 @@ namespace eval ::test::p2p_int {
         await_sole_device $ROMEO $JULIET
         await_sole_device $JULIET $ROMEO
         # A data channel's DTLS fingerprint is sealed with OMEMO whatever
-        # the chat's switch (jinglefile.tcl WithSealed), so each needs the
+        # the chat's switch (datachannel.tcl WithSealed), so each needs the
         # other's device on its lists: a device fresh on the server goes on
-        # them only once its bundles are up (omemo.tcl ListHeld), a few
+        # them only once its bundles are up (publish.tcl ListHeld), a few
         # round trips more on MongooseIM, and a send before that found no
         # device to seal for and went by upload.
         foreach {c peer} [list [tacky client $ROMEO] $JULIET [tacky client $JULIET] $ROMEO] {

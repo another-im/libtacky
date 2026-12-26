@@ -1,9 +1,9 @@
-# The entity a shared XEP module of tacky/xmpp/modules/ runs on: the
-# component's (tacky/xmpp/component/entity.tcl), driven against fakepeer.tcl's
+# The entity a shared XEP module under tacky/xmpp/ runs on: the
+# component's (tacky/xmpp/services/component/entity.tcl), driven against fakepeer.tcl's
 # component listener as test_component.tcl drives the handle (its kind and
 # address, write and its default `from`, iq handlers and respond, requests
 # with their answer stanzas and the error stanza of a timeout or of the
-# stream's end, the shared failure rule of tacky/xmpp/fail.tcl, the bus
+# stream's end, the shared failure rule of tacky/xmpp/base/fail.tcl, the bus
 # events, emit, timers gone on destroy, log, and a module loaded on it and
 # reached through it); the rule itself (::tacky::xmpp::fail, error_node,
 # stanza_error); and the client's side of the same interface (iq.tcl's

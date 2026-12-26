@@ -1,5 +1,5 @@
-# XEP-0488 MUC Token Invite (since 1.2.0, tacky/xmpp/modules/muc.tcl and
-# muctoken.tcl): links made, listed and revoked through the room, and a join
+# XEP-0488 MUC Token Invite (since 1.2.0, tacky/xmpp/rooms/muc.tcl and
+# roominvite.tcl): links made, listed and revoked through the room, and a join
 # by link presenting the token as the join's password.
 package require tcltest
 namespace import ::tcltest::*

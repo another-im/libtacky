@@ -3,7 +3,7 @@
 OpenPGP (RFC 9580, RFC 4880) over [rPGP](https://github.com/rpgp/rpgp), the
 library Delta Chat uses, as one Rust crate with a C ABI: keys and bytes in,
 bytes out. No keyring, no trust model, no state, no files, no network. In
-libtacky `tacky/xmpp/modules/ox.tcl` is what uses it (XEP-0373, XEP-0374),
+libtacky `tacky/xmpp/encryption/openpgp/openpgp.tcl` is what uses it (XEP-0373, XEP-0374),
 over the Tcl binding `ext/openpgp`, the package `tacky::openpgp`;
 `WITH_OPENPGP=0` leaves both out of the build.
 

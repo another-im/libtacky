@@ -53,7 +53,7 @@ HTTP_PORT_HOST="${XMPP_HTTP_PORT:-5280}"
 export XMPP_HTTP_PORT="$HTTP_PORT_HOST"
 # The address the suites dial for DOMAIN (helpers.tcl: server_args).
 export XMPP_CONNECT_HOST=127.0.0.1
-# The XEP-0114 external component listener (tacky/xmpp/component's integration
+# The XEP-0114 external component listener (tacky/xmpp/services/component's integration
 # suite; helpers.tcl: server_component): XMPP_COMPONENT_PORT, else 5347,
 # on the loopback only, accepting COMPONENT_DOMAIN with
 # XMPP_COMPONENT_SECRET. Rigs side by side take their own port (5347 and
@@ -216,17 +216,17 @@ USERS=(
   # test_two_devices.tcl: the two-device account and its contact.
   "twodev:twodevpass"
   "twopeer:twopeerpass"
-  # test_history_transfer.tcl: an account whose two devices hand its
+  # test_history_transfer.tcl (until 1.3.0): an account whose two devices hand its
   # history from one to the other.
   "htdev:htdevpass"
-  # test_pins_sync.tcl: an account pinning messages on two devices, its contact.
+  # test_sync_store.tcl: an account pinning messages on two devices, its contact.
   "pinsync:pinsyncpass"
   "pinpeer:pinpeerpass"
   # test_mute_sync.tcl: an account whose chat levels follow it to its second
   # device, its contact.
   "mutesync:mutesyncpass"
   "mutepeer:mutepeerpass"
-  # test_tags.tcl: an account per case, its workspaces on two devices.
+  # test_tags.tcl (until 1.3.0): an account per case, its workspaces on two devices.
   "tagsdev1:tagsdev1pass"
   "tagsdev2:tagsdev2pass"
   "tagsdev3:tagsdev3pass"
@@ -294,10 +294,10 @@ USERS=(
   # test_chatlist_sync.tcl: an account whose two devices share pins and
   # unread marks through the sync store.
   "clsync:clsyncpass"
-  # test_chatstyle.tcl: an account with two devices of its own that share
+  # test_chatstyle.tcl (until 1.3.0): an account with two devices of its own that share
   # their chat styles.
   "stylea:styleapass"
-  # test_account_appearance.tcl: an account with two devices of its own
+  # test_account_appearance.tcl (until 1.3.0): an account with two devices of its own
   # (its accent, background, publish switch and per-chat looks) and the
   # contact who sees, or does not see, its published appearance.
   "appa:appapass"
@@ -347,6 +347,11 @@ USERS=(
   "e2ea:e2eapass"
   "e2eb:e2ebpass"
   "e2ec:e2ecpass"
+  # test_catchup_walk.tcl: the account that goes away and its two contacts,
+  # the archive read whole after each run.
+  "walka:walkapass"
+  "walkb:walkbpass"
+  "walkc:walkcpass"
   # test_verify.tcl: an account whose two devices verify each other
   # (verify/0), on no other suite's device list.
   "vfdev:vfdevpass"

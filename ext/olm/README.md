@@ -8,7 +8,7 @@ vodozemac: Olm (`m.olm.v1.curve25519-aes-sha2`), Megolm
 Ed25519 and, since 1.3.0, server-side key backup's encryption
 (`m.megolm_backup.v1.curve25519-aes-sha2`) with its recovery key. Everything else, the JSON and its signatures, device lists,
 who gets a room key, the to-device envelopes and their checks, rotation,
-trust and what is kept on disk, is `tacky/xmpp/matrix.tcl` and its module.
+trust and what is kept on disk, is `tacky/xmpp/encryption/olm/olm-protocol.tcl` and its module.
 
     package require tacky::olm 0.1
 

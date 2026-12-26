@@ -417,7 +417,7 @@ test groupcall-joiner-calls-those-in {the joiner initiates to everyone already a
 # presence carrying <muji><preparing/></muji>, then <content name> with no
 # creator and payload types with <parameter/> and <rtcp-fb/> children, and
 # a leg's session-initiate naming the room in <muji room/>. Not a live run
-# (tests/interop/README.md says how to do one).
+# (tests/interop/calls.md says how to do one).
 proc gc_dino_presence {nick jid preparing {video 1}} {
     j presence -from $::ROOM/$nick {
         j x -ns http://jabber.org/protocol/muc#user {
@@ -1951,6 +1951,50 @@ test groupcall-join-from-invite-ended {answering an invite to a call that is ove
             -self 1 -jid user@test.example.com/res -role moderator -affiliation owner -codes 201]
         gc_call_state bob@example.com
     } -result ended
+
+# The <Edited> of $chat's rows since the last look, by their invite's state.
+proc gc_told {chat} {
+    set out {}
+    foreach e $::_emitted {
+        if {[lrange $e 0 1] ne {message <Edited>}} continue
+        set e [lrange $e 2 end]
+        if {[dict get $e -jid] eq $chat} { lappend out [dict get $e -message content state] }
+    }
+    return $out
+}
+
+test groupcall-joined-tells-every-invite-to-it {two contacts invite us to one call: joined from the one, the other's row is told as joined too, before the call's rows are told for who is in it} \
+    {*}$groupcall_env -body {
+        c.conn feed [gc_call_invite $BOB chat]
+        c.conn feed [gc_call_invite carol@example.com/desk chat -id inv2]
+        c.groupcall join -chat bob@example.com \
+            -message_id [row_id_of c bob@example.com [lindex [gc_call_rows bob@example.com] 0 0]]
+        set to [gc_last_join]
+        set ::_emitted {}
+        c message SettleCall call@muc.example.com joined
+        set first [gc_told carol@example.com]
+        c message SettleCall call@muc.example.com ended
+        list $first [gc_told carol@example.com] [gc_told bob@example.com] [gc_call_state carol@example.com]
+    } -result {joined joined joined joined}
+
+test groupcall-own-invite-to-a-contact-is-told {our invite to a contact, which nobody echoes, is told as the chat's <New> and <Tail>} \
+    {*}$groupcall_env -body {
+        gc_clear_chats
+        set ::_emitted {}
+        c.groupcall invite -jid call@muc.example.com -to bob@example.com
+        lmap e $::_emitted {
+            if {[lindex $e 0] ne "message" || [lindex $e 1] ni {<New> <Tail>}} continue
+            list [lindex $e 1] [dict get [lrange $e 2 end] -jid]
+        }
+    } -result {{<New> bob@example.com} {<Tail> bob@example.com}}
+
+test groupcall-an-invite-known-by-its-stanza-id-alone {an invite with no id, whose row has the id attribute it came with and no other: the answer names that} \
+    {*}$groupcall_env -body {
+        c.conn feed [gc_bare_invite carol@example.com/desk chat m-w]
+        set ts [lindex [gc_call_rows carol@example.com] end 0]
+        [c.store db] eval {UPDATE chat_message SET own_id='', origin_id='', wire_id='m-w' WHERE chat_jid='carol@example.com'}
+        c message CallInviteRef carol@example.com $ts
+    } -result m-w
 
 test groupcall-join-own-room-refused {an invite naming one of our group chats is refused: no hidden join over it} \
     {*}$groupcall_env -body {

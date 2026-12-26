@@ -1,4 +1,4 @@
-# Files of Delta Chat's core in tacky_chatmail (tacky/xmpp/modules/chatmail.tcl):
+# Files of Delta Chat's core in tacky_chatmail (tacky/xmpp/networks/deltachat/deltachat.tcl):
 # mails of the shape core 2.73.0 really sent (header names, their order and
 # the parts, from mails captured between two test accounts), read by client c
 # of chatmail_fixture.tcl.

@@ -42,7 +42,7 @@ TACKY_DIR ?= .
 #                   time until an account turns it on.
 #   WITH_CHATMAIL   Delta Chat (chatmail) through the domain's mail gateway
 #                   (since 1.5.0): no crate or binding of its own but Tcl
-#                   (tacky/xmpp/chatmail/, modules/chatmail.tcl) over
+#                   (tacky/xmpp/networks/deltachat/, networks/deltachat/deltachat.tcl) over
 #                   OpenPGP's, so it follows WITH_OPENPGP unless named;
 #                   WITH_CHATMAIL=1 with WITH_OPENPGP=0 is an error. Off at
 #                   run time until an account turns it on.

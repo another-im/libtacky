@@ -196,6 +196,17 @@ proc ::tacky::xmpp::session::fast::NoneOk {S} {
     return [expr {[Get $S encrypted] eq "1" && ![sasl::Exception $S] && ![sasl::Pinned $S]}]
 }
 
+# Whether the account's password signs in here bound to the channel, as its
+# pin says it did: an unbound token (one from a WebSocket the resolver fell
+# back to) is then neither presented nor asked for. Its proof would sign in
+# whoever holds a valid certificate on the way; the password's would not.
+# A device with a token alone has nothing better to show.
+proc ::tacky::xmpp::session::fast::BoundHere {S} {
+    set pin [sasl::Pin $S]
+    return [expr {$pin ne "" && [dict get $pin mechanism] eq "plus" && ![sasl::Fallback $S]
+        && [Opt [Get $S config] -password] ne ""}]
+}
+
 # The stored token's mechanism when one is held, else "".
 proc ::tacky::xmpp::session::fast::Held {S} {
     set t [StoredOf [Get $S config]]
@@ -216,7 +227,7 @@ proc ::tacky::xmpp::session::fast::Present {S mechs} {
     if {$t eq "" || [Barred $S]} { return "" }
     set m [dict get $t mechanism]
     if {$m ni $mechs} { return "" }
-    if {$m eq $NONE && ![NoneOk $S]} { return "" }
+    if {$m eq $NONE && (![NoneOk $S] || [BoundHere $S])} { return "" }
     lassign [Binding $S $m] ok cb
     if {!$ok} { return "" }
     set count [dict get $t count]
@@ -268,7 +279,7 @@ proc ::tacky::xmpp::session::fast::Request {S mechs} {
         }
         # -ENDP offered with no end point to compute is a downgrade only on
         # a TLS this client runs (sasl::OwnTls); the browser's never binds.
-        if {$m eq "" && $noneOk && $NONE in $mechs
+        if {$m eq "" && $noneOk && $NONE in $mechs && ![BoundHere $S]
                 && !($ENDP in $mechs && ![lindex [Binding $S $ENDP 1] 0] && [sasl::OwnTls $S])} {
             set m $NONE
         }

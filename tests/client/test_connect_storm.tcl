@@ -263,7 +263,7 @@ set storm_env [tacky_env -mock conn -account $ACC -extra-setup {
 } -extra-cleanup {
     set ::storm::Seen 0
     set ::storm::GwType telegram
-    catch {[$::_client cget -owner] setting set -key matrix_e2e_enabled -value ""}
+    catch {[$::_client cget -owner] setting set -key olm_enabled -value ""}
 }]
 
 # The account's own nodes asked for (pubsub items gets with no `to`), in order.
@@ -362,8 +362,8 @@ test storm-matrix-old-lists-are-read-once-to-move-them \
     {*}$storm_env -body {
         set ::storm::GwType matrix
         # On (unset is on since 1.3.0), said outright.
-        [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
-        $::_client matrix OnSetting matrix_e2e_enabled 1
+        [$::_client cget -owner] setting set -key olm_enabled -value 1
+        $::_client matrix OnSetting olm_enabled 1
         set first [::storm::own_nodes [::storm::connect]]
         ::storm::conn fire_disconnect "gone"
         set second [::storm::own_nodes [::storm::connect]]

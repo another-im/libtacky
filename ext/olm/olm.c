@@ -58,7 +58,7 @@
  * olmsessionN, olmgroupN, olminboundN, olmsasN and olmkeypairN, freed by
  * their `free` or with the interpreter. The contract, what changes a handle
  * and when to persist it, is the header's and README.md's here; everything
- * Matrix means above the ratchets is tacky/xmpp/matrix.tcl's.
+ * Matrix means above the ratchets is tacky/xmpp/encryption/olm/olm-protocol.tcl's.
  *
  * Errors raise with -errorcode {TACKY tacky::olm STATUS OLM NAME}, the ABI's
  * negative status and its TACKY_OLM_E_* name without the prefix (RANDOM,

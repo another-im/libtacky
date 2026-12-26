@@ -128,6 +128,24 @@ test calls-group-leg-initiate-carries-muji {a group leg goes to the participant'
             [dict get [lindex [c.calls list] 0] group] [leg_event_names]
     } -result [list 0 $BOB session-initiate muji $ROOM $ROOM $BOB $ROOM {}]
 
+test calls-group-legs-list-is-true {the list at the head of legs.tcl of what differs for a leg names every method that asks whether a call is one, and no other} -body {
+    set dir [file join [file dirname [file normalize [info script]]] .. .. tacky xmpp calls]
+    set asks {}
+    foreach file [glob [file join $dir *.tcl]] {
+        # groupcall.tcl owns them; overview.tcl tells the room.
+        if {[file tail $file] in {groupcall.tcl overview.tcl}} continue
+        set method ""
+        foreach line [split [readFile $file] \n] {
+            if {[regexp {^    (?:tacky)?method (\S+)} $line -> method]} continue
+            if {[regexp {^\s*#} $line]} continue
+            if {[regexp {legs is |\$self is \$sid|(?:dict get \$call|\$record get \$sid) group\]} $line]} { dict set asks $method 1 }
+        }
+    }
+    set head [lindex [split [readFile [file join $dir legs.tcl]] \}] 0]
+    set listed [lmap {- name} [regexp -all -inline {(?n)^      ([A-Za-z]+(?:, [A-Za-z]+)*)  ? } $head] { split [string map {, ""} $name] }]
+    list [expr {[lsort [concat {*}$listed]] eq [lsort [dict keys $asks]]}] [expr {[dict size $asks] > 10}]
+} -result {1 1}
+
 test calls-group-leg-of-a-gateways-user-shows-no-sas-of-ours {a leg's participant may be a gateway's user too: his domain is asked, whoever dials, and until it is told, or told a gateway, the leg shows no emoji of ours} \
     {*}$leg_env -body {
         set out {}
@@ -225,3 +243,27 @@ test calls-group-leg-ends-quietly {a leg that ends leaves no call row and sends 
         list $kinds [leg_event_names] \
             [$db onecolumn {SELECT count(*) FROM chat_message WHERE kind='message'}]
     } -result {iq {<Encryption> <Warning> <Ended>} 0}
+
+test calls-group-leg-held-keeps-so-much {of what a held initiate's sender sends meanwhile MAX_HELD_STANZAS are kept, the next is refused resource-constraint} \
+    {*}$leg_env -body {
+        set ::accept_answer hold
+        c.conn feed [leg_initiate bob-sid $BOB $ROOM si1]
+        for {set i 0} {$i <= $::tacky_calls::MAX_HELD_STANZAS} {incr i} { c.conn feed [leg_transport_info bob-sid $BOB t$i] }
+        list [leg_answer t0] [leg_answer t[expr {$::tacky_calls::MAX_HELD_STANZAS - 1}]] [leg_answer t$::tacky_calls::MAX_HELD_STANZAS]
+    } -result {{} {} {error resource-constraint}}
+
+test calls-group-leg-the-peers-seal-failure-is-one {a leg the participant ends with security-error is a seal failure for groupcall, once; one ended with another fault is none} \
+    {*}$leg_env -body {
+        # groupcall asks at the leg's <Failed>, and once is all there is.
+        foreach who {c.groupcall ::c.groupcall} { catch {c bus unsubscribe $who} }
+        set ::accept_answer 0
+        set out {}
+        foreach {sid why} {s1 security-error s2 connectivity-error} {
+            c.conn feed [leg_initiate $sid $BOB $ROOM i$sid]
+            c.conn feed [j iq -type set -from $BOB -to user@test.example.com/res -id t$sid {
+                j #as-is [jingle_terminate_payload $sid $why]
+            }]
+            lappend out [c.calls TakeSealFailure $sid] [c.calls TakeSealFailure $sid]
+        }
+        set out
+    } -result {1 0 0 0}

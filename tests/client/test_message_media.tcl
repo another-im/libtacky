@@ -279,8 +279,8 @@ test media-history-purge-keeps-a-file-another-account-holds \
         mm_fake_downloads
         $::_client message messagestore applyRetract alice@example.com s3000000
         set h [$::_client file UrlHash https://x/b.mp4]
-        mock_rename ::tacky_file OtherAccountRows OtherAccountRows.real
-        mock_proc ::tacky_file OtherAccountRows {hash} {
+        mock_rename ::tacky_file_atrest OtherAccountRows OtherAccountRows.real
+        mock_proc ::tacky_file_atrest OtherAccountRows {hash} {
             if {$hash eq $::mm_shared} { return [list other@example.com [list iv key]] }
             return {}
         }
@@ -288,8 +288,8 @@ test media-history-purge-keeps-a-file-another-account-holds \
         try {
             tacky setting set -key preserve_history -value 0
         } finally {
-            mock_rename ::tacky_file OtherAccountRows {}
-            mock_rename ::tacky_file OtherAccountRows.real OtherAccountRows
+            mock_rename ::tacky_file_atrest OtherAccountRows {}
+            mock_rename ::tacky_file_atrest OtherAccountRows.real OtherAccountRows
         }
         file exists [$::_client file AttachPath https://x/b.mp4]
     } -result 1
@@ -324,6 +324,24 @@ test media-page-rows-are-message-dicts-with-facts \
              [lmap k {thumbpath hasthumb} {dict exists $att $k}] \
              [dict get $att downloaded] [dict get $att url]
     } -result {media https://example.org/page {https://one.example https://two.example} {1 1 1 1} {0 0} 0 https://x/c.pdf}
+
+test media-page-says-which-files-are-here \
+    {an attachment by a path that is a file reads downloaded, at that path; one by its address alone has the file module's hash of it; one with neither has empty facts} \
+    {*}$mm_common -body {
+        set here [file join [::tcltest::configure -tmpdir] mm-[pid].jpg]
+        close [open $here w]
+        mm_store [list [mm_msg 1000000 media image attachments [list \
+            [mm_att "" image/jpeg path $here] [mm_att https://x/a.jpg image/jpeg] [mm_att "" image/jpeg]]]]
+        set url [$::_client file describe -url https://x/a.jpg]
+        set row [lindex [tacky message media -acc $acc -chat alice@example.com] 0]
+        set out [lmap file [dict get $row content attachments] {
+            list [dict get $file downloaded] [expr {[dict get $file localpath] eq $here}] \
+                [dict get $file verified] [expr {[dict get $file hash] eq [dict get $url hash]}] \
+                [expr {[dict get $file hash] eq ""}]
+        }]
+        file delete $here
+        set out
+    } -result {{1 1 1 0 0} {0 0 0 1 0} {0 0 0 0 1}}
 
 test media-counts \
     {media_counts reports every kind, 0 when none, and media as the image-or-video union} \

@@ -1,4 +1,4 @@
-# The debug tap (modules/debugtap.tcl): a front end's XML console on one
+# The debug tap (client/debugtap.tcl): a front end's XML console on one
 # account's stream or on a registration's pre-auth stream. A tap asks the conn
 # for its -ondebugstanza hook, turns what the conn reports into debugtap
 # <Stanza> events, and lets the console write raw stanzas out.

@@ -1300,7 +1300,7 @@ proc redialled {ms features} {
     feats $features
 }
 
-test sasl-a-passing-refusal-is-retried-under-the-backoff {temporary-auth-failure, aborted and malformed-request say nothing against the password: under -autoreconnect a conn_error naming the condition and a redial after the backoff, on both paths; the fourth in a row is the auth error, and a sign-in that gets through starts the count over (RFC 6120 §6.5.12, PA2 M4)} -body {
+test sasl-a-passing-refusal-is-retried-under-the-backoff {temporary-auth-failure, aborted and malformed-request say nothing against the password: under -autoreconnect a conn_error naming the condition and a redial after the backoff, on both paths; temporary-auth-failure for as long as it is said; of the others the fourth in a row is the auth error, and a sign-in that gets through starts the count over (RFC 6120 §6.5.12, PA2 M4)} -body {
     set out {}
     foreach {cond f ns} [list temporary-auth-failure [mechs PLAIN] $NS_SASL \
             aborted [mechs PLAIN] $NS_SASL \
@@ -1316,15 +1316,29 @@ test sasl-a-passing-refusal-is-retried-under-the-backoff {temporary-auth-failure
     arig::new -autoreconnect 1 -backoff {100}
     arig::open
     feats [mechs PLAIN]
-    el [failure $NS_SASL temporary-auth-failure]
+    el [failure $NS_SASL aborted]
     for {set i 0} {$i < 3} {incr i} {
         redialled 100 [mechs PLAIN]
-        el [failure $NS_SASL temporary-auth-failure]
+        el [failure $NS_SASL aborted]
     }
     set ev [notable]
     lappend out [lmap e $ev {dict get $e type}] [auth_reason $ev] [st state]
     mockstream::advance 1000
     lappend out [st state]
+    # The server's database away: retried past any count, and a wrong
+    # password said afterwards is final at once.
+    arig::new -autoreconnect 1 -backoff {100}
+    arig::open
+    feats [mechs PLAIN]
+    el [failure $NS_SASL temporary-auth-failure]
+    for {set i 0} {$i < 12} {incr i} {
+        redialled 100 [mechs PLAIN]
+        el [failure $NS_SASL temporary-auth-failure]
+    }
+    lappend out [lsort -unique [lmap e [notable] {dict get $e type}]] [st state]
+    redialled 100 [mechs PLAIN]
+    el [failure $NS_SASL not-authorized]
+    lappend out [types] [st state]
     # Credentials that are wrong are final at once, retries or not.
     arig::new -autoreconnect 1 -backoff {100}
     arig::open
@@ -1337,15 +1351,15 @@ test sasl-a-passing-refusal-is-retried-under-the-backoff {temporary-auth-failure
     feats [mechs PLAIN]
     el [failure $NS_SASL temporary-auth-failure]
     lappend out [types]
-} -result {temporary-auth-failure 100 waiting aborted 100 waiting malformed-request 100 waiting {conn_error conn_error conn_error auth_error} {authentication failed: temporary-auth-failure (4 times in a row)} disconnected disconnected auth_error disconnected auth_error}
+} -result {temporary-auth-failure 100 waiting aborted 100 waiting malformed-request 100 waiting {conn_error conn_error conn_error auth_error} {authentication failed: aborted (4 times in a row)} disconnected disconnected conn_error waiting auth_error disconnected auth_error disconnected auth_error}
 
-test sasl-a-sign-in-that-gets-through-starts-the-passing-refusals-over {two temporary-auth-failures, a sign-in, and three more are all retried: the count is of refusals in a row (PA2 M4)} -body {
+test sasl-a-sign-in-that-gets-through-starts-the-passing-refusals-over {two aborted, a sign-in, and three more are all retried: the count is of refusals in a row (PA2 M4)} -body {
     arig::new -autoreconnect 1 -backoff {100}
     arig::open
     feats [mechs PLAIN]
-    el [failure $NS_SASL temporary-auth-failure]
+    el [failure $NS_SASL aborted]
     redialled 100 [mechs PLAIN]
-    el [failure $NS_SASL temporary-auth-failure]
+    el [failure $NS_SASL aborted]
     redialled 100 [mechs PLAIN]
     el "<success xmlns='$NS_SASL'/>"
     mockstream::header [arig::h] {id s2}
@@ -1358,7 +1372,7 @@ test sasl-a-sign-in-that-gets-through-starts-the-passing-refusals-over {two temp
     arig::drain
     for {set i 0} {$i < 3} {incr i} {
         redialled 100 [mechs PLAIN]
-        el [failure $NS_SASL temporary-auth-failure]
+        el [failure $NS_SASL aborted]
     }
     lappend r [lmap e [notable] {dict get $e type}]
 } -result {1 {conn_error conn_error conn_error conn_error}}
@@ -2055,6 +2069,18 @@ test anonymous-pow-a-passing-refusal-after-a-solution-is-retried {a temporary-au
     set r
 } -result {none 1 temporary-auth-failure 0}
 
+test anonymous-a-full-guest-server-is-not-dialled-for-ever {a guest's temporary-auth-failure (a full guest server's word) is retried three times in a row, the fourth is final: each dial may cost a proof of work} -body {
+    arig::new -anonymous 1 -username "" -password "" -autoreconnect 1 -backoff {100}
+    arig::open
+    feats [mechs ANONYMOUS]
+    el [failure $NS_SASL temporary-auth-failure]
+    for {set i 0} {$i < 3} {incr i} {
+        redialled 100 [mechs ANONYMOUS]
+        el [failure $NS_SASL temporary-auth-failure]
+    }
+    list [types] [st state]
+} -result {{conn_error conn_error conn_error auth_error} disconnected}
+
 test anonymous-pow-required-by-the-refusal-text {a server that asked for no proof of work and refuses with "proof of work required" ends the authentication with pow-required; another refusal stays its own condition} -body {
     set r {}
     foreach text {{proof of work required} {go away}} {
@@ -2257,6 +2283,52 @@ test sasl2-off-says-a-token-alone-needs-sasl2 {under -sasl2 off an account holdi
     }
     set r
 } -result {0 1 0 1}
+
+# What a session that holds a FAST token and ARGS does on FEATURES: how many
+# elements it sent, the auth error's condition, its relink, the state after it
+# and whether a dial is pending, and the token still held.
+proc token_alone {features args} {
+    arig::new -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE -autoreconnect 1 {*}$args
+    arig::open [expr {[dict exists $args -url] ? {transport websocket} : {}}]
+    feats $features
+    set n [llength [out]]
+    set ev [notable]
+    list $n [auth_condition $ev] [dict getdef [lindex [of $ev auth_error] 0] relink ""] [st state] [st retry_in_ms] \
+        [dict get [tacky::xmpp::session::Get $::arig::S config] -fast-token]
+}
+
+test token-alone-where-it-cannot-be-used {an account holding a FAST token alone sends nothing where the server offers no SASL2 (over TCP, and over a WebSocket, whose sasl2 `require` is auto), or SASL2 without FAST: the condition token-unusable, the token kept, no retry} -body {
+    set no "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism></authentication>"
+    list [token_alone [mechs SCRAM-SHA-256 PLAIN] -sasl2 auto] \
+        [token_alone [mechs PLAIN X-OAUTH2] -sasl2 auto -url wss://capulet.lit/ws] \
+        [token_alone $no -sasl2 auto]
+} -result {{0 token-unusable 0 disconnected {} tok-0} {0 token-unusable 0 disconnected {} tok-0} {0 token-unusable 0 disconnected {} tok-0}}
+
+test token-beside-a-password-goes-on {where the server offers no SASL2 an account with a password behind its FAST token signs in with the password, the token kept} -body {
+    set r [token_alone [mechs SCRAM-SHA-256 PLAIN] -sasl2 auto -password secret]
+    list [lindex $r 0] [lindex $r 1] [lindex $r 5]
+} -result {1 {} tok-0}
+
+test token-alone-refused-tries-no-empty-password {a FAST token that is the only credential and is refused as dead or expired is the one thing sent: relink 1, the token kept, no retry} -body {
+    set r {}
+    foreach cond {not-authorized credentials-expired} {
+        arig::new -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE -fast-token-expiry 2020-01-01T00:00:00Z -autoreconnect 1
+        arig::open
+        feats "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism><inline><fast xmlns='$NS_FAST'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication>[mechs PLAIN]"
+        lappend r [lmap a [out] { attr $a mechanism }]
+        el [failure $NS_SASL2 $cond]
+        set ev [notable]
+        lappend r [llength [out]] [auth_condition $ev] [dict get [lindex [of $ev auth_error] 0] relink] [st state] [st retry_in_ms]
+    }
+    set r
+} -result {HT-SHA-256-NONE 0 not-authorized 1 disconnected {} HT-SHA-256-NONE 0 credentials-expired 1 disconnected {}}
+
+test no-credential-at-all-sends-nothing {an account with no password and no token sends no empty password where the server offers no SASL2} -body {
+    arig::new -password "" -sasl2 auto
+    arig::open
+    feats [mechs SCRAM-SHA-256 PLAIN]
+    list [llength [out]] [auth_reason [notable]]
+} -result {0 {authentication failed: no password and no FAST token}}
 
 test sasl2-off-refuses-a-server-offering-sasl2-alone {under -sasl2 off, features offering SASL2 and no RFC 6120 <mechanisms/> end the authentication with the condition sasl2-only before anything is sent} -body {
     arig::new -sasl2 off -autoreconnect 1
@@ -2525,6 +2597,24 @@ test pin-fallback-websocket-holds-the-pin-as-far-as-it-can {a TCP account pinned
     }
     set r
 } -result {auth:SCRAM-SHA-256 {} response {} {} downgrade auth:PLAIN {} {} downgrade}
+
+test pin-comes-before-an-unusable-token {an account holding a FAST token alone: where the offer is below its pin (no SASL2; under -sasl2 off, or on the fallback WebSocket, PLAIN where SCRAM was used) it ends with the condition downgrade, not with one that has a host ask for the password; at the pin it is token-unusable; nothing is sent} -body {
+    set r {}
+    foreach {which open mechs} {
+        auto arig::open {SCRAM-SHA-256 PLAIN}
+        off arig::open PLAIN
+        auto framed_open PLAIN
+        off arig::open {SCRAM-SHA-256 PLAIN}
+        auto framed_open {SCRAM-SHA-256 PLAIN}
+    } {
+        arig::new -sasl2 $which -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE \
+            -sasl-pin {sasl2 1 mechanism scram}
+        $open
+        feats [mechs {*}$mechs]
+        lappend r [llength [out]] [auth_condition [notable]]
+    }
+    set r
+} -result {0 downgrade 0 downgrade 0 downgrade 0 token-unusable 0 token-unusable}
 
 test pin-fallback-websocket-records-nothing {a sign-in over the resolver's WebSocket fallback neither raises nor lowers the pin: no sasl_pin event and the session's pin as it was, a fresh account's included (it records at its next TCP sign-in, not from the fallback's offer)} -body {
     set r {}

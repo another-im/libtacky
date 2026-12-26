@@ -15,7 +15,7 @@
 | **Namespace** | `https://ns.another.im/schedule/0` (iq payloads, a headline's child, a disco feature and form) |
 | **Status** | Removed in 1.4.0 (implemented, the client side, from 1.1.4 to 1.3.10) |
 | **Since** | v1.1.4 |
-| **Code** | `tacky/xmpp/modules/schedule.tcl` (the client: `SchedulerOf`, `Resolve`, `Check`, `Hold`, `HoldFiles`, `Submit`, `OnSubmitted`, `ListAll`, `ListChat`, `ListedBy`, `OnMessage`, `OnChanged`, `Holds`, `Released`), `tacky/xmpp/modules/message.tcl` (the sends' `at`, `ScheduledWire`, Classify's release match), `tacky/xmpp/modules/omemo.tcl` (`OnMessage`: a released copy of ours goes to message.tcl undecrypted), `tacky/core/storage.tcl` (the `scheduled_message` table) |
+| **Code** | Until 1.3.10: `tacky/xmpp/schedule.tcl` (the client: `SchedulerOf`, `Resolve`, `Check`, `Hold`, `HoldFiles`, `Submit`, `OnSubmitted`, `ListAll`, `ListChat`, `ListedBy`, `OnMessage`, `OnChanged`, `Holds`, `Released`), `tacky/xmpp/messages/message.tcl` (the sends' `at`, `ScheduledWire`, Classify's release match), `tacky/xmpp/encryption/omemo/omemo.tcl` (`OnMessage`: a released copy of ours goes to message.tcl undecrypted), `tacky/core/storage.tcl` (the `scheduled_message` table) |
 | **Disco feature** | `https://ns.another.im/schedule/0` on the scheduler, with an XEP-0128 form of its limits |
 | **Depends on** | RFC 6120, RFC 6121, XEP-0030, XEP-0082, XEP-0128, XEP-0297, XEP-0359; XEP-0280 and XEP-0313 at the user's server |
 

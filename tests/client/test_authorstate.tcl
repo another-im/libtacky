@@ -250,6 +250,21 @@ test author-muc-leave-keeps-writers \
         lsort [dict keys [tacky author get -acc $acc -chat $room?join]]
     } -result {room@muc.example.com/ghost room@muc.example.com/talker}
 
+test author-secret-chat-is-its-contact's \
+    {a secret chat whose address its owner says is another contact's names that contact (client/ask.tcl secretPeer); with an owner that says nothing, or fails, whoever the address names} \
+    -constraints otrBuilt {*}$author_common \
+    -body {
+        roster_set alice@example.com Alice
+        roster_set bob@example.com Bob
+        $::_client otr start -jid alice@example.com/phone
+        set out {}
+        foreach answer {{return bob@example.com} {return ""} {error "store is locked"}} {
+            $::_client ask answer secretPeer other [list apply [list chat $answer]]
+            lappend out [dict remove [$::_client author Build alice@example.com/phone] $acc]
+        }
+        set out
+    } -result {{bob@example.com Bob} {alice@example.com Alice} {alice@example.com Alice}}
+
 set author_ready_common [tacky_env -mock conn -account $acc -bound-jid $acc/res]
 
 test author-fresh-session-rebuilds \

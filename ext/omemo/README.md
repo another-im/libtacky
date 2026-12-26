@@ -6,7 +6,7 @@ nothing more. The ratchet does the cryptography of OMEMO 0.3
 (`eu.siacs.conversations.axolotl`) and OMEMO 2 (`urn:xmpp:omemo:2`,
 XEP-0384 0.8 and later); everything else, device lists, bundles in
 XML, trust, which session belongs to which device, the stanzas and what is
-kept on disk, is `tacky/xmpp/modules/omemo.tcl`.
+kept on disk, is `tacky/xmpp/encryption/omemo/omemo.tcl`.
 
     package require tacky::omemo 0.2
 

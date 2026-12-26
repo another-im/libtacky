@@ -250,6 +250,54 @@ test ht-token-requests-prefer-the-strongest-binding {the mechanism asked for: no
     set out
 } -result {{} HT-SHA-256-NONE HT-SHA-256-EXPR HT-SHA-256-EXPR HT-SHA-256-ENDP HT-SHA-256-NONE {} {} {} HT-SHA-256-NONE}
 
+test ht-none-not-presented-where-the-password-binds {an account pinned to -PLUS that holds a -NONE token (issued on the WebSocket the resolver fell back to): on TCP the password signs in with -PLUS and a bound token is asked for, none where only -NONE is offered; on the fallback the token goes out; a device with the token alone presents it on TCP too, and so does an account whose pin says plain SCRAM} -body {
+    set cb "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'><channel-binding type='tls-exporter'/></sasl-channel-binding>"
+    set out {}
+    foreach {pinned password link mechs} {
+        plus secret {} {HT-SHA-256-NONE HT-SHA-256-EXPR}
+        plus secret {} HT-SHA-256-NONE
+        plus secret {transport websocket} HT-SHA-256-NONE
+        plus "" {} {HT-SHA-256-NONE HT-SHA-256-EXPR}
+        scram secret {} {HT-SHA-256-NONE HT-SHA-256-EXPR}
+    } {
+        arig::new -password $password -fast-token t -fast-token-mechanism HT-SHA-256-NONE \
+            -sasl-pin [dict create sasl2 1 mechanism $pinned cb "" ssdp 0]
+        tacky::xmpp::session::connect $::arig::S
+        set h [arig::h]
+        if {$link ne ""} { dict set ::mockstream::H($h) config endpoint websocket }
+        mockstream::binding $h exporter $::arig::EX
+        mockstream::opened $h [arig::link $link]
+        mockstream::header $h
+        arig::drain
+        mockstream::take $h
+        set plus [expr {$link eq "" ? "<mechanism>SCRAM-SHA-256-PLUS</mechanism>" : ""}]
+        feats "<authentication xmlns='$NS_SASL2'>$plus<mechanism>SCRAM-SHA-256</mechanism><inline><fast xmlns='$NS_FAST'>[join \
+            [lmap m $mechs { string cat <mechanism> $m </mechanism> }] ""]</fast></inline></authentication>[expr {$plus ne "" ? $cb : ""}]"
+        set a [lindex [out] 0]
+        lappend out [list [attr $a mechanism] [attr [child $a request-token $NS_FAST] mechanism]]
+    }
+    set out
+} -result {{SCRAM-SHA-256-PLUS HT-SHA-256-EXPR} {SCRAM-SHA-256-PLUS {}} {HT-SHA-256-NONE HT-SHA-256-NONE} {HT-SHA-256-NONE HT-SHA-256-EXPR} {HT-SHA-256-NONE HT-SHA-256-EXPR}}
+
+test ht-browser-websocket {the browser's own wss:// (encrypted, no TLS version named, nothing to bind), offered SASL2 and FAST there: the password signs in with SCRAM and asks for a -NONE token, and the next dial presents it and asks for the one after, under -sasl2 require too} -body {
+    set out {}
+    foreach which {auto require} {
+        foreach held {{} {-fast-token t -fast-token-mechanism HT-SHA-256-NONE}} {
+            arig::new -url wss://example.test/ws -sasl2 $which {*}$held
+            tacky::xmpp::session::connect $::arig::S
+            set h [arig::h]
+            mockstream::opened $h [arig::link {transport websocket tls_version ""}]
+            mockstream::header $h
+            arig::drain
+            mockstream::take $h
+            feats [sasl2 1 "" SCRAM-SHA-256]
+            set a [lindex [out] 0]
+            lappend out [attr $a mechanism] [attr [child $a request-token $NS_FAST] mechanism]
+        }
+    }
+    set out
+} -result [lrepeat 2 SCRAM-SHA-256 HT-SHA-256-NONE HT-SHA-256-NONE HT-SHA-256-NONE]
+
 test ht-binding-data {an -EXPR token is unusable without an exporter, bound to the exporter with one, and presented with the TLS 1.2 exporter when that is all there is (auth.rs, the same case's data_for)} -body {
     set out {}
     foreach b [list {} [dict create exporter $::arig::EX] [dict create end-point $::arig::EP tls12-exporter $::arig::EP]] {

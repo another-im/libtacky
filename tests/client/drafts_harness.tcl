@@ -1,4 +1,4 @@
-# Helpers for the sealed-drafts suites (chatsync.tcl): a client brought up
+# Helpers for the sealed-drafts suites (mute.tcl): a client brought up
 # with an OMEMO identity against omemo_fake_server's PEP, and other devices
 # of the same account played with an omemo_test_peer and a drafts
 # keypair of their own, sealing and opening with ::xmpp::client::pte_seal the way the
@@ -127,7 +127,7 @@ proc ::drafts_h::event {client from node itemId payload} {
         }
     }]
     # The burst the stanza opened settles at idle, as the event loop has it
-    # (client.tcl Durable): a draft is applied then (chatsync DraftQueue).
+    # (client.tcl Durable): what came is applied then.
     update idletasks
 }
 

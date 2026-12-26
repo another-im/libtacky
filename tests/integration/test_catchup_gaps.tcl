@@ -185,12 +185,17 @@ namespace eval ::test::catchup_gaps_int {
         waitUntil {![::test::catchup_gaps_int::joined $c]} $TIMEOUT
     }
 
+    # Whether $room says that it archives and not whose its ids are
+    # (MongooseIM's): where its walk came to is kept there (roomwalks.tcl
+    # RoomPlace), and is no walk left unfinished.
+    proc unsaid {c room} { expr {[$c message stanzaids unsaid $room] eq "1"} }
+
     # The room's archive read through on $c: no sync of the room running
     # or in line, and no walk left unfinished.
     proc synced {c} {
         variable CHAT
         expr {![$c message Syncing $CHAT] && ![$c message RoomSyncing $CHAT]
-            && [$c message RoomFrontier $CHAT get] eq ""}
+            && ([$c message RoomFrontier $CHAT get] eq "" || [unsaid $c [regsub {\?join$} $CHAT {}]])}
     }
 
     proc holes {c} {

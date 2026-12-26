@@ -1,4 +1,4 @@
-# tacky_matrix's megolm/0 side (tacky/xmpp/modules/matrix.tcl,
+# tacky_matrix's megolm/0 side (tacky/xmpp/encryption/olm/matrix.tcl,
 # docs/protocol/megolm-0.md): Olm and Megolm between XMPP accounts with no
 # gateway, on megolm_fixture.tcl -- juliet's devices c and e, romeo's d, a
 # PEP service per account and messages between bare JIDs.
@@ -364,7 +364,7 @@ test megolm-live-keys-not-used-are-bounded \
             ::mgx::pump
             # What the store kept is what a restart reads.
             set kept [dict size [[c store] module_get [c account_id] matrix live]]
-            set st [lindex [c matrix info vars St] 0]
+            set st [lindex [c.matrix.rows info vars St] 0]
             dict set $st live [dict map {k e} [dict get [set $st] live] { list [expr {[lindex $e 0] - 86400001}] [lindex $e 1] }]
             ::mgx::ask one@elsewhere.lit/r c0
             ::mgx::pump
@@ -399,22 +399,22 @@ test megolm-a-live-claims-answer-is-held-to-the-device \
         set acc [::tacky::olm account new]
         ::tacky::olm account generate_one_time_keys $acc 1
         set asked {}
-        mock_rename ::tacky_matrix OnClaim OnClaim.real
-        mock_proc ::tacky_matrix OnClaim {how tok m d verdict answer} { lappend ::mgx_verdicts $verdict }
+        mock_rename ::tacky_matrix_claims OnClaim OnClaim.real
+        mock_proc ::tacky_matrix_claims OnClaim {how tok m d verdict answer} { lappend ::mgx_verdicts $verdict }
         set ::mgx_verdicts {}
         try {
             set ok [j iq -type result -from $full -id x]
             c matrix OnClaimLive $full 1 $m $dev ok $ok
             c matrix OnClaimLive $full 1 $m $dev ok [j iq -type result -from $::mgx::ROMEO/other -id x]
-            set st [lindex [c matrix info vars St] 0]
+            set st [lindex [c.matrix.rows info vars St] 0]
             dict set $st device/$m/$dev [dict replace $rec trust blocked]
             c matrix OnClaimLive $full 1 $m $dev ok $ok
             dict set $st device/$m/$dev [dict replace $rec ed25519 [dict get [::tacky::olm account identity $acc] ed25519]]
             c matrix OnClaimLive $full 1 $m $dev ok $ok
             dict set $st device/$m/$dev $rec
         } finally {
-            mock_rename ::tacky_matrix OnClaim {}
-            mock_rename ::tacky_matrix OnClaim.real OnClaim
+            mock_rename ::tacky_matrix_claims OnClaim {}
+            mock_rename ::tacky_matrix_claims OnClaim.real OnClaim
         }
         set ::mgx_verdicts
     } -result {ok refused refused refused}
@@ -538,14 +538,14 @@ test megolm-a-retraction-that-does-not-go-leaves-the-row \
         set ts [c message send -chat $::mgx::ROMEO -body "stays"]
         ::mgx::pump
         set ::_emitted {}
-        mock_rename ::tacky_matrix Plan Plan.real
-        mock_proc ::tacky_matrix Plan {chat job} { $self Done $chat $job "no way" }
+        mock_rename ::tacky_matrix_sendqueue Plan Plan.real
+        mock_proc ::tacky_matrix_sendqueue Plan {chat job} { $self Done $chat $job "no way" }
         try {
             c message retract -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts]
             ::mgx::pump
         } finally {
-            mock_rename ::tacky_matrix Plan {}
-            mock_rename ::tacky_matrix Plan.real Plan
+            mock_rename ::tacky_matrix_sendqueue Plan {}
+            mock_rename ::tacky_matrix_sendqueue Plan.real Plan
         }
         set row [lindex [::mgx::rows c $::mgx::ROMEO] 0]
         list [dict get $row retracted] [dict get $row body] [lmap e [::mgx::events message <EditRefused>] {
@@ -573,14 +573,14 @@ test megolm-a-chat-once-megolm-never-goes-plain \
     } -result {0 1 1}
 
 test megolm-a-chat-of-megolm-with-the-module-off-takes-nothing-in-the-clear \
-    {matrix_e2e_enabled 0 in a build with Olm: send, send_file, edit and react in a chat that was Megolm's are refused {MESSAGE CARRIER_OFF matrix} and nothing leaves; a chat beside it goes on; on again, the chat is Megolm's as before} \
+    {olm_enabled 0 in a build with Olm: send, send_file, edit and react in a chat that was Megolm's are refused {MESSAGE CARRIER_OFF matrix} and nothing leaves; a chat beside it goes on; on again, the chat is Megolm's as before} \
     {*}$::mgx::common -body {
         ::mgx::up
         ::mgx::on
         set ts [c message send -chat $::mgx::ROMEO -body "sealed"]
         ::mgx::pump
-        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
-        c matrix OnSetting matrix_e2e_enabled 0
+        [c cget -owner] setting set -key olm_enabled -value 0
+        c matrix OnSetting olm_enabled 0
         set ::mgx::Wire {}
         set path [makeFile "x" off.txt]
         set id [row_id_of c $::mgx::ROMEO $ts]
@@ -596,8 +596,8 @@ test megolm-a-chat-of-megolm-with-the-module-off-takes-nothing-in-the-clear \
         ::mgx::pump
         set left [llength [lmap w $::mgx::Wire { if {[lindex $w 0] ne "c" || [dict get [lindex $w 1] tag] ne "message"} continue; set w }]]
         c message send -chat nurse@capulet.lit -body "plain as ever"
-        [c cget -owner] setting set -key matrix_e2e_enabled -value 1
-        c matrix OnSetting matrix_e2e_enabled 1
+        [c cget -owner] setting set -key olm_enabled -value 1
+        c matrix OnSetting olm_enabled 1
         ::mgx::pump
         c message send -chat $::mgx::ROMEO -body "sealed again"
         ::mgx::pump
@@ -699,7 +699,7 @@ test megolm-a-mention-in-an-event-whose-key-comes-late \
         set chat $::mgx::ROOM?join
         c message send -chat $chat -body first
         ::mgx::pump
-        set st [lindex [d matrix info vars St] 0]
+        set st [lindex [d.matrix.rows info vars St] 0]
         set k [lindex [d matrix Keys megolm_in/*] 0]
         set rec [d matrix Get $k]
         dict unset $st $k
@@ -775,7 +775,7 @@ test megolm-a-send-right-after-the-join-waits-for-the-member-list \
         set ::mgx::HoldAdmin 1
         ::mgx::join c $::mgx::ROOM
         # The room's members as asked for the first send are stale now.
-        set [lindex [c matrix info vars Fresh] 0] {}
+        set [lindex [c.matrix.chatrooms info vars Fresh] 0] {}
         c message send -chat $::mgx::ROOM?join -body "into the silence"
         ::mgx::pump
         after 1500 {set ::mgx::_w 1}
@@ -803,7 +803,7 @@ test megolm-a-line-to-a-room-that-is-away-waits-for-the-join \
             set ::mgx::RoomsAway 1
             dict unset ::mgx::Rooms $::mgx::ROOM occupants c
             ::mgx::relink c
-            set [lindex [c matrix info vars Fresh] 0] {}
+            set [lindex [c.matrix.chatrooms info vars Fresh] 0] {}
             c message send -chat $::mgx::ROOM?join -body "into the gap"
             ::mgx::pump
             after 1500 {set ::mgx::_w 1}
@@ -832,6 +832,70 @@ test megolm-no-megolm-in-a-semi-anonymous-room \
         list [::mgx::code {c matrix set_encrypted -jid $::mgx::LOBBY}] \
             [dict get [c matrix state -jid $::mgx::LOBBY] can_encrypt] [dict get [c matrix state -jid $::mgx::LOBBY] reason]
     } -result {{MATRIX ANONYMOUS_ROOM} 0 anonymous_room}
+
+test megolm-the-members-we-knew-stay-while-a-room-does-not-say \
+    {a Megolm room joined again whose member lists are asked and not answered yet has the members we knew, and our session of it stands; when they come without romeo, he is none and the session ends} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        c message send -chat $::mgx::ROOM?join -body one
+        ::mgx::pump
+        set now {{} {
+            set k [lindex [c matrix Keys room/*] 0]
+            list [lsort [dict keys [dict get [c matrix Get $k] members]]] \
+                [dict getdef [c matrix Get megolm_out/[string range $k 5 end]] members_changed 0]
+        }}
+        set out [list [apply $now]]
+        foreach cl {d c} { $cl muc leave -jid $::mgx::ROOM }
+        ::mgx::pump
+        set ::mgx::HoldAdmin 1
+        ::mgx::join c $::mgx::ROOM
+        c matrix state -jid $::mgx::ROOM
+        c message send -chat $::mgx::ROOM?join -body two
+        ::mgx::pump
+        lappend out [dict get [c muc MemberList $::mgx::ROOM] list] [apply $now]
+        dict set ::mgx::Rooms $::mgx::ROOM members [dict create $::mgx::JULIET owner]
+        ::mgx::releaseAdmin
+        ::mgx::pump
+        lappend out [apply $now]
+    } -result {{{@juliet:capulet.lit @romeo:montague.lit} 0} pending {{@juliet:capulet.lit @romeo:montague.lit} 0} {@juliet:capulet.lit 1}}
+
+test megolm-an-event-does-not-turn-a-mux-channel \
+    {a Megolm line comes in a room: where the room is a MUX channel, whose mode is its item's, the line is read and the chat's mode stays; in one that is none, the next line turns the chat Megolm} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        d omemo set_enabled -jid $::mgx::ROOM -value 0
+        ::mgx::pump
+        set out {}
+        foreach channel {general ""} {
+            mock_rename ::tacky_mux ChannelOf ChannelOf.real
+            mock_proc ::tacky_mux ChannelOf {jid} [list return $channel]
+            try {
+                c message send -chat $::mgx::ROOM?join -body line
+                ::mgx::pump
+            } finally { mock_rename ::tacky_mux ChannelOf {}; mock_rename ::tacky_mux ChannelOf.real ChannelOf }
+            lappend out [lindex [::mgx::bodies d $::mgx::ROOM?join] end] [d matrix IsMegolm $::mgx::ROOM?join]
+        }
+        set out
+    } -result {line 0 line 1}
+
+test megolm-no-megolm-in-an-open-room \
+    {a room that shows its occupants' JIDs but lets anybody in cannot be turned on, and says why} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::LOBBY [dict create $::mgx::JULIET owner $::mgx::ROMEO member] \
+            {http://jabber.org/protocol/muc muc_open muc_nonanonymous muc_persistent urn:xmpp:occupant-id:0}
+        ::mgx::join c $::mgx::LOBBY
+        set code [::mgx::code {c matrix set_encrypted -jid $::mgx::LOBBY}]
+        ::mgx::pump
+        list $code [dict get [c matrix state -jid $::mgx::LOBBY] can_encrypt] [dict get [c matrix state -jid $::mgx::LOBBY] reason]
+    } -result {{MATRIX OPEN_ROOM} 0 open_room}
 
 test megolm-a-member-removed-reads-nothing-after \
     {romeo is removed from the room: our next send is under a new session he gets no key of; fed the stanza all the same he cannot open it} \
@@ -969,7 +1033,7 @@ proc ::mgx::sasHeld {cl key} {
     list [dict get $v stage] [dict get $v reason] [llength [dict get $v emoji]]
 }
 proc ::mgx::sasKeys {cl} {
-    dict keys [set [lsearch -inline [$cl matrix info vars] *::Sas]]
+    dict keys [set [lsearch -inline [$cl.matrix.verification info vars] *::Sas]]
 }
 
 test megolm-sas-a-request-answered-on-another-device-ends-there \
@@ -1166,6 +1230,26 @@ test megolm-a-tap-on-an-own-device-does-not-trust-its-omemo-device \
         lappend out {*}[::mgx::ownOmemo]
     } -result {1 verified undecided 0 0 undecided 0 0}
 
+test megolm-a-trust-word-omemo-does-not-take-is-logged \
+    {omemo throws at a block of the device: the block stands here, and the log says that the OMEMO device did not follow} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        mock_rename ::tacky_omemo MegolmBlocked MegolmBlocked.real
+        mock_proc ::tacky_omemo MegolmBlocked {args} { error "no such row" }
+        set ::mgx::Said {}
+        set was [jlog cget -logproc]
+        jlog configure -logproc {apply {{opts} { lappend ::mgx::Said [dict get $opts -text] }}}
+        try {
+            c matrix trust -mxid [::mgx::mxid e] -device [::mgx::dev e] -trust blocked
+        } finally {
+            jlog configure -logproc $was
+            mock_rename ::tacky_omemo MegolmBlocked {}
+            mock_rename ::tacky_omemo MegolmBlocked.real MegolmBlocked
+        }
+        list [::mgx::trustOf c [::mgx::mxid e] [::mgx::dev e]] \
+            [llength [lsearch -all $::mgx::Said "*did not follow (MegolmBlocked): no such row*"]]
+    } -result {blocked 1}
+
 test megolm-a-tap-on-an-own-device-stored-before-1.4.0-does-not-cross-later \
     {a manual verification of an own Megolm device already in the store (an older version's tap) never crosses when the binding is judged again} \
     {*}$::mgx::common -body {
@@ -1232,6 +1316,115 @@ test megolm-a-forged-binding-binds-nothing \
         set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne $id} continue; set x }] 0]
         list [dict get $view bound] [dict get $view trust] [::mgx::trustOf d [::mgx::mxid c] [::mgx::dev c]]
     } -result {0 unverified verified}
+
+test megolm-a-binding-signed-by-the-megolm-device-alone-binds-nothing \
+    {a device of juliet's account says it is bound to her OMEMO device and signs that itself; the OMEMO device never signed it (its signature is another's binding's): no binding, and verifying the OMEMO device verifies nothing of it} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set jdev [c omemo VoiceDevice]
+        set acc [::tacky::olm account new]
+        set id [::mgx::G device_id $::mgx::JULIET evil [dict get [::tacky::olm account identity $acc] ed25519]]
+        set keys [::mgx::M jtext [::mgx::M device_keys $acc [::mgx::mxid c] $id]]
+        set real ""
+        foreach i [::mgx::items $::mgx::JULIET $::mgx::NS] { if {[xsearch $i -get @id] eq [::mgx::dev c]} { set real [xsearch $i device omemo -get node] } }
+        set mine [::tacky::olm account sign $acc \
+            [::mgx::G binding_ed_bytes $::mgx::JULIET $jdev [d omemo MegolmIdentityOf $::mgx::JULIET $jdev]]]
+        dict set ::mgx::Pep $::mgx::JULIET $::mgx::NS $id [j item -id $id {
+            j device -ns $::mgx::NS -id $id {
+                j keys -body $keys
+                j omemo -device $jdev -sig [xsearch $real -get @sig] -ed-sig $mine
+            }
+        }]
+        ::mgx::notify $::mgx::JULIET $::mgx::NS {}
+        ::mgx::pump
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state trusted
+        ::mgx::pump
+        set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne $id} continue; set x }] 0]
+        list [dict get $view omemo_device] [dict get $view bound] [dict get $view trust]
+    } -match glob -result {[1-9]* 0 unverified}
+
+test megolm-a-binding-signed-by-the-omemo-device-alone-binds-nothing \
+    {juliet's item as she wrote it, her OMEMO device's signature true, but with another key's in place of her Megolm device's own: no binding, and verifying the OMEMO device verifies nothing of the Megolm one} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set id [::mgx::dev c]
+        set jdev [c omemo VoiceDevice]
+        set real ""
+        foreach i [::mgx::items $::mgx::JULIET $::mgx::NS] { if {[xsearch $i -get @id] eq $id} { set real $i } }
+        set other [::tacky::olm account sign [::tacky::olm account new] "no word of hers"]
+        dict set ::mgx::Pep $::mgx::JULIET $::mgx::NS $id [j item -id $id {
+            j device -ns $::mgx::NS -id $id {
+                j keys -body [xsearch $real device keys -get body]
+                j omemo -device $jdev -sig [xsearch $real device omemo -get @sig] -ed-sig $other
+            }
+        }]
+        ::mgx::up d
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        d omemo trust -jid $::mgx::JULIET -device $jdev -state trusted
+        ::mgx::pump
+        set view [lindex [lmap x [d matrix devices -mxid [::mgx::mxid c]] { if {[dict get $x device_id] ne $id} continue; set x }] 0]
+        list [expr {[dict get $view omemo_device] == $jdev}] [dict get $view bound] [dict get $view trust] \
+            [d.matrix.devicetrust BoundTo [::mgx::mxid c] $id]
+    } -result {1 0 unverified {}}
+
+test megolm-a-users-master-key-verified-by-emoji-unblocks-nothing \
+    {a comparison that proved romeo's master key verifies his devices that the key vouches for, but one that is blocked stays so, and one it does not vouch for as it was} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set m [::mgx::mxid d]
+        c matrix Put user/$m {verified 0 master MASTER master_json {}}
+        foreach {dev ssk trust} {GOOD 1 unverified BLOCKED 1 blocked ALONE 0 unverified} {
+            c matrix Put device/$m/$dev [dict create ed25519 E$dev curve25519 C$dev signed_by_ssk $ssk trust $trust verified_by ""]
+        }
+        set v [lindex [c.matrix.verification info vars Sas] 0]
+        dict set $v t1 [dict create key t1 mxid $m chat "" applied 0 s [dict create txn t1 stage done s "" \
+            them [dict create user $m device NONE] verified ed25519:MASTER their_keys {ed25519:MASTER MASTER}]]
+        c.matrix.verification SasApply t1
+        set out [list [dict get [c matrix Get user/$m] verified]]
+        foreach dev {GOOD BLOCKED ALONE} { lappend out [dict get [c matrix Get device/$m/$dev] trust] }
+        dict unset $v t1
+        set out
+    } -result {1 verified blocked unverified}
+
+test megolm-a-master-key-named-but-not-proved-verifies-nobody \
+    {a comparison that names romeo's master key while its MACs were over another key under that name verifies neither romeo nor his devices} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set m [::mgx::mxid d]
+        c matrix Put user/$m {verified 0 master MASTER master_json {}}
+        c matrix Put device/$m/GOOD [dict create ed25519 E curve25519 C signed_by_ssk 1 trust unverified verified_by ""]
+        set v [lindex [c.matrix.verification info vars Sas] 0]
+        set out {}
+        foreach proved {OTHER MASTER} {
+            dict set $v t1 [dict create key t1 mxid $m chat "" applied 0 s [dict create txn t1 stage done s "" \
+                them [dict create user $m device NONE] verified ed25519:MASTER their_keys [dict create ed25519:MASTER $proved]]]
+            c.matrix.verification SasApply t1
+            lappend out [dict get [c matrix Get user/$m] verified] [dict get [c matrix Get device/$m/GOOD] trust]
+        }
+        dict unset $v t1
+        set out
+    } -result {0 unverified 1 verified}
+
+test megolm-a-user-verified-on-another-device-unblocks-nothing \
+    {our other device verified romeo's master key (the sync store's entry): his devices that the key vouches for are verified here, but one that is blocked stays so; an entry of another master key than the one here verifies nothing} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set m [::mgx::mxid d]
+        set out {}
+        foreach master {OTHER MASTER} {
+            c matrix Put user/$m {verified 0 master MASTER master_json {}}
+            foreach {dev ssk trust} {GOOD 1 unverified BLOCKED 1 blocked ALONE 0 unverified} {
+                c matrix Put device/$m/$dev [dict create ed25519 E$dev curve25519 C$dev signed_by_ssk $ssk trust $trust verified_by ""]
+            }
+            c.matrix.secrets TakeVerified [dict create $m [dict create master $master signed "" ts [clock microseconds]]]
+            lappend out [dict get [c matrix Get user/$m] verified]
+            foreach dev {GOOD BLOCKED ALONE} { lappend out [dict get [c matrix Get device/$m/$dev] trust] }
+        }
+        set out
+    } -result {0 unverified blocked unverified 1 verified blocked unverified}
 
 # ---- the server's claim (megolm-0 §4.1) ---------------------------------------------------
 
@@ -1341,7 +1534,7 @@ test megolm-a-file-is-an-encrypted-file-on-our-own-upload-service \
             [llength [::mgx::wrote c media-id]]]
         lappend out [expr {[::mgx::fetchBytes d [dict get $datt url]] eq $bytes}]
         # The ciphertext changed on the server: e's fetch fails its hash.
-        set ::mgx::Blobs($get) [string replace $::mgx::Blobs($get) 0 0 X]
+        set ::mgx::Blobs($get) [string replace $::mgx::Blobs($get) 0 0 [if {[string index $::mgx::Blobs($get) 0] eq "X"} {string cat Y} else {string cat X}]]
         set erow [lindex [::mgx::rows e $::mgx::ROMEO] 0]
         lappend out [string match "failed: *" [::mgx::fetchBytes e [dict get [lindex [dict get $erow attachments] 0] url]]]
     } -result {1 1 1 1 matrix letter.txt 1 matrix 0 1 1}
@@ -1543,12 +1736,12 @@ foreach {what chat from} [list a-chat $::mgx::ROMEO $::mgx::JULIET a-room $::mgx
             } else { ::mgx::on }
             c message send -chat @CHAT@ -body "first"
             ::mgx::pump
-            mock_rename ::tacky_matrix Open Open.real
-            mock_proc ::tacky_matrix Open {args} { error "a fault of ours" }
+            mock_rename ::tacky_matrix_eventsin Open Open.real
+            mock_proc ::tacky_matrix_eventsin Open {args} { error "a fault of ours" }
             c message send -chat @CHAT@ -body "second"
             catch {::mgx::pump}
-            mock_rename ::tacky_matrix Open {}
-            mock_rename ::tacky_matrix Open.real Open
+            mock_rename ::tacky_matrix_eventsin Open {}
+            mock_rename ::tacky_matrix_eventsin Open.real Open
             ::mgx::pump
             set out [list [::mgx::bodies d @FROM@]]
             d message ReadKeyWaits
@@ -1669,7 +1862,7 @@ test megolm-the-archives-copy-names-a-line \
             set ::mgx::Walk 1
             set ::mgx::off {}
             set probe {apply {{cmd op} { lappend ::mgx::off [lindex $cmd end] }}}
-            mock_trace add ::tacky_messagestore demote enter $probe
+            mock_trace add ::tacky_messagestore_copies demote enter $probe
             ::mgx::up
             ::mgx::on
             ::mgx::on d
@@ -1680,7 +1873,7 @@ test megolm-the-archives-copy-names-a-line \
             ::mgx::pump
             set r [list [lindex [::mgx::named] 0]]
             ::mgx::reconnect c
-            mock_trace remove ::tacky_messagestore demote enter $probe
+            mock_trace remove ::tacky_messagestore_copies demote enter $probe
             lappend r [lindex [::mgx::named] 0] $::mgx::off
         }
     } -result {{{one {}} {two A2}} {{one A1} {two A2}} {}}

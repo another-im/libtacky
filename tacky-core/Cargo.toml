@@ -33,7 +33,7 @@ name = "tacky_core"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[example]]
-# The HTTPS peer of a host's tests of the TLS client (src/ffi/tls.rs) and of
+# The HTTPS peer of a host's tests of the TLS client (src/ffi/net/tls.rs) and of
 # an HTTP client over it: HTTP/1.1 over rustls with an rcgen certificate it
 # writes as PEM. An example so that rcgen and the server side of rustls stay
 # dev-dependencies. Not shipped anywhere.
@@ -146,7 +146,7 @@ resolv-conf = "0.7"
 # rcgen's default `ring`, so this crate holds one crypto backend --
 # rustls already pulls aws-lc-rs.
 rcgen = { version = "0.14.7", default-features = false, features = ["aws_lc_rs"] }
-# The TLS peers of the tests (src/ffi/tls.rs, tests/stream_*.rs) and of the
+# The TLS peers of the tests (src/ffi/net/tls.rs, tests/stream_*.rs) and of the
 # examples: rustls's server half.
 rustls = "0.23.45"
 # The server half of RFC 7395 for the stream relay (examples/stream_relay.rs).

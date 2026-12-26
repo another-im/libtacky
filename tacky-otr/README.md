@@ -18,7 +18,7 @@ takes public values out:
 
 Nothing of the protocol above that is here: message formats, the state
 machines, fragments, TLVs and what is kept on disk are the caller's. In
-libtacky that is `tacky/xmpp/otr.tcl`, over the Tcl binding `ext/otr` (the
+libtacky that is `tacky/xmpp/encryption/otr/otr-protocol.tcl`, over the Tcl binding `ext/otr` (the
 package `tacky::otr`).
 
 Every computation on a secret is constant time (crypto-bigint's Montgomery

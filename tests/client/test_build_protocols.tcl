@@ -132,7 +132,7 @@ set ::bp::client [tacky_env -mock conn -capture-emit 1 \
             -subscription both -name Romeo]]
         c conn configure -bound-jid $::bp::JFULL
     } -extra-cleanup {
-        foreach k {otr_enabled mtproto_enabled matrix_e2e_enabled} {
+        foreach k {otr_enabled mtproto_enabled olm_enabled} {
             catch {[c cget -owner] setting set -key $k -value ""}
         }
         catch {interp alias {} ::tacky::backend {}}
@@ -152,9 +152,9 @@ test build-advertised-features-follow-the-build \
                    [::bp::built matrixrtc]]
 
 test build-a-setting-does-not-turn-on-a-protocol-not-built \
-    {otr_enabled, mtproto_enabled and matrix_e2e_enabled at 1 advertise nothing of a protocol left out} \
+    {otr_enabled, mtproto_enabled and olm_enabled at 1 advertise nothing of a protocol left out} \
     {*}$::bp::client -body {
-        foreach k {otr_enabled mtproto_enabled matrix_e2e_enabled} {
+        foreach k {otr_enabled mtproto_enabled olm_enabled} {
             [c cget -owner] setting set -key $k -value 1
         }
         set f [::bp::features c]
@@ -247,7 +247,7 @@ test build-a-megolm-chat-without-olm-takes-nothing-in-the-clear \
     {*}[tacky_env -mock conn -bound-jid user@example.com/r -backend-client {
         -host example.com -port 5222 -username user -password pass -resource r
     }] -body {
-        set jr [lindex [c matrix info vars JidRoom] 0]
+        set jr [lindex [c.matrix.chatrooms info vars JidRoom] 0]
         foreach {jid room row} {
             row@example.org !row {jid row@example.org native 1 encrypted 1}
             session@example.org !session {}

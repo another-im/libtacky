@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/pow/0` (an element among the pre-authentication `<stream:features/>`) |
 | **Status** | Implemented (the client side; the server is anotherim-server's `mod_guests` over `mod_register_pow`) |
 | **Since** | v1.3.0-rc1 |
-| **Code** | `tacky/xmpp/session/sasl.tcl` (`NS_POW`, `Begin`, `Start`, `PowLabel`, `PowBegin`, `PowSolved`, `PowFailed`, `PowFailure`, `POW_DEADLINE_MS`, `POW_MAX_DIGITS`), `tacky/xmpp/modules/hashcash.tcl` (`::tacky::hashcash::solve`, `problem`), `tacky/xmpp/modules/connection.tcl` (the codes `POW_REQUIRED`, `POW_REJECTED`, the `pow` events) |
+| **Code** | `tacky/xmpp/session/sasl.tcl` (`NS_POW`, `Begin`, `Start`, `PowLabel`, `PowBegin`, `PowSolved`, `PowFailed`, `PowFailure`, `POW_DEADLINE_MS`, `POW_MAX_DIGITS`), `tacky/xmpp/base/hashcash.tcl` (`::tacky::hashcash::solve`, `problem`), `tacky/xmpp/client/connection.tcl` (the codes `POW_REQUIRED`, `POW_REJECTED`, the `pow` events) |
 | **Disco feature** | none: the stream feature is the offer |
 | **Depends on** | RFC 6120 SASL or XEP-0388 SASL2, RFC 4505 ANONYMOUS; the hashcash of XEP-0158's SHA-256 proof of work (`mod_register_pow`) |
 

@@ -122,7 +122,7 @@ unset _p
 # after building its tacky_env still gets datachannel.
 proc tacky_test_backend {} {
     # backend requires the native backends' adapter only when one is asked for
-    # (its loaders, tacky/xmpp/modules/media.tcl); the question here is
+    # (its loaders, tacky/xmpp/calls/media.tcl); the question here is
     # whether to ask, so the adapter is loaded to answer it -- over the
     # real binding or mock_rtc.tcl's.
     catch {package require tacky::media::native}
@@ -236,6 +236,26 @@ proc tacky_own_pep_known {client} {
     $client pubsub SetOwn supported {http://jabber.org/protocol/pubsub#publish-options}
 }
 
+# The row of JID, an account of $backend, says enabled, and nothing dials: its
+# HTTP requests are made (httptransfer.tcl Admit).
+proc tacky_account_on {jid {backend tacky}} {
+    [$backend account cget -store] commit [list \
+        [::tacky::core::storage::op_account_settings [$backend account Id $jid] -enabled 1]]
+}
+
+# The HTTP requests of a client made with no account row behind it are made
+# as an enabled account's (httptransfer.tcl Admit refuses an account the
+# backend does not know; test_off_http.tcl has that rule).
+proc tacky_bare_clients_admitted {} {
+    oo::objdefine [info object namespace [tacky_backend]]::transfer {
+        method Admit {acc args} {
+            if {$acc ne "" && ![[tacky_backend] account exists -acc $acc]} return
+            next $acc {*}$args
+        }
+        export Admit
+    }
+}
+
 # tacky_env — returns {-setup body -cleanup body} for a tcltest test.
 #
 # Layers are applied bottom-up. Each layer's undo is pushed onto
@@ -343,12 +363,12 @@ proc tacky_env {args} {
     # once, so the fixtures walk at once. The wait has tests of its own in
     # test_message.tcl, which set the knob back for their span.
     lappend layers [list {set ::tacky_message::FirstWalkWaitMs 0} {set ::tacky_message::FirstWalkWaitMs 3000}]
-    # The chats' peeks (message.tcl StartChatPeeks) ask the archive for each
+    # The chats' peeks (chatpeek.tcl StartChatPeeks) ask the archive for each
     # roster contact with no row after a catch-up, queries the suites' mock
     # server would have to answer everywhere: off for the fixtures, on in
     # their own cases (test_message_chatpeek.tcl).
     lappend layers [list {set ::tacky_message::ChatPeekChatsMax 0} {set ::tacky_message::ChatPeekChatsMax 500}]
-    # The gap query after our initial presence comes back (message.tcl
+    # The gap query after our initial presence comes back (accountwalk.tcl
     # AskGap) is a query more at every fresh <Ready>, and the mock server
     # reflects no presence: off for the fixtures, on in its own cases.
     lappend layers [list {set ::tacky_message::GapCheck 0} {set ::tacky_message::GapCheck 1}]
@@ -382,16 +402,17 @@ proc tacky_env {args} {
         set acc $opts(-account)
         set clientRef {$::_client}
         # The row is disabled as added; the suites drive the client as an
-        # enabled account's, dialling nothing (the mock), so it is told so.
+        # enabled account's, dialling nothing (the mock), so both are told so.
         lappend layers [list [subst -nocommands {
             tacky account add -acc $acc
             set ::_client [tacky client $acc]
+            tacky_account_on $acc
             \$::_client configure -enabled 1
         }] {unset -nocomplain ::_client}]
     } elseif {$opts(-backend-client) ne ""} {
         set clientRef c
         lappend layers [list \
-            [list tacky_client c {*}$opts(-backend-client)] \
+            "[list tacky_client c {*}$opts(-backend-client)]\ntacky_bare_clients_admitted" \
             {c destroy}]
     }
 

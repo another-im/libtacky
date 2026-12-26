@@ -1,5 +1,5 @@
 # The messaging skeletons of 1.1.6: the wire forms of XEP-0511 Link
-# Metadata (linkmeta.tcl), XEP-0466 Ephemeral Messages (ephemeral.tcl),
+# Metadata (linkpreview.tcl), XEP-0466 Ephemeral Messages (ephemeral.tcl),
 # XEP-0377 Spam Reporting (blocking.tcl) and XEP-0441 MAM Preferences
 # (mam.tcl), as pure procs that nothing calls yet. Each reads
 # its specification's own examples (fixtures/messaging-xep/, the version in

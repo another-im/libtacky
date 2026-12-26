@@ -653,6 +653,26 @@ foreach {name keep restart words} {
         }] -result [list 1 $words {retract encrypt} {} 0 0]
 }
 
+test offline-changes-a-rooms-stanza-of-the-old-session-is-kept \
+    {what the old session held for a room we are out of and no row or change knows (muc ReplayPm): a marker is kept as it was written, a retraction in the clear as the change it says, both over a restart} \
+    {*}$oc_env -body {
+        ::oc::plain
+        set room room@conference.capulet.lit
+        c message HoldRoomOp $room mark1 [j message -to $room -type groupchat -id mark1 {
+            j displayed -ns urn:xmpp:chat-markers:0 -id m7 }]
+        c message HoldRoomOp $room ret1 [j message -to $room -type groupchat -id ret1 {
+            j retract -ns urn:xmpp:message-retract:1 -id m8 }]
+        set kept {{} { lmap {k v} [[c store] module_prefix [c account_id] message_ops ""] {
+            set v [encoding convertfrom utf-8 $v]
+            list [lindex $k 0] [dict get $v kind] [dict get $v target] [dict exists $v stanza] [dict get $v chat]
+        } }}
+        set out [list [lsort [apply $kept]]]
+        lappend out [lmap w [c message ChangesWaiting $room?join] { lrange $w 1 2 }]
+        ::oc::restart
+        lappend out [expr {[lsort [apply $kept]] eq [lindex $out 0]}] \
+            [lmap w [c message ChangesWaiting $room?join] { lrange $w 1 2 }]
+    } -result {{{mark1 stanza {} 1 room@conference.capulet.lit?join} {ret1 retract m8 0 room@conference.capulet.lit?join}} {{stanza mark1} {retract ret1}} 1 {{stanza mark1} {retract ret1}}}
+
 # -- a refusal names one thing ------------------------------------------------
 # An error with an id of ours is asked of each thing it may name in turn
 # (message.tcl OnMessage): a change of ours first, the line last. What each

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Write tacky/xmpp/nicktables.tcl: what a server's resourceprep (RFC 3920
+"""Write tacky/xmpp/base/nicktables.tcl: what a server's resourceprep (RFC 3920
 appendix B over RFC 3454, Unicode 3.2) refuses in a room nick or takes out
-of it, for `jid nick-safe` (tacky/xmpp/jid.tcl). The source is Python's own
+of it, for `jid nick-safe` (tacky/xmpp/base/jid.tcl). The source is Python's own
 stringprep module, RFC 3454's tables over unicodedata.ucd_3_2_0. Run from
 the repository's top:
 
-    python3 tools/nicktables.py > tacky/xmpp/nicktables.tcl
+    python3 tools/nicktables.py > tacky/xmpp/base/nicktables.tcl
 
 The Basic Multilingual Plane only: nick-safe keeps nothing past it."""
 import stringprep as sp

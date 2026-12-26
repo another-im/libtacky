@@ -1144,11 +1144,11 @@ proc ::t::heldThenOpen {mux refused} {
         set out [list [state XYZZY-line]]
         set id [row_id_of c $ROOM?join [dict get [row XYZZY-line] timestamp]]
         if {$refused} {
-            mock_rename ::tacky_message MustEncrypt MustEncrypt.real
-            mock_proc ::tacky_message MustEncrypt {chat} { return 1 }
+            mock_rename ::tacky_message_sealing mustEncrypt mustEncrypt.real
+            mock_proc ::tacky_message_sealing mustEncrypt {chat} { return 1 }
             c message resend -chat $ROOM?join -id $id -plaintext 1
-            mock_rename ::tacky_message MustEncrypt {}
-            mock_rename ::tacky_message MustEncrypt.real MustEncrypt
+            mock_rename ::tacky_message_sealing mustEncrypt {}
+            mock_rename ::tacky_message_sealing mustEncrypt.real mustEncrypt
         }
         array unset ::t::answered *
         set ::t::SVCMUX $mux
@@ -1264,6 +1264,37 @@ foreach {what switch album result} {
         {*}$::t::common -body [list ::t::fileSwitched $switch $album] -result $result
 }
 
+# A line into the room while an owner of the questions whether the room takes lines
+# in the clear and whether it has said its mode fails to answer; the room said
+# FEATURES first ("" for a room that has said nothing), KIND 1 with a kind of ours
+# beside them: {sealed ones} {clear bodies} {the row}.
+proc ::t::muxFails {features kind} {
+    variable ROOM
+    people; bookmarked; up
+    joinOut; joinIn
+    if {$features ne ""} {
+        array unset ::t::answered *
+        plainSays [list {*}$features {*}[if {$kind} {list https://ns.another.im/mux/0}]]
+    }
+    foreach q {mustSeal modeKnown modeUnsaid} {
+        c ask answer $q broken {apply {{args} { error "the store is gone" }}}
+    }
+    try {
+        catch {c message send -chat $ROOM?join -body "XYZZY-line"}
+        settle
+        list [sealed] [clearBodies] [lrange [state XYZZY-line] 0 1]
+    } finally { c ask forget broken }
+}
+foreach {what features kind result} [list \
+    an-open-ordinary-room-s-goes $::t::PUBLIC 0 {0 XYZZY-line {pending {}}} \
+    a-private-ordinary-room-s-is-sealed $::t::PRIVATE 0 {1 {} {pending omemo}} \
+    a-room-with-a-kind-of-ours-waits $::t::PUBLIC 1 {0 {} {pending {}}} \
+    a-room-that-said-nothing-waits {} 0 {0 {} {pending omemo}}] {
+    test room-unheard-a-line-while-mux-fails-$what \
+        "nobody can say whether a room is an encrypted channel (who is asked fails): what the room itself said on this connection decides, and what is not known is held: $what" \
+        {*}$::t::common -body [list ::t::muxFails $features $kind] -result $result
+}
+
 test room-unheard-notes-that-cannot-be-read-hold-the-line-and-are-read-again \
     {the store refuses the read of which rows the wait alone stamped: the plain retry holds the line under OMEMO; once it can be read the same retry goes as the open room's lines do} \
     {*}$::t::common -body {
@@ -1273,16 +1304,16 @@ test room-unheard-notes-that-cannot-be-read-hold-the-line-and-are-read-again \
             from_jid $::t::JBARE from_resource balcony body "XYZZY-old" server_id "" own_id n-1 origin_id n-1 \
             encryption omemo server_status failed fail_reason room_unknown fail_text "the room did not say"]]
         [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] message_wait_stamps n-1 1]]
-        set [c message info vars WaitStamps] -
+        set [c message lobby info vars Stamps] -
         set type [info object class [c store]]
         oo::objdefine [c store] method module_prefix {acct module args} {
             if {$module eq "message_wait_stamps"} { error "disk I/O error" }
             next $acct $module {*}$args
         }
         set raw [c message messagestore rowByOwnId $::t::ROOM?join n-1]
-        set out [c message WaitStamped $raw]
+        set out [c message lobby stamped $raw]
         oo::objdefine [c store] deletemethod module_prefix
-        lappend out [c message WaitStamped $raw]
+        lappend out [c message lobby stamped $raw]
     } -result {0 1}
 
 test room-unheard-a-failed-line-of-an-earlier-version-is-read-by-its-words \
@@ -2085,3 +2116,49 @@ test room-unheard-album-after-a-reconnect {an album sent while a rejoined open r
         } finally { file delete -force $dir }
         set out
     } -result {0 1 0 uploading 0 1 {} failed}
+
+test room-unheard-an-album-a-forward-and-host-uploads-before-the-rejoin {an open room we are out of after a lost session, before its join is out: an album, a forwarded file and the host's own uploads wait; the room says it is private: the album fails, the forward and the host's go up encrypted; open: all in the clear} \
+    {*}$::t::common -body {
+        set out {}
+        set dir [file join /tmp room_unheard_w_[pid]]
+        file mkdir $dir
+        foreach n {1 2} { set f [open $dir/XYZZY-album-$n.png w]; puts -nonewline $f data$n; close $f }
+        set key "aesgcm://up.example/k.png#[string repeat 0a 12][string repeat 1b 32]"
+        try {
+            foreach says {PRIVATE PUBLIC} {
+                ::t::inOpen
+                ::t::again2
+                set ::t::slots {}
+                set oid fwd-$says
+                set ts [tacky::clock microseconds]
+                c message messagestore store [list [dict create timestamp $ts chat_jid $::t::ROOM?join \
+                    from_jid $::t::JBARE from_resource balcony body "" server_id "" own_id $oid origin_id $oid \
+                    attachments {{url {} name XYZZY-file.png mime image/png}} encryption "" server_status uploading]]
+                c message forwarding PutUp $::t::ROOM?join $oid $ts $dir/XYZZY-album-1.png \
+                    {url {} name XYZZY-file.png mime image/png} {} ""
+                c message messagestore store [list [dict create timestamp [incr ts] chat_jid $::t::ROOM?join \
+                    from_jid $::t::JBARE from_resource balcony body "" server_id "" own_id alb-$says origin_id alb-$says \
+                    attachments [list [dict create url {} path $dir/XYZZY-album-1.png name one.png mime image/png] \
+                        [dict create url {} path $dir/XYZZY-album-2.png name two.png mime image/png]] \
+                    attach {state wait form album caption {} reply_ts {} silent 0 mentions {}} \
+                    encryption "" server_status uploading]]
+                c message AlbumNext $::t::ROOM?join alb-$says $ts
+                c message upload_slot -chat $::t::ROOM?join -name XYZZY-file.png -size 4 \
+                    -command {apply {{args} {lappend ::t::slots $args}}} -onerror {apply {{w} {lappend ::t::slotErrors $w}}}
+                c message upload_file -chat $::t::ROOM?join -path $dir/XYZZY-album-1.png -id -7 \
+                    -command {apply {{d} {lappend ::t::slots $d}}} -onerror {apply {{w} {lappend ::t::slotErrors $w}}}
+                ::t::settle
+                set asked {llength [lmap s [c conn get_written] {
+                    if {![llength [xsearch $s request -ns urn:xmpp:http:upload:0]]} continue; set s }]}
+                lappend out [llength $::t::uploads] [eval $asked]
+                ::t::joinOut
+                ::t::plainSays [set ::t::$says]
+                ::t::joinIn
+                ::t::settle
+                lappend out [lsort [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }]] \
+                    [dict get [c message messagestore rowByOwnId $::t::ROOM?join $oid] server_status] \
+                    [dict get [c message messagestore rowByOwnId $::t::ROOM?join alb-$says] server_status]
+            }
+        } finally { file delete -force $dir }
+        set out
+    } -result {0 0 {1 1} uploading failed 0 0 {0 0 0} uploading uploading}

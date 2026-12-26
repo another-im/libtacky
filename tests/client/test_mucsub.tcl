@@ -914,6 +914,39 @@ test mucsub-on-a-mux-service-the-nick-is-the-room-s \
         list [llength [ms_subscribe_iqs]] [c mucsub nick -jid $ROOM]
     } -result {0 crone}
 
+foreach {how cmd} {
+    throws {apply {{args} { error "store is locked" }}}
+    answers-nonsense {apply {{args} { return perhaps }}}
+} {
+    test mucsub-who-keeps-our-nick-$how-nothing-is-sent \
+        "an owner of rooms that $how when asked whether the room's service has our nick from the room (client/ask.tcl keepsNick): a join under another nick subscribes nothing, the row takes the nick" \
+        {*}$ms_common \
+        -body [string map [list @CMD@ [list $cmd]] {
+            ms_subscribe $ROOM hag
+            c ask answer keepsNick other @CMD@
+            c muc join -jid $ROOM -nick crone
+            c.conn clear
+            c.conn feed [ms_self_presence $ROOM crone]
+            update idletasks
+            list [llength [ms_subscribe_iqs]] [c mucsub nick -jid $ROOM]
+        }] -result {0 crone}
+
+    test mucsub-whether-a-room-may-be-ours-$how-is-a-no \
+        "an owner of rooms that $how when asked whether an unknown room on another server may be one of ours (mayBeOurs): it is not, and that server is asked nothing; with a yes it is asked" \
+        {*}$ms_common \
+        -body [string map [list @CMD@ [list $cmd]] {
+            ms_walk
+            ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+            c.conn clear
+            set out {}
+            foreach answer [list @CMD@ {apply {{room} { return 1 }}}] {
+                c ask answer mayBeOurs other $answer
+                lappend out [c mucsub Ask team.x@elsewhere.example] [llength [ms_subscriptions_iqs]]
+            }
+            set out
+        }] -result {0 0 1 1}
+}
+
 test mucsub-a-join-under-the-same-nick-or-unsubscribed-sends-nothing \
     {a join under the subscription's nick, or to a room we are not subscribed to, subscribes nothing} \
     {*}$ms_common \

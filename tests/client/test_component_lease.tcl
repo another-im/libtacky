@@ -1,4 +1,4 @@
-# tacky::xmpp::component::lease (tacky/xmpp/component/lease.tcl): the lease
+# tacky::xmpp::component::lease (tacky/xmpp/services/component/lease.tcl): the lease
 # deciding which instance of a component holds its connection. The file and
 # SQLite backends on a fake clock (acquire, renew, expiry, release, two
 # holders racing), the lease object driven step by step (`tick`) on the same

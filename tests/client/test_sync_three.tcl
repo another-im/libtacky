@@ -114,7 +114,7 @@ foreach tier {open verified secret} {
         } -result [dict get $::three::results gone $tier]
 }
 
-# The account's OpenPGP key (ox.tcl), a's, in the secret tier under b's bucket:
+# The account's OpenPGP key (openpgp.tcl), a's, in the secret tier under b's bucket:
 # c, verified with a, has it, the account's key list there or not. (Through
 # 1.5.0-rc1 c found nothing, and with the list gone made a second key.)
 foreach list {listed unlisted} {

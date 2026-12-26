@@ -566,12 +566,17 @@ namespace eval ::test::catchup_e2e {
         waitUntil {![::test::catchup_e2e::joined $c $room]}
     }
 
+    # Whether $room says that it archives and not whose its ids are
+    # (MongooseIM's): where its walk came to is kept there (roomwalks.tcl
+    # RoomPlace), and is no walk left unfinished.
+    proc unsaid {c room} { expr {[$c message stanzaids unsaid $room] eq "1"} }
+
     # The room's archive read through on $c: no sync of it running or in
     # line, no walk left unfinished.
     proc synced {c room} {
         set chat $room?join
         expr {![$c message Syncing $chat] && ![$c message RoomSyncing $chat]
-            && [$c message RoomFrontier $chat get] eq ""}
+            && ([$c message RoomFrontier $chat get] eq "" || [unsaid $c $room])}
     }
 
     # $c says each of $bodies in the room, and the room has taken each.
@@ -1289,7 +1294,7 @@ namespace eval ::test::catchup_e2e {
         } -result {}
 
     # What the server archives of a one-to-one message with no <body/>: an
-    # OMEMO key transport or heartbeat (omemo.tcl SendEmpty), or an OMEMO 2
+    # OMEMO key transport or heartbeat (heal.tcl SendEmpty), or an OMEMO 2
     # message from a client that sends no fallback body. Written by hand
     # (an <encrypted/> stand-in with a <store/> hint) to the account while
     # it is away, from a local contact and from one on another server; then

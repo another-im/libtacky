@@ -1175,10 +1175,10 @@ test omemo-own-device-not-pruned-on-a-failed-fetch {a bundle fetch that times ou
         ::test::omdev::settle
         # And a server that answers with an error that is not item-not-found.
         set gen [::test::omdev::generation]
-        c omemo OnFetchedBundle $gen $::test::omdev::JBARE 777 legacy [j iq -type error -id x {
+        c.omemo.bundling OnFetchedBundle $gen $::test::omdev::JBARE 777 legacy [j iq -type error -id x {
             j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
-        c omemo OnFetchedBundle $gen $::test::omdev::JBARE 777 legacy [j iq -type error -id y {
+        c.omemo.bundling OnFetchedBundle $gen $::test::omdev::JBARE 777 legacy [j iq -type error -id y {
             j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
         }]
         ::test::omdev::settle

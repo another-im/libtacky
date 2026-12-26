@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/verify/0` (the `<verify/>` and `<info/>` elements on the wire; `<request/>`, `<accept/>`, `<reveal/>`, `<confirm/>`, `<scanned/>` and `<cancel/>` inside the sealed envelope) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and the two-device rig on ejabberd; not tried between two real devices) |
 | **Since** | libtacky v1.4.0 |
-| **Code** | `tacky/xmpp/modules/verify.tcl`, `tacky/xmpp/modules/sas.tcl` (`verify_sas`) |
+| **Code** | `tacky/xmpp/devices/verify.tcl`, `tacky/xmpp/encryption/sas.tcl` (`verify_sas`) |
 | **Disco feature** | `https://ns.another.im/verify/0` (verify.tcl constructor, `caps addFeature`) |
 | **Depends on** | XEP-0384 OMEMO (the identity keys each device pinned for the other, and `omemo trust`), `https://ns.another.im/sealed/1` and `https://ns.another.im/drafts-keys/0` (the envelopes and the keys they are sealed to), XEP-0147 (the code's URI) |
 

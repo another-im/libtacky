@@ -1,4 +1,4 @@
-# The disco module (tacky/xmpp/modules/disco.tcl) as a shared module: driven
+# The disco module (tacky/xmpp/discovery/disco.tcl) as a shared module: driven
 # through a minimal fake entity that implements only the entity interface of
 # the shared-modules contract (kind, cget -jid, write, iq request/handler/
 # unhandler/respond, bus, emit, after/cancel, log) and no stream. The fake

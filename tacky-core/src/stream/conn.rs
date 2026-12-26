@@ -102,7 +102,7 @@ pub struct Config {
     /// STARTTLS preamble's; RFC 6120 §4.7.4); "" none.
     pub lang: String,
     /// Dial none of a host's non-public addresses
-    /// ([`super::transport::is_public`]): a target the server named (a
+    /// (`transport::is_public`): a target the server named (a
     /// redirect, a resume location), which must not reach the user's own
     /// machine or network. Ignored through a proxy, which resolves.
     pub public_only: bool,
@@ -1035,7 +1035,7 @@ fn dial(ctx: &Ctx) -> Result<Dialled, Fail> {
                 ctx.log(LogLevel::Warn, format!("{c}: {}", f.reason));
                 if f.code == ClosedCode::Cert {
                     // A verdict on the domain's name, not a fault of one
-                    // target: the walk ends here (runner.rs's rule).
+                    // target: the walk ends here.
                     return Err(f);
                 }
                 walk.failed(f);

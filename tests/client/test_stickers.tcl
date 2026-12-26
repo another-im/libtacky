@@ -1,4 +1,4 @@
-# XEP-0449 Stickers (stickers.tcl, and message.tcl's StickerNodes and
+# XEP-0449 Stickers (stickers.tcl, and stickershare.tcl's StickerNodes and
 # ParseSticker): the pack hash, importing a pack from a pubsub item and
 # from an https document, the account's own node (publish, login sync,
 # events), adding an image from a URL, sending a sticker and receiving one.

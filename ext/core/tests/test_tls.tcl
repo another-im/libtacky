@@ -1,5 +1,5 @@
 # Test of tacky::core's TLS commands under tclsh 9: TLS as a stacked channel
-# (tacky::core::net::tls::import/socket/handshake/status, HTTP-TCL.md §2) over
+# (tacky::core::net::tls::import/socket/handshake/status) over
 # tacky-core's sans-io rustls object. Plain asserts like the sibling suites.
 #
 # The TLS peer is tacky-core's tls-test-server (examples/tls_test_server.rs,

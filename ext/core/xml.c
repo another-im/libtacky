@@ -9,7 +9,7 @@
  *                                        bounds
  *   tacky::core::xml::write NODE     -> text   the other way
  *   tacky::core::xml::find NODE ?ARG ..?       what `xsearch` answers
- *                                        (tacky/xmpp/xsearch.tcl, which
+ *                                        (tacky/xmpp/base/xsearch.tcl, which
  *                                        puts it in its own place): the
  *                                        five shapes nearly every call has
  *                                        are looked up here, any other is
@@ -19,7 +19,7 @@
  *                                        either bound: names, values and text
  *                                        as UTF-8, never more than the same
  *                                        element has on the wire
- *                                        (tacky/xmpp/msglimit.tcl)
+ *                                        (tacky/xmpp/base/msglimit.tcl)
  *   tacky::core::text::saslprep STRING -> string  RFC 4013 SASLprep, as a
  *                                        query (tacky_saslprep): a SCRAM
  *                                        password or username before it is

@@ -735,7 +735,7 @@ test roster-room-subscribe-is-no-request {a subscribe from a MUX room or channel
     -body {
         $::_client mux KeepChannel room@mux.example.com [dict create room room@mux.example.com kind text]
         $::_client mux KeepChannel room.dev@mux.example.com [dict create room room@mux.example.com kind text]
-        set [$::_client muc info vars Rooms](plain@conf.example.com) {}
+        set [$::_client.muc.stay info vars Stays](plain@conf.example.com) {}
         set ::evs {}
         tacky listen roster <Subscribe> {apply {{ev} {
             lappend ::evs [list [dict get $ev -jid] [dict get $ev -preauth] [dict get $ev -reason]]
@@ -762,6 +762,24 @@ test roster-request-is-a-notice-row {a request asked of the host is a row of the
         list $before [roster_notices bob@example.com] \
             [dict get [$::_client chatlist EntryFor bob@example.com] last_message content type]
     } -result {{{subscription_request {Subscription request: it's Bob}}} {{subscription_request {Subscription request: it's Bob}} {subscription_approved {Contact request accepted}}} subscription_approved}
+
+test roster-a-request-repeated-is-said-once-a-minute {the same request again within SubscribeRepeatMs is not told again; with another word it is, past the window it is, and after our answer it is} \
+    {*}$roster_common \
+    -body {
+        set ::told 0
+        tacky listen roster <Subscribe> {apply {{ev} { incr ::told }}}
+        set ask {{text} { $::_client conn feed [j presence -type subscribe -from bob@example.com { j status -body $text }]; return $::told }}
+        set at [$::_client roster info vars AskedAt]
+        set out {}
+        foreach {what text} {first hi again hi other hello again hello later hello} {
+            if {$what eq "later"} { lset ${at}(bob@example.com) 1 [expr {[lindex [set ${at}(bob@example.com)] 1] - $::tacky_roster::SubscribeRepeatMs}] }
+            lappend out [apply $ask $text]
+        }
+        # They answered one of ours: what they ask now is a question anew.
+        $::_client conn feed [j presence -type unsubscribed -from bob@example.com]
+        set before $::told
+        lappend out [expr {[apply $ask hello] - $before}]
+    } -result {1 1 2 2 3 1}
 
 test roster-accepted-notice-once {their subscribed to our request is "Added to contacts", once; not after we accepted theirs; not for a stranger or a gateway's user} \
     {*}$roster_common \

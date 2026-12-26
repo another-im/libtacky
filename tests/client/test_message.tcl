@@ -845,7 +845,7 @@ test message-live-offline-window-outlasts-a-pep-notification \
 # A stamp written to the second (Prosody's mod_smacks and mod_offline)
 # stands for its whole second: what the server queued while the link was
 # silent goes after what this device had read in that second, not above it
-# (message.tcl SecondStamp; 2026-12-09, test_catchup_e2e.tcl on Prosody).
+# (message/stamps.tcl withinSecond; 2026-12-09, test_catchup_e2e.tcl on Prosody).
 test message-live-resumed-whole-second-stamp-goes-after-what-was-read \
     {a resumed stream's message stamped to the second, the very second a message was read live before the drop, is filed after that message and is the chat's newest} \
     {*}$msg_common \
@@ -1528,7 +1528,7 @@ test message-live-stanza-ids-on-trust-outlive-a-restart \
         $::_client conn fire_disconnect gone
         [[$::_client store] db] eval {DELETE FROM chat_message WHERE server_id='gone'}
         # What a restart leaves.
-        foreach v {ProvisionalSids TrustSince} { set [lindex [$::_client message info vars $v] 0] {} }
+        foreach v {ProvisionalSids TrustSince} { set [lindex [$::_client message stanzaids info vars $v] 0] {} }
         set out [list [msg_sids]]
         msg_own_features {http://jabber.org/protocol/disco#info}
         lappend out [msg_sids]
@@ -2944,7 +2944,7 @@ proc msg_stamp_us {us} {
     return "[clock format $secs -format %Y-%m-%dT%H:%M:%S -gmt 1].${frac}Z"
 }
 
-# One clock (LiveStamp's header): a stamp our server or the archive wrote is
+# One clock (message/stamps.tcl): a stamp our server or the archive wrote is
 # the server's clock, a row's time ours, and the offset XEP-0202 measured
 # (serverclock.tcl) moves one onto the other. The user's iPhone of 2026-11-18,
 # two minutes fast: a sticker that came out of the catch-up sorted two
@@ -4562,7 +4562,7 @@ test message-history-mam-results-parsed-and-stored {MAM results are correctly pa
 # An archive stamping milliseconds (Openfire's) gives a burst one stamp; a
 # page paged back into that ends inside it holds the burst's older rows,
 # whose stamp the newer rows stored first already have. They read under
-# those, in the page's order (message.tcl MarkOlderThanStored), not bumped
+# those, in the page's order (unreadspans.tcl olderThanStored), not bumped
 # above them.
 test message-history-older-page-at-a-stored-stamp-reads-under-it \
     {rows of a page paged back into that share a stored row's stamp read below it, in the page's order} \
@@ -4670,7 +4670,7 @@ test message-history-mam-before-timestamp {-before with no local citizen pages b
         set qnode [lindex [xsearch $iqStanza query -ns urn:xmpp:mam:2] 0]
         # No citizen to anchor an RSM cursor on: a fully cursorless query
         # would answer with the archive's newest page and read as "no more
-        # history", so QueryServer pages by time instead -- -end at the cursor
+        # history", so pages.tcl (ask) pages by time instead -- -end at the cursor
         # plus RSM's empty <before/> ("last page at or before that time").
         set hasEnd [expr {[xsearch $qnode x field @var end] ne ""}]
         set hasStart [expr {[xsearch $qnode x field @var start] ne ""}]
@@ -5963,7 +5963,7 @@ test message-muc-catchup-dedups-join-replay {a replayed message already stored i
 # history: the catch-up reads what the absence missed from the archive by
 # id, and the history the room replays by default (20 messages, the same at
 # every join, 50 KB each in the user's room of 139 OMEMO devices) was those
-# bytes again (muc.tcl ArchiveRead; the user, 2026-11-06).
+# bytes again (join.tcl ArchiveRead; the user, 2026-11-06).
 proc msg_join_presence {room} {
     set found ""
     foreach stanza [$::_client conn get_written] {
@@ -6207,8 +6207,8 @@ test message-catchup-walk-reads-again-from-below-the-anchor \
 
 # The re-read below the anchor is needed only when the link dropped within
 # ReorderMarginUs of the anchor's arrival: a stream heard alive longer after
-# it had the late message delivered on it (ReorderSettled). The moment is
-# the one the drop stored (NoteLinkHeard, module_state message/link_heard);
+# it had the late message delivered on it (reorderSettled). The moment is
+# the one the drop stored (noteLinkHeard, module_state message/link_heard);
 # a server behind ours has the anchor's stamp moved on by the offset, and
 # with no offset learnt, or no moment stored, the margin stays.
 proc msg_reorder_case {heardAfterUs offsetUs} {
@@ -6451,7 +6451,7 @@ proc msg_kept {key} {
 }
 
 # A first walk a drop cuts short walks on from where it got to once the
-# next connect's own run has settled (message.tcl FirstWalkCursor,
+# next connect's own run has settled (accountwalk.tcl FirstWalkCursor,
 # ContinueFirstWalk). Until 1.2.14 that run anchored at the newest row the
 # first walk had stored and walked forward only: what was older than its
 # last page, and every contact who wrote only there, was never asked for
@@ -6487,7 +6487,7 @@ test message-first-walk-cut-short-walks-on-from-its-cursor \
 # The first walk asks at the ready and holds its first page for the
 # bookmarks (2026-10-27: until then the query itself waited, with the
 # initial presence held behind it, and a call proposed meanwhile never
-# rang; message.tcl FirstWalk).
+# rang; accountwalk.tcl FirstWalk).
 test message-first-walk-asks-at-once-and-holds-its-first-page-for-the-bookmarks {the first walk's query goes at the ready; its first page is processed once the bookmarks answer} \
     {*}$msg_common \
     -body {
@@ -6989,7 +6989,7 @@ test message-search-error-fails-the-request {a remote search the archive refuses
 # Search: hole wrapping
 #
 # A remote search hit is an island — we know nothing about the messages
-# surrounding it in archive time. OnSearch wraps each newly-inserted hit
+# surrounding it in archive time. The search wraps each newly-inserted hit
 # with older+newer holes so future pagination across the hit falls
 # through to MAM.
 
@@ -7302,6 +7302,21 @@ test message-search-diacritic-hit-reports-no-range {the tokenizer strips diacrit
 #
 # Dropping the term and querying anyway would return the tail of the archive
 # as if every message matched, and store+hole each row on the way out.
+
+test message-search-asks-by-the-field-it-is-given {-field names the archive's search field, one that advertises none included; for both and remote} \
+    {*}$msg_common \
+    -body {
+        msg_prime_search_unsupported
+        lmap source {remote both} {
+            tacky message search -source $source -acc $acc -chat alice@example.com \
+                -query needle -field {{urn:example}words} -command list
+            set iq [lindex [$::_client conn get_written] end]
+            lmap field [xsearch $iq query -ns urn:xmpp:mam:2 x -ns jabber:x:data field] {
+                if {[xsearch $field value -get body] ne "needle"} continue
+                xsearch $field -get @var
+            }
+        }
+    } -result {{{{urn:example}words}} {{{urn:example}words}}}
 
 test message-search-remote-unsupported-sends-no-query {an archive advertising no fulltext field is never queried with the term dropped, and the search fails saying so} \
     {*}$msg_common \
@@ -8248,6 +8263,58 @@ test message-mam-markers-told-once-when-the-sync-settles {the archive's markers 
         list $stored $before $::_ev
     } -result {{read read} {} {read read done}}
 
+test message-mam-markers-of-a-sync-are-told-readers-rows-read-point \
+    {what the archive's markers moved is told when the sync settles, before <CatchupDone>: who read, once at the furthest, the rows, then our own read point} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone { j body -body hi }]
+        set theirs [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        foreach body {one two} {
+            tacky message send -acc $acc -chat bob@example.com -body $body
+        }
+        lassign [lmap r [msg_store_latest bob@example.com] { list [dict get $r own_id] [dict get $r timestamp] }] one two
+        set ::_ev {}
+        foreach ev {<Readers> <Status> <OwnRead> <CatchupDone>} {
+            tacky listen -tag held message $ev [list apply {{name ev} {
+                lappend ::_ev [list $name [dict get $ev -jid] [dict getdef $ev -timestamp ""]]
+            }} $ev]
+        }
+        msg_ready
+        set qid [xsearch [mam_catchup_iq] query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_catchup_finish [lmap r [list \
+            [mam_result_with s7 2024-01-01T10:00:00Z [j message -from $::acc/other -to alice@example.com -type chat -id d1 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id m1
+            }]] \
+            [mam_result_with s8 2024-01-01T10:01:00Z [j message -from bob@example.com/phone -to $::acc -type chat -id d2 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id [lindex $one 0]
+            }]] \
+            [mam_result_with s9 2024-01-01T10:02:00Z [j message -from bob@example.com/phone -to $::acc -type chat -id d3 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id [lindex $two 0]
+            }]]] {
+            dict set r attrs queryid $qid
+            set r
+        }] false
+        set before $::_ev
+        msg_mam_finish [msg_last_mam_iq] {} true
+        tacky unlisten held
+        set names [dict create $theirs theirs [lindex $one 1] one [lindex $two 1] two "" ""]
+        list $before [lmap e $::_ev { lreplace $e 2 2 [dict get $names [lindex $e 2]] }]
+    } -result {{} {{<Readers> bob@example.com two} {<Status> bob@example.com one} {<Status> bob@example.com two} {<OwnRead> alice@example.com theirs} {<CatchupDone> {} {}}}}
+
+test message-an-own-marker-outside-a-sync-moves-our-read-point-at-once \
+    {a displayed marker of another device of ours, opened while no sync runs, moves our read point and tells it then, once} \
+    {*}$msg_common -body {
+        $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone { j body -body hi }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
+        set ::_ev {}
+        tacky listen -tag own message <OwnRead> {apply {{ev} { lappend ::_ev [dict get $ev -timestamp] }}}
+        foreach _ {1 2} {
+            $::_client message ApplyMarkerVerdict alice@example.com \
+                [dict create verdict marker timestamp $ts tier read target_id m1 own 1] 1
+        }
+        tacky unlisten own
+        list [expr {[msg_own_read alice@example.com] == $ts}] [expr {$::_ev eq [list $ts]}]
+    } -result {1 1}
+
 test message-mam-receipt-marks-our-message-delivered \
     {a receipt the archive holds from the peer moves our message to delivered} \
     {*}$msg_common -body {
@@ -8460,7 +8527,7 @@ test message-reaction-mam-parsed-has-timestamp \
         }]
         lassign [$::_client message IngestMamBatch alice@example.com \
             [dict create messages [list $rn]]] parsed toStore
-        # SweepFetchedRange / PlaceFarEdgeHole lmap `dict get $m timestamp`
+        # unreadspans.tcl sweepRange / farEdge lmap `dict get $m timestamp`
         # over parsed; a reaction disp lacking the key would throw here.
         list [llength [lmap m $parsed {dict get $m timestamp}]] [llength $toStore]
     } -result {1 0}
@@ -9525,7 +9592,7 @@ test message-retract-wipes-what-raw_xml-returns \
 
 test message-retract-own-1to1 {retract tombstones our message and sends <retract>} \
     {*}$msg_common -body {
-        # In the clear: under OMEMO with no keys it is held (SendRetraction).
+        # In the clear: under OMEMO with no keys it is held (WriteRetraction).
         $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "oops"
         set oid [dict get [lindex [msg_store_latest alice@example.com] 0] own_id]
@@ -11476,7 +11543,7 @@ test message-mds-an-archive-id-no-row-holds-is-asked-by-rsm-without-extended \
     {an archive without extended: the message before the id is asked (a page of one), then the one after that, and its row takes the id} \
     {*}$msg_emit_common \
     -body {
-        set ts [msg_mds_openfire_live {http://jabber.org/protocol/pubsub#publish-options urn:xmpp:mam:2} oid9]
+        set ts [msg_mds_openfire_live {http://jabber.org/protocol/pubsub#publish-options urn:xmpp:mam:2 urn:xmpp:sid:0} oid9]
         set q1 [tacky_mam_last]
         set before [xsearch $q1 query -ns urn:xmpp:mam:2 set -ns http://jabber.org/protocol/rsm before -get body]
         tacky_mam_answer $q1 [list [msg_of_result 6854 oid8]] false
@@ -12301,7 +12368,7 @@ test message-own-upload-keeps-its-hash-for-a-forward \
         }
         file delete $path
         set row [$::_client message messagestore rowAt bob@example.com $ts]
-        set share [$::_client message WithShareHash bob@example.com $row [lindex [dict get $row attachments] 0]]
+        set share [$::_client message shares withHash bob@example.com $row [lindex [dict get $row attachments] 0]]
         expr {[dict getdef $share sha256 ""] eq [binary encode base64 [hash_digest sha-256 "own bytes"]]}
     } -result 1
 
@@ -13388,6 +13455,44 @@ test message-threads-unread-per-thread {a thread read with mark_own_read -thread
         lappend out [apply $state] $::_thr
     } -result {{{{} 1 A 2 B 1} 0 4} {{{} 1 A 0 B 1} 0 2} 1 {{{} 0 A 0 B 1} 2000000 1} {{{} 0 A 0 B 0} 4000000 0} 3}
 
+test message-threads-a-read-marks-what-it-lets-the-chat-pass \
+    {a thread read here tells the contact so as far as nothing older is unread in another thread: the newest message of theirs up to there is marked, though the newest row there is ours; short of that nobody is told} \
+    {*}$msg_common -body {
+        msg_contact alice@example.com
+        msg_store [list \
+            [msg_msg timestamp 1000000 body a1 origin_id oa1 thread A raw_xml $::msg_markable_xml] \
+            [msg_msg timestamp 2000000 body mine origin_id own1 own_id own1 thread A from_jid user@test.example.com] \
+            [msg_msg timestamp 3000000 body b1 origin_id ob1 thread B raw_xml $::msg_markable_xml] \
+            [msg_msg timestamp 4000000 body a2 origin_id oa2 thread A raw_xml $::msg_markable_xml]]
+        set out {}
+        # A up to our own row; A to its end, over B's unread; then B.
+        foreach {t ts} {A 2000000 A 4000000 B 3000000} {
+            $::_client conn clear
+            tacky message mark_own_read -acc $acc -chat alice@example.com -thread $t \
+                -id [row_id $acc alice@example.com $ts]
+            lappend out [list [msg_own_read alice@example.com] [msg_written_marker displayed urn:xmpp:chat-markers:0]]
+        }
+        set out
+    } -result {{2000000 oa1} {2000000 {}} {4000000 oa2}}
+
+test message-threads-told-once-for-a-read-that-moved \
+    {a thread read past the unread of another is told as <Threads>, though the chat's own read point stands; read again it is not} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body b1 server_id s1 thread B] \
+                        [msg_msg timestamp 2000000 body a1 server_id s2 thread A]]
+        update
+        set ::_thr 0
+        tacky listen message <Threads> -jid alice@example.com {apply {{ev} { incr ::_thr }}}
+        set out {}
+        foreach _ {1 2} {
+            tacky message mark_own_read -acc $acc -chat alice@example.com -thread A \
+                -id [row_id $acc alice@example.com 2000000]
+            update
+            lappend out $::_thr
+        }
+        lappend out [msg_own_read alice@example.com]
+    } -result {1 1 0}
+
 test message-threads-a-thread-that-reads-as-a-number-is-read {a thread named 007 is marked read as 007, not as 7: its unread count goes to 0 as another's does} \
     {*}$msg_common -body {
         msg_store [list [msg_msg timestamp 1000000 body a server_id s1 thread 007] \
@@ -13416,6 +13521,20 @@ test message-threads-told-when-a-threaded-row-lands {a row stored in a thread is
 
 # Issue #103: another device's XEP-0490 item (mds.tcl, through
 # AdvanceOwnRead) moved what `threads` answers and nothing said so.
+test message-threads-told-when-a-title-is-learnt {a thread's title learnt is told as <Threads>; one older than the title kept, and an empty one, are not} \
+    {*}$msg_common \
+    -body {
+        set told {}
+        set ::_thr 0
+        tacky listen message <Threads> {apply {{ev} { incr ::_thr }}}
+        foreach {ts title} {20 plans 10 {old plans} 30 "  " 40 {new plans}} {
+            $::_client message LearnThreadTitle alice@example.com t1 $ts $title
+            update idletasks
+            lappend told $::_thr
+        }
+        set told
+    } -result {1 1 1 2}
+
 test message-threads-told-when-the-read-point-moves {the chat's read point moved with no thread read here (another device's read, twice in a burst) is told as <Threads> once, with the counts gone by then; a move that changes nothing, and a chat with no thread, tell none} \
     {*}$msg_common -body {
         msg_store [list [msg_msg timestamp 1000000 body g1 server_id s1] \
@@ -14453,7 +14572,7 @@ test message-catchup-no-row-the-archive-named-is-a-first-walk {a store of rows w
         set anchor [$::_client message CatchupAnchor]
         msg_ready
         list $anchor [tacky_is_first_walk [msg_last_mam_iq]] \
-            [llength [$::_client message FirstWalkCursor get]] [$::_client message WalkFrontier get]
+            [llength [$::_client message accountwalk FirstWalkCursor get]] [$::_client message accountwalk WalkFrontier get]
     } -result {{{} {} {} {} {}} 1 3 {}}
 
 test message-catchup-cut-under-an-idless-newest-row-goes-on-from-the-anchor {the newest row has no archive id; the link is cut between the peek and the walk's end: the next connect's walk goes on after the last row the archive named} \
@@ -14642,6 +14761,149 @@ test message-first-walk-short-of-a-chat-marks-both-sides-of-its-rows {a first wa
         }
     } -result {m1 H m5 H top alice@example.com 1}
 
+# ---- an account that says mam:2 and not sid:0 (IdsUnsaid) --------------------
+
+# bob's s0 of two hours ago, then alice's live line with an id no page of the
+# archive gave; the account says $features before it, the stream heard well
+# after it came, and the next session starts.
+proc msg_unsaid_then_ready {features {mark {}}} {
+    set now [clock microseconds]
+    msg_store [list [msg_msg timestamp [expr {$now - 7200000000}] chat_jid bob@example.com \
+        from_jid bob@example.com/pc server_id s0 body anchor]]
+    msg_own_features $features
+    if {[llength $mark]} { $::_client message accountwalk WalkFrontier set {*}$mark }
+    $::_client conn feed [j message -type chat -id m1 -from alice@example.com/phone {
+        j body -body hi
+        j stanza-id -ns urn:xmpp:sid:0 -id 999999999 -by $::acc
+    }]
+    [$::_client store] commit [list \
+        [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+            message link_heard [expr {$now + 600000000}]] \
+        [::tacky::core::storage::op_module_put_text [$::_client account_id] \
+            message server_offset 0]]
+    msg_ready
+}
+proc msg_unsaid_peek {id} {
+    msg_mam_finish [msg_last_mam_iq] [list [mam_result id $id from bob@example.com/pc type chat body $id \
+        stamp [FormatTimestampISO [expr {[clock microseconds] + 3600000000}]]]] false
+    msg_last_mam_iq
+}
+
+test message-catchup-first-goes-by-time-where-ids-are-not-vouched-for \
+    {mam:2 without sid:0, a store of before: the walk asks from a little before the newest row's stamp and names no id; what it brings names the next run's place} \
+    {*}$msg_common -body {
+        msg_unsaid_then_ready {urn:xmpp:mam:2}
+        set walk [msg_unsaid_peek s9]
+        set first [list [mam_iq_has_rsm $walk after] [expr {[mam_iq_field $walk start] ne ""}]]
+        msg_mam_finish $walk [list \
+            [mam_result id s5 from bob@example.com/pc type chat body s5 stamp [FormatTimestampISO [clock microseconds]]] \
+            [mam_result id s9 from bob@example.com/pc type chat body s9 \
+                stamp [FormatTimestampISO [expr {[clock microseconds] + 3600000000}]]]] true
+        # alice writes on.
+        $::_client conn feed [j message -type chat -id m2 -from alice@example.com/phone {
+            j body -body more
+            j stanza-id -ns urn:xmpp:sid:0 -id 999999998 -by $::acc
+        }]
+        list {*}$first [lrange [$::_client message accountwalk WalkFrontier get] 1 1] [lindex [msg_next_walk_after] 1]
+    } -result {0 1 s9 s9}
+
+test message-catchup-goes-on-from-the-archive-s-own-pages \
+    {mam:2 without sid:0: the walk at the next connect goes on after the last one the archive's own pages named} \
+    {*}$msg_common -body {
+        msg_unsaid_then_ready {urn:xmpp:mam:2} [list "" s0 [expr {[clock microseconds] - 7200000000}]]
+        set walk [msg_unsaid_peek s9]
+        mam_iq_rsm $walk after
+    } -result s0
+
+test message-catchup-by-time-cut-off-goes-by-the-same-time \
+    {the run by the stamp is cut after its peek, whose rows are the newest then: the next one starts from the same stamp, not above what was not read} \
+    {*}$msg_common -body {
+        msg_unsaid_then_ready {urn:xmpp:mam:2}
+        set walk [msg_unsaid_peek s9]
+        set start [mam_iq_field $walk start]
+        $::_client conn fire_interrupted "connection reset"
+        msg_ready
+        set walk [msg_unsaid_peek s10]
+        list [expr {[mam_iq_field $walk start] eq $start}] [mam_iq_has_rsm $walk after]
+    } -result {1 0}
+
+test message-catchup-learns-that-ids-are-not-vouched-for \
+    {the answer that the account does not vouch for its stanza-ids comes when a run has gone on from a row's: another is made at once, from a little before that row's stamp} \
+    {*}$msg_common -body {
+        msg_unsaid_then_ready {urn:xmpp:mam:2 urn:xmpp:sid:0}
+        set walk [msg_unsaid_peek s9]
+        set first [mam_iq_rsm $walk after]
+        msg_own_features {urn:xmpp:mam:2}
+        msg_mam_finish $walk {} true
+        update
+        set walk [msg_unsaid_peek s9]
+        list $first [mam_iq_has_rsm $walk after] [expr {[mam_iq_field $walk start] ne ""}]
+    } -result {999999999 0 1}
+
+test message-catchup-keeps-no-place-where-ids-are-vouched-for \
+    {mam:2 with sid:0: a run read through keeps nothing in the store, and the next goes on from the newest row's id} \
+    {*}$msg_common -body {
+        msg_unsaid_then_ready {urn:xmpp:mam:2 urn:xmpp:sid:0}
+        msg_own_features {urn:xmpp:mam:2 urn:xmpp:sid:0}
+        set walk [msg_unsaid_peek s9]
+        msg_mam_finish $walk [list [mam_result id s9 from bob@example.com/pc type chat body s9 \
+            stamp [FormatTimestampISO [expr {[clock microseconds] + 3600000000}]]]] true
+        list [mam_iq_rsm $walk after] [$::_client message accountwalk WalkFrontier get] \
+            [[$::_client store] module_get_text [$::_client account_id] message archive_ids] \
+            [$::_client message accountwalk WalkFrom get]
+    } -result {999999999 {} {} {}}
+
+test message-room-walk-keeps-its-place-where-the-room-vouches-for-no-id \
+    {a room that says mam:2 without sid:0: its walk goes on by the stamp the first time, then from the last id its own archive named} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:00:00Z] chat_jid $room?join \
+            from_jid $room/bob server_id 999999999 body old]]
+        msg_ready
+        msg_catchup_finish {}
+        $::_client message OnMucRoomInfo -jid $room -info {fetched 1 archived 1 features urn:xmpp:mam:2}
+        set out [list [dict get [$::_client message MucWalkStart $room?join] mode]]
+        msg_muc_join $room me
+        msg_room_peek $room [list [mam_result id r9 from $room/bob type groupchat body new \
+            stamp 2024-01-01T10:10:00Z]] true
+        lappend out [$::_client message RoomFrontier $room?join get]
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:20:00Z] chat_jid $room?join \
+            from_jid $room/eve server_id 999999999 body unsaid]]
+        lappend out [dict get [$::_client message MucWalkStart $room?join] value]
+    } -result {start {mode after value r9 sweepFloor 1704103800000000} r9}
+
+test message-room-walk-learns-that-its-ids-are-not-vouched-for \
+    {the answer that a room does not vouch for its stanza-ids comes when its peek has gone out from a row's: the walk under way ends, and another goes from a little before that row's stamp} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        set old [ParseTimestamp 2024-01-01T10:00:00Z]
+        msg_store [list [msg_msg timestamp $old chat_jid $room?join \
+            from_jid $room/bob server_id 999999999 body old]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        set out [list [dict get [$::_client message RoomFrontier $room?join get] value]]
+        $::_client message OnMucRoomInfo -jid $room -info {fetched 1 archived 1 features urn:xmpp:mam:2}
+        msg_room_peek $room [list [mam_result id r9 from $room/bob type groupchat body new \
+            stamp 2024-01-01T10:10:00Z]] false
+        set walk [msg_last_mam_iq]
+        lappend out [mam_iq_rsm $walk after]
+        msg_mam_finish $walk {} true
+        update
+        set place [$::_client message RoomFrontier $room?join get]
+        lappend out [dict get $place mode] [expr {$old - [dict get $place sweepFloor]}]
+        msg_room_peek $room [list [mam_result id r9 from $room/bob type groupchat body new \
+            stamp 2024-01-01T10:10:00Z]] false
+        set walk [msg_last_mam_iq]
+        lappend out [mam_iq_has_rsm $walk after] [expr {[mam_iq_field $walk start] ne ""}]
+        msg_mam_finish $walk [list [mam_result id r5 from $room/bob type groupchat body missed stamp 2024-01-01T10:05:00Z] \
+            [mam_result id r9 from $room/bob type groupchat body new stamp 2024-01-01T10:10:00Z]] true
+        update
+        lappend out {*}[lmap r [$::_client message messagestore rows $room?join] { dict get $r body }] \
+            [dict get [$::_client message RoomFrontier $room?join get] value] \
+            [llength [$::_client message messagestore hole list $room?join]]
+    } -result {999999999 999999999 start 300000000 0 1 old missed new r9 0}
+
 test message-catchup-gap-not-asked-on-a-resumed-stream {a resumed stream's session stayed available at the server: its run settles on its own page, with no gap query} \
     {*}$msg_common -body {
         set ::tacky_message::GapCheck 1
@@ -14748,7 +15010,7 @@ test message-catchup-forward-asks-big-pages {the account's forward walk asks For
 test message-walk-asks-less-where-a-page-takes-long \
     {a page is filed in one go with the stream unread: where a line took so long that the next page would stand over a second, it asks for fewer, ten at the least, and for a whole page again as soon as one went quickly; the first walk's cap counts the lines, not the pages} \
     {*}$msg_common -body {
-        set var [$::_client message info vars LineUs]
+        set var [$::_client message archivepage info vars LineUs]
         set out {}
         foreach us {0 4000 5000 20000 40000 900000 1000} {
             set $var $us
@@ -14759,7 +15021,7 @@ test message-walk-asks-less-where-a-page-takes-long \
         set page {{n from first} { dict create complete 0 first $first messages [lmap i [lseq 0 count $n] { j result -id r[expr {$from + $i}] }] }}
         set worth {}
         foreach {n first asked} {50 r0 50 50 r25 50 10 r0 10 1 r0 50 50 "" 50} {
-            lappend worth [::tacky_message::PageWorth [apply $page $n 0 $first] $asked]
+            lappend worth [::tacky_message_accountwalk::PageWorth [apply $page $n 0 $first] $asked]
         }
         lappend out $worth
         foreach {pages slack} {19 0 20 0 20 1 39 20 40 19 60 41} {
@@ -14774,7 +15036,7 @@ foreach {name lines budget want} {slow 700 1 {600 60} slow-to-its-end 450 1 {450
         {*}$msg_common -body [string map [list @N@ $lines @B@ $budget] {
             set saved $::tacky_message::PageBudgetUs
             set ::tacky_message::PageBudgetUs @B@
-            if {@B@ == 1} { set [$::_client message info vars LineUs] 1 }
+            if {@B@ == 1} { set [$::_client message archivepage info vars LineUs] 1 }
             try {
                 set now [clock microseconds]
                 set arch {}
@@ -15822,7 +16084,7 @@ test message-extra-keeps-what-a-forward-wraps \
              [llength [xsearch $s encrypted]] [llength [xsearch $s store]]
     } -result {1 0 0}
 
-# The double envelope (omemo.tcl EncryptDual; the user's ruling of
+# The double envelope (sealer.tcl encrypt_message; the user's ruling of
 # 2026-10-01): `encrypt_message` hands back a 0.3 element and a :2 one, and
 # the stanza carries both, legacy first, with the one :2 marker; the
 # pointers ride inside the :2 envelope for its readers and beside the
@@ -15889,6 +16151,22 @@ test message-chat-states-seen-is-bounded {past MaxChatStatesSeen chats the oldes
         } finally { set ::tacky_message::MaxChatStatesSeen $old }
     } -result {{} 1 1}
 
+test message-chat-states-seen-forgets-the-one-heard-from-longest-ago \
+    {past MaxChatStatesSeen chats the one that goes is the one longest silent, not the first ever heard} \
+    {*}$msg_common \
+    -body {
+        set old $::tacky_message::MaxChatStatesSeen
+        set ::tacky_message::MaxChatStatesSeen 2
+        try {
+            foreach who {a b a c} {
+                $::_client conn feed [j message -type chat -from $who@example.com/x {
+                    j composing -ns http://jabber.org/protocol/chatstates
+                }]
+            }
+            lmap who {a b c} { $::_client message ChatStatesSupported $who@example.com }
+        } finally { set ::tacky_message::MaxChatStatesSeen $old }
+    } -result {1 {} 1}
+
 # Audit N12: a tag lives while its call is in flight, and goes when the call
 # answers, so a host naming every call afresh does not grow the table.
 test message-history-tag-goes-when-answered {tagged history calls answered from the store leave no tag behind} \
@@ -15900,7 +16178,7 @@ test message-history-tag-goes-when-answered {tagged history calls answered from 
             tacky message history -acc $::acc -chat alice@example.com -limit 1 -tag $t \
                 -command {apply {{r} { incr ::_answers }}}
         }
-        set tags [array names [$::_client message info vars ActiveTags]]
+        set tags [dict keys [set [$::_client.message.pages info vars Tags]]]
         list $::_answers $tags
     } -result {3 {}}
 
@@ -15987,8 +16265,8 @@ proc msg_with_ratchet_standin {script body} {
 test message-catchup-peek-page-holes-and-frontier-are-one-commit \
     {the peek's page, the holes under it and the walk's frontier go to disk together: a client that dies between them (here: PlacePeekHoles raises after the page is filed) keeps neither the page nor a frontier past the anchor (the one written when the run began), and its next walk starts at the anchor, not at the page's newest row} \
     {*}$msg_common -body {
-        mock_rename ::tacky_message PlacePeekHoles PlacePeekHoles.real
-        mock_proc ::tacky_message PlacePeekHoles {args} { error "killed here" }
+        mock_rename ::tacky_message_accountwalk PlacePeekHoles PlacePeekHoles.real
+        mock_proc ::tacky_message_accountwalk PlacePeekHoles {args} { error "killed here" }
         try {
             msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T09:00:00Z] \
                 chat_jid alice@example.com server_id s0 body anchor]]
@@ -15998,8 +16276,8 @@ test message-catchup-peek-page-holes-and-frontier-are-one-commit \
             catch {msg_mam_finish $peek [msg_peek_rows $qid {
                 {s9 alice@example.com 2024-01-01T11:09:00Z nine}}] false}
         } finally {
-            mock_rename ::tacky_message PlacePeekHoles {}
-            mock_rename ::tacky_message PlacePeekHoles.real PlacePeekHoles
+            mock_rename ::tacky_message_accountwalk PlacePeekHoles {}
+            mock_rename ::tacky_message_accountwalk PlacePeekHoles.real PlacePeekHoles
         }
         set stored [llength [msg_store_latest alice@example.com 10]]
         $::_client conn fire_disconnect gone

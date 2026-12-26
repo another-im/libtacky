@@ -316,7 +316,7 @@ plugin_paths = { ${APUSH_PATH}"/opt/rig-modules"; "/opt/prosody-modules" }
 c2s_ports = { ${PORT_HOST} }
 ${S2S_CONFIG}
 
--- XEP-0114 external components (tacky/xmpp/component's integration suite), on the
+-- XEP-0114 external components (tacky/xmpp/services/component's integration suite), on the
 -- loopback only, like HTTP below; the one component is declared at the end.
 component_ports = { ${COMPONENT_PORT_HOST} }
 component_interfaces = { "127.0.0.1" }
@@ -431,7 +431,7 @@ Component "proxy.${DOMAIN}" "proxy65"
     proxy65_address = "127.0.0.1"
 
 -- An external component (no module name: mod_component), for
--- tacky/xmpp/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
+-- tacky/xmpp/services/component's integration suite (_lib.sh: XMPP_COMPONENT_SECRET).
 Component "${COMPONENT_DOMAIN}"
     component_secret = "${XMPP_COMPONENT_SECRET}"
     ${S2S_COMPONENT_LINE}

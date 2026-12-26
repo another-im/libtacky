@@ -201,7 +201,7 @@ namespace eval ::tacky::core::wire {
             fetch get publish set
         }
         notify {
-            forget get set told
+            confirms forget get set told
         }
         omemo {
             accept_identity account_jid apply_trust_uri auto_trust blind_trust
@@ -1049,6 +1049,7 @@ namespace eval ::tacky::core::wire {
         muxvoice/set_hand {raised bool}
         muxvoice/set_listen {enabled bool}
         nick/set {bookmarks bool}
+        notify/confirms {value bool}
         notify/set {mentions bool quiet bool}
         notify/told {ids list}
         omemo/accept_identity {device int}
@@ -1099,7 +1100,9 @@ namespace eval ::tacky::core::wire {
         storage/export {passwords bool}
         storage/import {enable bool}
         storage/set_autolock {seconds int}
+        sync/delete {seen int seen_dev int}
         sync/list {deleted bool max int}
+        sync/set {seen int seen_dev int}
         tune/set {length int rating int}
         vcard/get {cached bool}
         vcard/set {email list impp list tel list urls list}
@@ -1729,7 +1732,6 @@ namespace eval ::tacky::core::wire {
         language {type string default {} scope installation}
         legacy_file_metadata {type bool default 0 scope installation}
         link_previews {type enum default sender scope installation values {never sender always}}
-        matrix_e2e_enabled {type bool default 1 scope installation}
         matrix_encrypt_dms {type bool default 1 scope installation}
         matrix_rtc_private_focus {type bool default 0 scope installation}
         message_max_kib {type int default 256 scope installation min 0 max 1024}
@@ -1740,6 +1742,7 @@ namespace eval ::tacky::core::wire {
         notify_grace_ms {type int default 120000 scope installation min 0 max 86400000}
         offer_timeout {type int default 60 scope installation min 10 max 600}
         offline {type bool default 0 scope installation}
+        olm_enabled {type bool default 1 scope installation}
         omemo.blind_trust {type bool default 1 scope account}
         omemo.device_label {type string default {} scope account}
         openpgp_enabled {type bool default 0 scope account}

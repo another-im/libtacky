@@ -1,7 +1,7 @@
 # Room invitations against a real server: the XEP-0045 mediated form, which
 # the room relays, and the XEP-0249 direct form, which is a plain message
 # between the two contacts. Both surface as the same muc <Invite>, so a
-# frontend acts on either identically (tacky/xmpp/modules/muc.tcl).
+# frontend acts on either identically (tacky/xmpp/rooms/muc.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

@@ -30,7 +30,7 @@ namespace eval ::plans {
     #   once     asked once a store or once a chat
     #   slow     too slow in a large chat; what stands beside it is known
     variable Allowed {
-        "get latest"            {2 newest}
+        "get latest"            {1 newest}
         "get newest"            {1 newest}
         lastMessage             {1 newest}
         tailRow                 {1 newest}
@@ -44,7 +44,6 @@ namespace eval ::plans {
         authorsSince            {1 newest}
         hasChat                 {1 first}
         hasSaid                 {1 first}
-        hasPeerRows             {1 first}
         hasOwn                  {1 first}
         hasArchived             {1 first}
         onlyDeclinedInvites     {2 first}
@@ -62,23 +61,22 @@ namespace eval ::plans {
         rows                    {1 "whole: tests"}
         count                   {1 "whole: tests"}
         inviteRows              {1 "once a store: the tidying of 1.2.6"}
-        selfInviteRowsOf        {1 "once a chat: the same"}
         authors                 {1 "once a chat a run: authorsSince goes on from it"}
         newestOfOccupant        {1 "slow: a room's rows, at a take-over of a nick"}
         threads                 {1 "slow: General alone, 208 ms at 400,000"}
         search                  {1 "slow: a chat's search, 32 ms at 400,000"}
         DropRow                 {1 "slow: a widget's row deleted, for another of its app"}
-        UnshownUrls             {1 "slow: one walk for many urls"}
-        showsUrl                {1 "slow: a url of a deleted message, 0.9 s at a million"}
+        UnshownUrls             {1 "slow: one walk for the files of a deletion, 0.9 s at a million; media does not hold for restored rows"}
+        showsUrl                {1 "slow: another account's row for a file dropped; media does not hold for restored rows"}
         attachmentLists         {1 "slow: an anonymous account removed"}
         omemoAttachmentLists    {1 "slow: the at-rest walk's start"}
-        matrixUnread            {1 "slow: a gateway's keys come"}
-        foreignRows             {1 "slow: an OpenPGP key set"}
+        matrixUnread            {1 "slow: a gateway's keys come; such a row has no word in unreadable (waitingOver)"}
+        foreignRows             {1 "slow: an OpenPGP key set; the same"}
         peerOccupantId          {1 "newest; slow in a private chat whose peer has none"}
         ownActionRow            {1 "slow: a button pressed in a chat with few"}
         peerAppRow              {1 "slow: the same"}
         lastSubscriptionNotice  {1 "slow: a contact request"}
-        invitesById             {1 "slow: a call invite answered"}
+        invitesById             {1 "slow: a call invite answered; one to a direct session names no room"}
         hasEncryption           {1 "slow: a chat with a resource, no secret one"}
         wasEncrypted            {2 "slow: a room never encrypted, once a session; ours off our rows" 1}
         newestInvite            {1 "slow: a group call" 0}
@@ -155,8 +153,7 @@ proc ::plans::braced {src i} {
 
 # The forms a statement's marks (string map's words in the sources) take.
 proc ::plans::forms {sql} {
-    set sql [string map [list COND "" \
-        THREAD_READ [::tacky_messagestore::ThreadReadSql [expr {[regexp {\mchat_message m\M} $sql] ? "m" : "chat_message"}]]] $sql]
+    set sql [string map {COND ""} $sql]
     if {![regexp {\mSCOPE\M} $sql]} { return [list $sql] }
     list [string map {HINT {INDEXED BY chat_message_thread} SCOPE {m.thread != '' GROUP BY m.thread}} $sql] \
         [string map {HINT {} SCOPE {m.thread = ''}} $sql]
@@ -308,6 +305,8 @@ proc ::plans::bodies {path} {
     set name ""
     foreach l [split [read $f] \n] {
         if {[string match "#*" [string trimleft $l]]} continue
+        # The first line of a part (store/sql.tcl).
+        if {[regexp {^    store_part\M} $l]} { lappend instance ms db account; continue }
         if {[regexp {^    (typevariable|variable) (\w+)} $l -> what v]} {
             if {$what eq "variable"} { lappend instance $v } else { lappend type $v }
             continue
@@ -440,5 +439,107 @@ test store-plans-an-unbound-name-is-seen {a method that forgot a variable, and a
         [::plans::unbound " {} {\n foreach jid \$l { $ask } }" method {db account} {}] \
         [::plans::unbound " {} {\n \$db eval \"SELECT 1 WHERE b=\\\$jid\" }" method {db} {}]
 } -result {{} jid account {} jid}
+
+test store-plans-unread-is-the-indexes-condition {what counts as unread (Unread) is, term for term, the condition of chat_message_unread as the store has it, whose columns hold every one of its own; the trigger that moves a kept tally asks it of a new row, and the one that drops a tally watches its columns} -body {
+    tacky_store create ::plans_st
+    set db [::plans_st db]
+    try {
+        tacky_messagestore create ::plans_ms -store ::plans_st -account [::plans_st account_id me@example.com]
+        regexp {\((.*?)\)\s+WHERE\s+(.*)$} [::plans::flat [$db onecolumn {SELECT sql FROM sqlite_master
+            WHERE name='chat_message_unread'}]] -> columns where
+        set terms {}
+        foreach term [split [string map {" AND " \n} $where] \n] {
+            regexp {^(\w+) ?= ?(.*)$} $term -> column value
+            dict set terms $column $value
+        }
+        set unread [::tacky_messagestore::Unread]
+        set watched [$db onecolumn {SELECT sql FROM sqlite_temp_master WHERE name='unread_tally_changed'}]
+        list [expr {$terms eq $unread ? "same" : $terms}] \
+            [lmap c [dict keys $unread] { if {$c in [split $columns ", "]} continue; set c }] \
+            [string match "*WHEN [::tacky_messagestore::UnreadSql new] AND*" \
+                [::plans::flat [$db onecolumn {SELECT sql FROM sqlite_temp_master WHERE name='unread_tally_new'}]]] \
+            [lmap c [dict keys $unread] { if {[regexp "\\m$c\\M" $watched]} continue; set c }]
+    } finally {
+        catch { ::plans_ms destroy }
+        ::plans_st destroy
+    }
+} -result {same {} 1 {}}
+
+set ::plans::Stored {
+    account_id attach attach_to attached_ts attachments body call chat_jid contact encryption
+    eph_expires eph_ttl fail_reason fail_text forward from_jid from_resource id invite invite_id
+    invite_room invite_state link_metadata location media mentions mentions_me moderated_by notice
+    occupant_id omemo_left_out omemo_profiles origin_id own_id poll quick raw_xml reply_fallback
+    reply_id reply_to retract_reason retracted sender_fp server_id server_status silent spans
+    spoiler spoiler_hint sticker sticker_pack sticker_pack_uri thread thread_parent timestamp
+    unreadable unreadable_live wire_id
+}
+set ::plans::Opened {
+    attach attach_to attached_ts attachments body call contact encryption eph_expires eph_ttl
+    fail_reason fail_text forward invite invite_id invite_room invite_state link_metadata location
+    media mentions mentions_me notice omemo_left_out omemo_profiles poll quick raw_xml
+    reply_fallback reply_id reply_to sender_fp silent spans spoiler spoiler_hint sticker
+    sticker_pack sticker_pack_uri thread thread_parent unreadable
+}
+
+# {column value} of an INSERT's lists or an UPDATE's SET, sorted by column.
+proc ::plans::given {sql} {
+    set sql [flat [::tacky_messagestore::Sql $sql]]
+    if {[regexp {^INSERT INTO chat_message ?\((.*?)\) VALUES \((.*)\)$} $sql -> columns values]} {
+        set out {}
+        foreach c [split $columns ,] v [split $values ,] { lappend out [list [string trim $c] [string trim $v]] }
+        return [lsort $out]
+    }
+    regexp {^UPDATE chat_message SET (.*?) WHERE account_id} $sql -> set
+    lsort [lmap one [split $set ,] {
+        regexp {^\s*(\w+) ?= ?(.*?)\s*$} $one -> c v
+        list $c $v
+    }]
+}
+
+test store-plans-what-a-message-stores {a new message's row gives these columns, the schema's default the rest; opening a sealed one writes these anew and fills these where they are empty, and leaves alone what the archive and a moderator said of it} -body {
+    set st {}
+    foreach path [::plans::sources] { lappend st {*}[::plans::literal $path] }
+    set insert [lindex [lmap s $st { if {[lindex $s 1] ne "store" || ![string match "*INSERT INTO chat_message*" [lindex $s 2]]} continue; lindex $s 2 }] 0]
+    set open [lindex [lmap s $st { if {[lindex $s 1] ne "sealedOpened" || ![string match "*UPDATE*" [lindex $s 2]]} continue; lindex $s 2 }] 0]
+    set odd {}
+    set stored [lmap p [::plans::given $insert] {
+        lassign $p c v
+        if {$v ne "\$$c"} { lappend odd $c $v }
+        set c
+    }]
+    set filled {}
+    set opened [lmap p [::plans::given $open] {
+        lassign $p c v
+        if {$v eq "CASE WHEN $c = '' THEN \$$c ELSE $c END"} { lappend filled $c; continue }
+        if {$v ne "\$$c"} { lappend filled $p }
+        set c
+    }]
+    list $odd [expr {$stored eq [lsort $::plans::Stored] ? "stored" : "see the lists at the head of store/sql.tcl: $stored"}] $filled \
+        [expr {$opened eq [lsort $::plans::Opened] ? "opened" : "see the lists at the head of store/sql.tcl: $opened"}]
+} -result {{account_id {$account} chat_jid {$jid} timestamp {$ts}} stored {occupant_id origin_id own_id} opened}
+
+# The columns that are in no list of store/sql.tcl: each written and read by
+# the methods it is for alone (the clocks a correction won by: PatchWins).
+set ::plans::Apart {edited_clock edited_after}
+test store-plans-the-schemas-columns-are-in-the-lists {every column of the table is in the lists at the head of store/sql.tcl or named here; one MessageRow gives as a text is a TEXT, one no message brings has a default, and no list names a column that is not there} -body {
+    tacky_store create ::plans_st
+    try {
+        set columns {}
+        [::plans_st db] eval {PRAGMA table_info(chat_message)} ::plans::col {
+            dict set columns $::plans::col(name) [list $::plans::col(type) \
+                [expr {$::plans::col(dflt_value) ne "" || !$::plans::col(notnull)}]]
+        }
+    } finally { ::plans_st destroy }
+    set ns ::tacky_messagestore
+    set lists {}
+    foreach l {Key Later Hidden Made Kept Filled} { lappend lists {*}[set ${ns}::$l] }
+    list unlisted [lmap c [dict keys $columns] {
+        if {$c in [concat account_id [${ns}::Cols] [set ${ns}::Hidden] $::plans::Apart]} continue
+        set c
+    }] no-text [lmap c [${ns}::Texts] { if {[lindex [dict get $columns $c] 0] eq "TEXT"} continue; set c }] \
+        no-default [lmap c [set ${ns}::Later] { if {[lindex [dict get $columns $c] 1]} continue; set c }] \
+        no-column [lmap c [lsort -unique [concat $lists $::plans::Apart]] { if {[dict exists $columns $c]} continue; set c }]
+} -result {unlisted {} no-text {} no-default {} no-column {}}
 
 cleanupTests

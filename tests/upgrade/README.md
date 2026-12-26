@@ -26,6 +26,30 @@ prints a manifest.
     tests/upgrade/chain.sh OLD_TREE MID_TREE STORE_DIR MODE   # 1.3 -> rc -> here
     tests/upgrade/multi.sh OLD_TREE WORKDIR                   # two devices of one account
 
+## The world: both ways, and what was asked
+
+    tests/upgrade/world/world.sh STORE_DIR plain|split FILL_TREE VISIT_TREE ...
+    tests/upgrade/world/both.sh OLD_TREE WORKDIR [plain|split]
+
+Five accounts of one installation talk to each other and to contacts played
+by hand, over an in-process server with a real archive for each account and
+each room (`world/server.tcl`, which writes down every question asked of
+one). `fill.tcl` (the old tree) leaves chats, two private rooms and an open
+one, an album and files in the clear and sealed, corrections, retractions,
+reactions, replies, OMEMO 0.3 and 2, Megolm with lines that wait for a key,
+OTR, calls, pins, a mute, drafts in the sync store, read and unread lines, a
+line whose store failed, a line held for its sender's device list, and an
+archive walk cut after two pages by the end of the process; `split` keeps
+it all encrypted in two tiers and has messages come while the main one is
+shut (`shut.tcl`). `visit.tcl` opens it with the next tree, lets it catch up
+and has everybody write to everybody.
+
+`both.sh` makes one store and opens it NEW, OLD, NEW, and beside it OLD, OLD,
+OLD: what the new version finds, asks and leaves is held to what the old one
+would (PASS or FAIL a line, exit status 1 on a FAIL). `compare.tcl` shows
+the facts side by side, two snapshots row by row, or the questions of one
+visit.
+
 ## On a rig
 
     XMPP_PORT=52222 XMPP_HTTP_PORT=52280 XMPP_COMPONENT_PORT=52347 \

@@ -1047,10 +1047,13 @@ namespace eval ::test::muxvoice_int {
             set mv [tacky_muxvoice %AUTO% -client $cl]
             set read [$mv PinOf $VCP]
             set pins [set [lindex [$mv info vars Pins] 0]]
-            # Its destructor took the client's muxvoice pubsub kind with it:
-            # the running module's handler put back.
+            # Its destructor took the client's muxvoice pubsub kind and the
+            # module's answers (client/ask.tcl) with it: the running
+            # module's put back.
             $mv destroy
             $cl pubsub kind muxvoice [list $cl muxvoice OnEvent]
+            $cl ask answer pcOf muxvoice [list $cl muxvoice RemotePc]
+            $cl ask answer groupWay muxvoice [list $cl muxvoice AskGroupWay]
             set row [encoding convertfrom utf-8 [[$cl store] module_get_text [$cl account_id] muxvoice pin:$VCP]]
             # ... and the running module takes the same pins.
             set [lindex [$cl muxvoice info vars Pins] 0] $pins

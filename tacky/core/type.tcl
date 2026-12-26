@@ -294,7 +294,7 @@ proc ::tacky::type::Build {} {
     set def {}
     # $self, $type, $selfns and $win are not among them: under snit they
     # were each method's arguments, and a method may set one as a local of
-    # its own (file.tcl's SenderIsContact sets `self` to the account's JID);
+    # its own (autofetch.tcl's SenderIsContact sets `self` to the account's JID);
     # as instance variables that wrote over them for every later call
     # (Locals).
     set declared [list options {*}$varNames {*}$typevarNames {*}$compNames]

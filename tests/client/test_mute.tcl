@@ -1,4 +1,4 @@
-# Tests for the mute policy synced through the sync store (chatsync.tcl +
+# Tests for the mute policy synced through the sync store (mute.tcl +
 # notify.tcl, docs/protocol/sync-0.md section 7.4): the verbs, the expiry,
 # each chat's entry mute/<chat> put in the store, another device's entry
 # applied without writing it back, a tombstone, the chat-list row fields;

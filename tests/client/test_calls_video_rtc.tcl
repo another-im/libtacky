@@ -511,7 +511,7 @@ test video-rtc-call-without-rtcp-mux {a call whose peer neither muxes RTCP nor b
 
 # The pc of $acc's call (c's or c2's), and its frame counts.
 proc vc_pc {client sid} {
-    foreach v [$client.calls info vars] {
+    foreach v [$client.calls.record info vars] {
         if {[string match *::Calls $v] && [dict exists [set $v] $sid]} {
             return [dict get [set $v] $sid pc]
         }
@@ -710,7 +710,7 @@ test video-rtc-screen-parent-window {the library takes the screen picker's paren
         set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
         set sid [vc_audio_call]
         set pc ""
-        foreach v [c.calls info vars] {
+        foreach v [c.calls.record info vars] {
             if {[string match *::Calls $v]} { set pc [dict get [set $v] $sid pc] }
         }
         set r {}
@@ -924,14 +924,14 @@ test video-rtc-screen-unavailable {no desktop portal (this container has no sess
     && ![catch {exec tc qdisc show dev lo}]}]
 
 proc vc_pc_of {client sid} {
-    foreach v [$client.calls info vars] {
+    foreach v [$client.calls.record info vars] {
         if {[string match *::Calls $v]} { return [dict get [set $v] $sid pc] }
     }
 }
 
 # A side's ICE ufrags now, one per content.
 proc vc_ufrags {client sid} {
-    foreach v [$client.calls info vars] {
+    foreach v [$client.calls.record info vars] {
         if {[string match *::Calls $v]} {
             return [lmap {name cred} [dict get [set $v] $sid local_ice] { lindex $cred 0 }]
         }
@@ -1099,8 +1099,8 @@ proc vc_restarts {sid} {
         }
     }
     # The path never broke, so nothing told the restart's wait it is over.
-    c.calls CancelRestartWait $sid
-    c2.calls CancelRestartWait $sid
+    c.calls record untimer $sid restart
+    c2.calls record untimer $sid restart
     if {$ok && ![llength $wrong]} { return 1 }
     list $ok $wrong
 }
@@ -1161,7 +1161,7 @@ proc vc_width_is {name width} {
 set vc_two_env [vc_env_of -backend-args {-media-sfu-caps twoVideos}]
 # $client's record of call $sid.
 proc vc_call {client sid} {
-    foreach v [$client.calls info vars] {
+    foreach v [$client.calls.record info vars] {
         if {[string match *::Calls $v] && [dict exists [set $v] $sid]} { return [dict get [set $v] $sid] }
     }
 }

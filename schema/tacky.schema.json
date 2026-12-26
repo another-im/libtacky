@@ -134,7 +134,7 @@
         "downloaded": {"type": "bool"},
         "duration": {"type": "int", "doc": "A note's length, in milliseconds."},
         "encrypted": {"type": "bool", "doc": "Whether the file is on disk as ciphertext: by default every OMEMO (XEP-0454 aesgcm://, since 1.2.5 XEP-0448 aescbc://) download and direct JET file is kept so, under its own key, and decrypted in memory only when `file read` (or export, plain_copy) asks for it; `localpath` is then ''. With the installation setting `keep_attachments_decrypted` at 1 they are decrypted once when they land and are plaintext with their path, and turning it on or off decrypts or seals the files already on disk. A plain download is plaintext with its path either way."},
-        "hash": {"type": "string", "doc": "What `message media` adds to a row's attachments (MEDIA.md §4, `file describe`): the file's hash, where the backend has a plaintext copy on disk, whether it holds the file as ciphertext instead, and whether it is on disk at all. Thumbnails are the host's own, decoded from the bytes `file read` hands it."},
+        "hash": {"type": "string", "doc": "What `message media` adds to a row's attachments (`file describe`): the file's hash, where the backend has a plaintext copy on disk, whether it holds the file as ciphertext instead, and whether it is on disk at all. Thumbnails are the host's own, decoded from the bytes `file read` hands it."},
         "height": {"type": "int", "doc": "The original's height in pixels (XEP-0446 <height/>), 0 when unknown."},
         "kind": {"type": "string", "doc": "`voice` or `video_note` for a recorded note, since 1.1.3 `animation` for a GIF of an MTProto secret chat (the network's animated document, drawn looping and silent), since 1.1.15 also for a video or GIF share whose XEP-0446 <file/> carries https://ns.another.im/animation/0 (a Telegram GIF through a gateway), since 1.3.0 also for a file of ours sent with `send_file`'s `animation`, '' for any other file."},
         "localpath": {"type": "string"},
@@ -142,7 +142,7 @@
         "name": {"type": "string", "required": true},
         "name_unauthenticated": {"type": "bool", "doc": "Since 1.1.0-rc1. On a direct file received under JET: its name came in the session-initiate's <file/>, which crosses the server in clear and nothing authenticates, while the row is shown as encrypted. `mime` is then the name's own mapping, never the offered type. A host shows the name as the sender's unconfirmed word and previews or opens the file by its bytes, not by its name."},
         "outside": {"type": "bool", "doc": "Since 1.5.0-rc2. On a file received under OMEMO 0.3: its name, size, media type, length or `animation` kind stood beside the ciphertext, where any server on the way can write them, while the row is shown as encrypted; `url` alone is the sender's sealed word. A host shows the name as unconfirmed. Absent otherwise."},
-        "p2p": {"type": "bool", "doc": "JINGLE-FT.md §3.9: the file went, or is going, straight to the contact's device."},
+        "p2p": {"type": "bool", "doc": "The file went, or is going, straight to the contact's device."},
         "p2p_from": {"type": "string", "doc": "Since 1.1.0-beta1. The full JID that offered a direct file, as its announcement's XEP-0447 <jinglepub/> source names it (on the sender's own row, ours)."},
         "p2p_sid": {"type": "string", "doc": "The Jingle session behind a direct file, and how it ended: `received`, `declined`, `cancelled`, `failed`, `expired`, or '' in flight or for a file elsewhere."},
         "p2p_state": {"type": "string"},
@@ -441,7 +441,7 @@
         "peer": {"type": "jid", "doc": "A `kind secret` row's contact, the bare JID its name, avatar and presence are the ones of; absent on other rows. Since 1.1.0-beta1."},
         "pinned": {"type": "int", "doc": "The chat's 1-based place among the chats pinned to the top of the list, 0 for the rest (`chatlist pin` / `unpin` / `move`). The order is synced across the account's devices, and a place may skip a number while a chat pinned on another device has no row on this one yet."},
         "pm": {"type": "bool", "doc": "Whether the row is a XEP-0045 private message with a room's occupant: its `jid` is `room@muc/nick`, the only chat JID with a resource, and `room`, `nick` and `room_name` say whose and where."},
-        "presence": {"type": "string", "doc": "CHATLIST.md §4: a 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
+        "presence": {"type": "string", "doc": "A 1:1 contact's best show (`available`, `chat`, `away`, `xa`, `dnd`), `\"\"` offline and always for a room -- the dot on the row's avatar; tacky re-emits the row when it moves."},
         "quiet": {"type": "bool", "doc": "Since 1.3.0-rc5. The chat is on every message (`notify` `all`) but quiet: its alerts make no sound unless they mention us (`notify set -quiet`)."},
         "requires": {"type": "list<string>", "doc": "Since 1.3.0-rc1, beside mux_room: the feature vars a client needs to use the MUX channel (mux-0 7.1), as learnt from its disco#info or the room's channel list; a channel requiring anything this client lacks (an MLS or Megolm channel of a 1.3 beta) is listed but cannot be joined. Empty or absent for none."},
         "resource": {"type": "string", "doc": "A `kind secret` row's device: the resource of the peer's full JID the chat is bound to; absent on other rows. Since 1.1.0-beta1."},
@@ -680,7 +680,7 @@
       "values": ["keep", "replace"]
     },
     "DataForm": {
-      "doc": "A XEP-0004 data form as form.tcl encodes it.",
+      "doc": "A XEP-0004 data form as forms.tcl encodes it.",
       "kind": "object",
       "open": true,
       "fields": {
@@ -1496,7 +1496,7 @@
         "retract_reason": {"type": "string", "doc": "Since 1.2.6. The reason a room's moderator gave for retracting the message (XEP-0425), as <Retracted> -reason told, kept beside `moderated_by`. Absent when none was given, on every row that is no moderated tombstone, and on one stored before 1.2.6."},
         "retracted": {"type": "bool", "required": true},
         "sender_fp": {"type": "string", "doc": "On an `omemo` row received (or one our other device sent), the fingerprint of the sending device's identity key, lowercase hex, as trust_list's `fingerprint` names it; empty on our own sends from this device, on a placeholder and on a row of no OMEMO. On an `otr` row (since 1.1.0) the peer's OTR fingerprint, 40 upper-case hex: the one it came from, or on our own the one it was encrypted to; `untrusted_sender` does not read it. On a `matrix` row the sending device's Ed25519 key, or since 1.3.0 `backup` on a row opened with a session restored from the account's key backup, which names no device (anyone holding the backup's public key can write one; such a row is served `untrusted_sender`), or since 1.5.0 `claimed:` and that key where one encrypted event stands in a room under two nicks of members gone before this device came: the key is the writer's, which of the two nicks is his is not known (served `untrusted_sender`). Documented since 1.0.0-beta4 (it was always sent). Join it with trust_list for the device's id and trust; `untrusted_sender` is that join made for the host."},
-        "server_id": {"type": "string", "doc": "The XEP-0359 ids as stored: what a reply, or a thread (THREADS.md §2), names a row by."},
+        "server_id": {"type": "string", "doc": "The XEP-0359 ids as stored: what a reply, or a thread, names a row by."},
         "server_status": {"type": "string", "doc": "Not in the typed table, so a string: `sent`, `delivered`, ..."},
         "silent": {"type": "bool", "doc": "Since 1.1.4. 1 on a message sent or received quietly (https://ns.another.im/hints/0, or XEP-0334's proposed <no-notify/>; docs/protocol/hints-0.md): draw a small bell-off mark by its time; its alert was quiet. Absent when it was not."},
         "spans": {"type": "list<Span>", "doc": "Since 1.1.5. https://ns.another.im/spans/0 (docs/protocol/spans-0.md): hidden links and spoilers over the shown text, offsets in code points of `body` as stored (the fallback ` (url)` after a link already gone from it); absent when there are none."},
@@ -2196,7 +2196,7 @@
       }
     },
     "Node": {
-      "doc": "An XML element as the backend holds a stanza (tacky/xmpp/node.tcl): no prefixes, the namespace apart from the attributes. Sent to the backend, every field but tag may be left out.",
+      "doc": "An XML element as the backend holds a stanza (tacky/xmpp/base/node.tcl): no prefixes, the namespace apart from the attributes. Sent to the backend, every field but tag may be left out.",
       "kind": "object",
       "fields": {
         "attrs": {"type": "map<string>", "doc": "Its attributes, name to value."},
@@ -3162,7 +3162,8 @@
         "key": {"type": "string", "required": true, "doc": "The key."},
         "ns": {"type": "string", "required": true, "doc": "The entry's namespace."},
         "ts": {"type": "timestamp_us", "doc": "When it was written, on the store's hybrid clock (microseconds); 0 for an absent key."},
-        "value": {"type": "string", "doc": "The value as the host wrote it; empty for a deleted or absent key."}
+        "value": {"type": "string", "doc": "The value as the host wrote it; empty for a deleted or absent key."},
+        "written": {"type": "bool", "doc": "Since 1.5-rc3, in the answer of `sync set` and `sync delete` alone: false when nothing was written because the store holds a newer entry than `seen` names; the rest is that entry."}
       }
     },
     "SyncPage": {
@@ -3539,7 +3540,7 @@
     "account": {
       "doc": "The account list: add, change, enable and remove accounts, and link a second device (account.tcl).",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/account.tcl"],
+      "tcl": ["tacky/xmpp/account/account.tcl"],
       "methods": {
         "add": {
           "kind": "notify",
@@ -3636,7 +3637,7 @@
         },
         "disable": {
           "kind": "notify",
-          "doc": "Disconnect the account and keep it disabled, across restarts: the per-account offline mode. While the stream is up, every push target the account declared (`push set_target`) is first disabled on the server (XEP-0357 `disable`, waiting at most 2 s for the answers; the targets stay declared and the device token is untouched, and the first fresh session after `enable` enables them again); then what the account has going ends (calls hang up, transfers fail, requests still out are answered `account disabled`), its stream closes and the account dials nothing (`connect`, `conn resume`, `network_changed`, `set_online`, a resource conflict, the connect at unlock) and makes no link preview until `enable`; its outbox is kept for that connect. An `enable` before the push answers keeps the stream and enables the targets again at once. Its conn state is `disconnected`. Since 1.2.0 the push withdrawal is done here (it was the installation `offline` setting's, now removed).",
+          "doc": "Disconnect the account and keep it disabled, across restarts: the per-account offline mode. While the stream is up, every push target the account declared (`push set_target`) is first disabled on the server (XEP-0357 `disable`, waiting at most 2 s for the answers; the targets stay declared and the device token is untouched, and the first fresh session after `enable` enables them again); then what the account has going ends (calls hang up, transfers fail, requests still out are answered `account disabled`), its stream closes and the account dials nothing (`connect`, `conn resume`, `network_changed`, `set_online`, a resource conflict, the connect at unlock) and makes no link preview and, since 1.5.0, no HTTP request at all until `enable` (`http`, `file`, avatars, stickers: what is on the device is answered as ever, the rest is refused with the error `account disabled`, code `TACKY ACCOUNT DISABLED`), except what the user asks for to sign it in (`oauth_begin`, `oauth_finish`, `link_device`, `check_password`), which goes by the account's own route; its outbox is kept for that connect. An `enable` before the push answers keeps the stream and enables the targets again at once. Its conn state is `disconnected`. Since 1.2.0 the push withdrawal is done here (it was the installation `offline` setting's, now removed).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
@@ -4086,7 +4087,7 @@
     "activity": {
       "doc": "Since 1.1.0-beta1. XEP-0108 User Activity over PEP: ours, account-wide, and our contacts'. With no mood to show, our presence status follows our activity unless an explicit status is set (presence set -follow_mood). Since 1.4.0, with the installation setting `profile_styles` at 0, our contacts' activities are not subscribed to (no +notify) nor kept; turning it off forgets them, each told as <Changed> with none.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/activity.tcl", "tacky/xmpp/modules/pepstatus.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
+      "tcl": ["tacky/xmpp/people/activity.tcl", "tacky/xmpp/people/pepstatus.tcl", "tacky/xmpp/people/pepexpiry.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -4150,7 +4151,7 @@
     "adhoc": {
       "doc": "XEP-0050 ad-hoc commands on any entity: list them and run one, stage by stage.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/adhoc.tcl"],
+      "tcl": ["tacky/xmpp/discovery/adhoc.tcl"],
       "methods": {
         "execute": {
           "kind": "request",
@@ -4185,7 +4186,7 @@
     "audio": {
       "doc": "Audio devices and volumes for calls, process-wide; every account's live calls follow a change.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/audio.tcl"],
+      "tcl": ["tacky/xmpp/calls/audio.tcl"],
       "methods": {
         "engine": {
           "kind": "request",
@@ -4262,7 +4263,7 @@
     "author": {
       "doc": "The display names of a chat's authors, as the store resolves them.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/author.tcl"],
+      "tcl": ["tacky/xmpp/messages/author.tcl"],
       "methods": {
         "get": {
           "kind": "request",
@@ -4292,7 +4293,7 @@
     "avatar": {
       "doc": "XEP-0084 avatars: our own (publish, disable) and the cache of everyone else's. Since 1.4.0, with the installation setting `profile_styles` at 0, no avatar but our own is subscribed to, asked (metadata, data, url, XEP-0153 vCard, `visible`'s probe; `refresh` of another answers without asking), kept or told; turning it off drops the others' kept, each told as <Update> with an empty hash. `inject` stays open.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/avatar.tcl"],
+      "tcl": ["tacky/xmpp/people/avatar.tcl"],
       "methods": {
         "cancel": {
           "kind": "notify",
@@ -4415,7 +4416,7 @@
     "blocking": {
       "doc": "XEP-0191 blocking: the server-side block list. Support is read off the server's disco#info that caps asks for. A message the server refuses because we block its addressee (urn:xmpp:blocking:errors) fails with fail_reason blocked. Since 1.2.0 an archived message from a JID the list covers (bare, full or domain) is not stored by a catch-up or a first walk: the server keeps a blocked JID's messages from us live (XEP-0191 3.6), but its archive may hold some from before the block.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/blocking.tcl"],
+      "tcl": ["tacky/xmpp/people/blocking.tcl"],
       "methods": {
         "block": {
           "kind": "request",
@@ -4512,7 +4513,7 @@
     "bookmarks": {
       "doc": "XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings. Since 1.5.0 the bookmarks of a MUX room and its channels go when our membership of it ends (mux <Left>); where all we have is the service saying it has no such room they stay, autojoin off.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/bookmarks.tcl"],
+      "tcl": ["tacky/xmpp/rooms/bookmarks.tcl"],
       "methods": {
         "autojoin": {
           "kind": "request",
@@ -4728,7 +4729,7 @@
     "calls": {
       "doc": "One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a Matrix user through a gateway, signalled as Matrix VoIP events in an encrypted chat, the sid being the Matrix call_id; since 1.5.0 as Jingle in any other, where the gateway carries that), and the page-side media bridge the browser uses.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/calls.tcl"],
+      "tcl": ["tacky/xmpp/calls/calls.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
@@ -5458,7 +5459,7 @@
     "caps": {
       "doc": "XEP-0115 capabilities and the server's disco#info, plus XEP-0092 software versions and XEP-0202 entity time. This client answers disco#info, disco#items, urn:xmpp:ping (XEP-0199), jabber:iq:version (XEP-0092: its name and version, never the OS; the installation setting `software_version_private`, 1 (private) unless set to 0, refuses the query with service-unavailable, and at 0 only roster contacts and the account's own resources are answered) and urn:xmpp:time (XEP-0202: the device's zone offset and UTC time, told to roster contacts and the account's own resources and refused service-unavailable to anyone else, strangers, room occupants and servers alike). Since 1.2.0, with the installation setting `software_info_public` at 1, its disco#info also carries a XEP-0232 software information form (XEP-0128 extended information: the software and its version, never the OS), which the caps ver hashes.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/caps.tcl"],
+      "tcl": ["tacky/xmpp/discovery/caps.tcl"],
       "methods": {
         "server_features": {
           "kind": "request",
@@ -5514,7 +5515,7 @@
     "captcha": {
       "doc": "XEP-0158 CAPTCHA challenges that arrive in a message (a room on a join, a server holding a stanza): the host is told, draws the form and answers. A proof of work (the form's SHA-256 field) from our server, or from a room while our join to it is in flight, is solved and answered by the library with no <Challenge> (since 1.1.16; a room we are already in or have only bookmarked is the host's since 1.1.17, and leaving or the join ending stops the solve); the host hears one only when there is something to answer or the proof could not be given. A challenge is kept in memory for 15 minutes, at most 16 at once, and belongs to the stream it came on.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/captcha.tcl"],
+      "tcl": ["tacky/xmpp/rooms/captcha.tcl"],
       "methods": {
         "answer": {
           "kind": "request",
@@ -5557,7 +5558,7 @@
     "chatlist": {
       "doc": "The chat list: one row per chat with its last message, unread counts and pin order.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/chatlist.tcl"],
+      "tcl": ["tacky/xmpp/messages/chatlist.tcl"],
       "methods": {
         "close": {
           "kind": "request",
@@ -5670,7 +5671,7 @@
     "chatmail": {
       "doc": "Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's domain (https://ns.another.im/mail/0, docs/protocol/mail-0.md). Off until the account turns it on (`setting set -acc A -key chatmail_enabled -value 1`), and a build option (WITH_CHATMAIL, which needs WITH_OPENPGP): off, there is no module, nothing is advertised, asked or published, and every method answers {TACKY MODULE_OFF chatmail}. On, module `ox` (the account's OpenPGP key) is on with it, whatever openpgp_enabled says; the host runs `ox ensure` once. The account's bare JID is its mail address; a Delta Chat contact bob@example.org is the JID bob\\40example.org@<gateway> (XEP-0106), a group the room <group id>@<gateway>; their chats are ordinary chats and rooms whose `message send`, `send_file`, `send_album` (a mail a file), `edit`, `retract`, `react`, `forward`, `resend`, `retry_upload` and `mark_displayed` go through this module: the chatmail MIME (chatmail spec 0.37, RFC 9788 header protection), encrypted with OpenPGP to every recipient's key and our own and signed with the account's (`ox`), never in the clear (since 1.5.0-rc1; the legacy SecureJoin request is the one cleartext mail a device writes): a message to a contact no key is known of is refused before it is written, {CHATMAIL NO_KEY <address>}, unless a SecureJoin with them is under way, when its row waits for the key (`pending`, fail_reason `key`), may be deleted, leaves in its order when the key is in and fails after two days without one. Never in the clear in a group, nor in a chat that was encrypted before: a message without a key there fails (fail_reason `openpgp`, the address in `error`), and with the module off or its gateway unknown it is refused, {MESSAGE CARRIER_OFF chatmail}. Refused, {CHATMAIL REFUSED ...}: polls, captions changed later, files over about 34 MiB; {CHATMAIL NOT_MEMBER} in a group we left. The account's profile picture goes inside the next encrypted mail to each contact after it changes (at most 64 KiB). A mail whose ciphertext is over 64 KiB goes up to the account's upload service and travels by url both ways. Received mail is decrypted and stored as any message (Message.encryption `openpgp`): replies, files, stickers, voice, places, reactions, edits, retractions (kept, never deleted), receipts and timers with their XEPs' semantics; `untrusted_sender` unless SecureJoin verified the key that signed it. A mail that came before this device had the account's key, or whose ciphertext did not come, is a placeholder (Message.unreadable `waiting`) that turns into the message (`message <Edited>`, and the chat's <CatchupDone>) once it can be read.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/chatmail.tcl"],
+      "tcl": ["tacky/xmpp/networks/deltachat/deltachat.tcl"],
       "methods": {
         "accept_key": {
           "kind": "request",
@@ -5868,9 +5869,9 @@
       }
     },
     "chats": {
-      "doc": "Per-chat mute policy, synced to our other devices (NOTIFY.md §2-§3) through the account's sync store since 1.4.0 (one entry per chat, sealed to our own devices under https://ns.another.im/sealed/1; until 1.3.10 one list on a private PEP node of its own, https://ns.another.im/mute/0, which is now read once to move it); pinned messages, drafts and (since 1.3.0) styles through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed the same way. Without an OMEMO identity drafts and mutes stay on this device and the pins go out in clear. Also which chats the host has on screen and how far down (show, hide, view, looking): memory-only, so the host hides its chats when the app goes to the background or the screen locks.",
+      "doc": "Per-chat mute policy, synced to our other devices through the account's sync store since 1.4.0 (one entry per chat, sealed to our own devices under https://ns.another.im/sealed/1; until 1.3.10 one list on a private PEP node of its own, https://ns.another.im/mute/0, which is now read once to move it); pinned messages, drafts and (since 1.3.0) styles through private PEP nodes whose items are XEP-0477 (Pubsub Targeted Encryption) items sealed the same way. Without an OMEMO identity drafts and mutes stay on this device and the pins go out in clear. Also which chats the host has on screen and how far down (show, hide, view, looking): memory-only, so the host hides its chats when the app goes to the background or the screen locks.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/chats.tcl"],
+      "tcl": ["tacky/xmpp/messages/chats.tcl"],
       "methods": {
         "hide": {
           "kind": "request",
@@ -6004,14 +6005,14 @@
     "chatsync": {
       "doc": "The PEP store behind `chats`; `chats` is the face hosts call.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/chatsync.tcl"],
+      "tcl": ["tacky/xmpp/notify/mute.tcl"],
       "methods": {},
       "events": {}
     },
     "clients": {
       "doc": "XEP-0494 Client Access Management: the clients that signed in to the account or hold a grant to it, which of them is this device (Client.self, since 1.3.0), and revoking one. The XEP offers no notification of a change: a host lists again. Asked in urn:xmpp:cam:0, and again in Prosody's xmpp:prosody.im/protocol/manage-clients when the server has no such service. Prosody's mod_client_management advertises no disco feature; anotherim-server's mod_client_access lists urn:xmpp:cam:0 in the account's disco#info and adds https://ns.another.im/client-access/0 children (sessions, push, last address, docs/protocol/client-access-0.md).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/clients.tcl"],
+      "tcl": ["tacky/xmpp/devices/clientaccess.tcl"],
       "methods": {
         "list": {
           "kind": "request",
@@ -6051,7 +6052,7 @@
     "color": {
       "doc": "XEP-0392 consistent colours for names and JIDs; pure, needs no account.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/color.tcl"],
+      "tcl": ["tacky/xmpp/people/color.tcl"],
       "methods": {
         "batch": {
           "kind": "request",
@@ -6083,7 +6084,7 @@
     "conn": {
       "doc": "The connection: the host's lifecycle words (suspend, resume, network, activity) fanned out over the accounts, and one account's session state.",
       "scope": "mixed",
-      "tcl": ["tacky/xmpp/modules/connection.tcl"],
+      "tcl": ["tacky/xmpp/client/connection.tcl"],
       "methods": {
         "bound_jid": {
           "kind": "request",
@@ -6107,7 +6108,7 @@
         },
         "durable": {
           "kind": "notify",
-          "doc": "Everything the sessions handed the host so far is on disk: the acks they deferred go out (LOCALSTORE.md §4), for every account of the conn's core at once.",
+          "doc": "Everything the sessions handed the host so far is on disk: the acks they deferred go out, for every account of the conn's core at once.",
           "since": "0.19.0-alpha1",
           "internal": true,
           "args": {
@@ -6174,7 +6175,7 @@
         },
         "set_online": {
           "kind": "notify",
-          "doc": "Whether the host has a network (LIVENESS.md §9). The word holds for every account, also one added, enabled, restored or unlocked later. It is a word about the network and holds back no connection the host asks for: an account that is added enabled, enabled, restored, resumed or unlocked connects at once whatever was said, and where that fails it waits as `offline`. While it waits it still tries by itself, since a system can say \"no network\" wrongly: after 5, 10, 20 and then every 60 seconds at first, later every minute, every ten while the app is inactive. An account that must not connect has to be disabled (`account disable`, `storage import` with `enable` 0).",
+          "doc": "Whether the host has a network. The word holds for every account, also one added, enabled, restored or unlocked later. It is a word about the network and holds back no connection the host asks for: an account that is added enabled, enabled, restored, resumed or unlocked connects at once whatever was said, and where that fails it waits as `offline`. While it waits it still tries by itself, since a system can say \"no network\" wrongly: after 5, 10, 20 and then every 60 seconds at first, later every minute, every ten while the app is inactive. An account that must not connect has to be disabled (`account disable`, `storage import` with `enable` 0).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "One account; every enabled account when left out."},
@@ -6218,7 +6219,7 @@
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "code": {"type": "string", "doc": "Since 1.3.0-rc1: what a host matches on rather than `message`: `NO_ANONYMOUS` when an anonymous account's server offers no SASL ANONYMOUS (guest joining is not available on that server; nothing was sent); `POW_REQUIRED` when the server asks an anonymous login for a proof of work (`https://ns.another.im/pow/0`) and none was sent: its refusal says \"proof of work required\", or this client could not solve the challenge (malformed, no prefix, past 8 hex digits, another algorithm, past the 90 s cap); `POW_REJECTED` when the solution sent was refused; since 1.3.7 `SASL2_REQUIRED` when the server offers no XEP-0388 SASL2 to an account that requires it (account `sasl2` 1 set explicitly; nothing was sent) and `SASL2_ONLY` when an account with `sasl2` 0 meets a server offering SASL2 alone; since 1.3.8 `DOWNGRADE_REFUSED` when the server offers less than the account signed in with before (its pin, account `sasl2`: SASL2 gone, a weaker mechanism, a channel binding gone, XEP-0474's h= gone): nothing was sent, and this may be an attack on the connection, so a host says so and does not offer to lower anything; since 1.3.8 `CERT_PINNED_ONLY` when the server's certificate is accepted only by a pin and it offers nothing the pin allows (SCRAM, or PLAIN with account `sasl2` 0; never an OAuth token or HT-SHA-256-NONE): nothing was sent; \"\" for every other refusal."},
+            "code": {"type": "string", "doc": "Since 1.3.0-rc1: what a host matches on rather than `message`: `NO_ANONYMOUS` when an anonymous account's server offers no SASL ANONYMOUS (guest joining is not available on that server; nothing was sent); `POW_REQUIRED` when the server asks an anonymous login for a proof of work (`https://ns.another.im/pow/0`) and none was sent: its refusal says \"proof of work required\", or this client could not solve the challenge (malformed, no prefix, past 8 hex digits, another algorithm, past the 90 s cap); `POW_REJECTED` when the solution sent was refused; since 1.3.7 `SASL2_REQUIRED` when the server offers no XEP-0388 SASL2 to an account that requires it (account `sasl2` 1 set explicitly; nothing was sent) and `SASL2_ONLY` when an account with `sasl2` 0 meets a server offering SASL2 alone; since 1.3.8 `DOWNGRADE_REFUSED` when the server offers less than the account signed in with before (its pin, account `sasl2`: SASL2 gone, a weaker mechanism, a channel binding gone, XEP-0474's h= gone): nothing was sent, and this may be an attack on the connection, so a host says so and does not offer to lower anything; since 1.3.8 `CERT_PINNED_ONLY` when the server's certificate is accepted only by a pin and it offers nothing the pin allows (SCRAM, or PLAIN with account `sasl2` 0; never an OAuth token or HT-SHA-256-NONE): nothing was sent; since 1.5.0 `TOKEN_UNUSABLE` when the account's only credential is its FAST token (a device linked by QR code) and this server or connection cannot take it: the server offers no SASL2 (ejabberd over WebSocket offers none) or no FAST, or the account's `sasl2` is 0. Nothing was sent, the token is kept and there is no retry: it is no wrong password, so a host says that this server does not support signing in by link here and offers the password (`account set`); \"\" for every other refusal."},
             "message": {"type": "string"},
             "relink": {"type": "bool", "doc": "1 when the account's only credential, its FAST token (a device linked by QR code, no password and no OAuth token), was refused as dead: the device has to be linked again (`account add_from_uri` with a new link replaces the token). The token is kept, so a refusal that was the server's mistake does not lock the device out. 0 for every other refusal."},
             "replaced": {"type": "bool", "doc": "Since 1.3.0: 1 when the credential was not refused at all: the server ended the stream with `<conflict/>` for another that took its place three times within five minutes (the account signed in elsewhere on the same resource, or a server's cap on sessions kicking the oldest), and the session stopped redialling. A host says so (\"signed in elsewhere\") and offers to reconnect; the next connect counts from nothing. This field is what to match, not `message`, whose text is for people and may change. 0 for every other refusal."}
@@ -6282,7 +6283,7 @@
     "debugtap": {
       "doc": "A debug tap on the XML stream, for the stanza console.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/debugtap.tcl"],
+      "tcl": ["tacky/xmpp/client/debugtap.tcl"],
       "methods": {
         "off": {
           "kind": "notify",
@@ -6328,7 +6329,7 @@
     "disco": {
       "doc": "XEP-0030 service discovery on any entity: info and items.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/disco.tcl"],
+      "tcl": ["tacky/xmpp/discovery/disco.tcl"],
       "methods": {
         "info": {
           "kind": "request",
@@ -6383,7 +6384,7 @@
     "ephemeral": {
       "doc": "XEP-0466 Ephemeral Messages (since 1.1.9; reserved at 0.9.9-alpha6): a disappearing-messages timer per chat, a contact's or a room's. While it runs every message we send there carries <ephemeral xmlns='urn:xmpp:ephemeral:0' timer='N'/>, inside the envelope under OMEMO 2 (since 1.2.0), beside the ciphertext for a device on OMEMO 0.3 alone, which has no envelope, and in the clear in a chat without OMEMO; since 1.5.0 `set_timer`'s message goes the same way. Every message stored under a timer ends once its time is up: ours N seconds after it was sent, a received one N seconds after it was displayed (our read point passing it, `message mark_own_read` here or a read on another device of ours; from its own stamp when it came already read, and from its stamp for a gateway's contact, XEP-0100, whose network deletes from the send). The end obeys the installation setting `preserve_history` (after 1.1.9; in 1.1.9 ephemeral won over it): on (the default) no message is deleted by a timer, the row is retracted as a retraction is, what it said kept as its history, its `ttl` and `expires_at` left on it so a host words it as disappeared, told as `message <Retracted>`, and a copy whose end passed before it came is stored and retracted so, and a cleared chat's ephemeral rows are archived with the rest; off, the end deletes the row, its edits, reactions, votes and downloaded files, told as `message <Expired>`, and a copy whose end passed is not stored. Each of our devices does the same, nothing is sent. The timer is the value of the newest message of the chat that named one (the bodiless negotiation `set_timer` sends, a message whose body is only the change's XEP-0428 fallback for urn:xmpp:ephemeral:0, which is not stored, or any message carrying the element; one without it changes nothing; a bounce of our negotiation puts the timer back), so it follows the peer and our other devices through carbons and the archive. A room's timer is a room setting: only a negotiation (bodiless, or the fallback alone) counts there, and only from the room's own JID, our own devices, or an occupant who moderates it (role moderator, or affiliation owner or admin; a negotiation from history only where the room vouches for XEP-0421 occupant ids); anyone else's leaves the room's timer as it was (their message still expires by its own timer). A room PM (room@service/nick) has a timer of its own. A timer anyone sets is the chat's as named and our sends carry it (XEP-0466 section 3.3: honour the received timer and include it in following messages; the XEP has no minimum), so a peer's short timer is never answered with another; under a timer another party set below 60 seconds our own rows count down 60 seconds here (after 1.1.9; in 1.1.9 the chat's timer was raised to 60). A bodiless negotiation from a stranger (no subscription either way, no registered gateway, no chat with us yet) is ignored, so it makes no chat. A change is a notice row (content type `ephemeral_timer`) and `<TimerChanged>`. We advertise urn:xmpp:ephemeral:0.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/ephemeral.tcl"],
+      "tcl": ["tacky/xmpp/messages/ephemeral.tcl"],
       "methods": {
         "get_timer": {
           "kind": "request",
@@ -6450,7 +6451,7 @@
     "extdisco": {
       "doc": "XEP-0215 external services (STUN/TURN) from our server, or from the domain's MUX service where the server lists none (since 1.3.0-rc1).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/extdisco.tcl"],
+      "tcl": ["tacky/xmpp/discovery/extdisco.tcl"],
       "methods": {
         "fetch": {
           "kind": "request",
@@ -6465,9 +6466,9 @@
       "events": {}
     },
     "file": {
-      "doc": "Attachments on disk: downloads, reads, exports, and the direct (Jingle) file offers of JINGLE-FT.md.",
+      "doc": "Attachments on disk: downloads, reads, exports, and the direct (Jingle) file offers.",
       "scope": "mixed",
-      "tcl": ["tacky/xmpp/modules/file.tcl", "tacky/xmpp/modules/transfer.tcl"],
+      "tcl": ["tacky/xmpp/files/file.tcl", "tacky/xmpp/client/httptransfer.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
@@ -6831,7 +6832,7 @@
     "gateway": {
       "doc": "On an account, XEP-0100 gateways: `gateway resolve`, what an address means on this domain; the gateway's own address translation (jabber:iq:gateway): `gateway prompt` and `gateway translate`; and registering with a gateway or any other service (XEP-0077 jabber:iq:register, XEP-0100 4.1 and 4.3): `gateway registration`, `gateway register` and `gateway unregister`.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/search.tcl"],
+      "tcl": ["tacky/xmpp/discovery/search.tcl"],
       "methods": {
         "prompt": {
           "kind": "request",
@@ -6908,7 +6909,7 @@
     "geoloc": {
       "doc": "XEP-0080 User Location over PEP, shared only with an allowed list (the node's whitelist), and our contacts' locations.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/geoloc.tcl", "tacky/xmpp/modules/pepstatus.tcl"],
+      "tcl": ["tacky/xmpp/people/geoloc.tcl", "tacky/xmpp/people/pepstatus.tcl"],
       "methods": {
         "allowed": {
           "kind": "request",
@@ -7009,7 +7010,7 @@
     "groupcall": {
       "doc": "Group calls (XEP-0272 Muji, XEP-0482 call invites): a call is a MUC room -- a room of its own for a call started here (hosted), or a group chat for one started in it (in-room) -- and every participant holds one Jingle session (a `calls` leg) with every other: a mesh. This module decides who calls whom and when; the media of each leg is the calls module's. Since 1.2.1, in a chat whose OMEMO is on, our XEP-0482 invites and answers (start's and invite's <invite/>, join's accept, decline's reject, leave's left or retract) go inside an OMEMO 2 envelope (XEP-0420), nothing of them beside the ciphertext, never in the clear: to the chat's devices on an OMEMO 2 list and ours, a device on the OMEMO 0.3 list alone (Dino's today) left out, since 0.3 seals a body's text and nothing else. A chat with no OMEMO 2 device to reach gets nothing: `start` and `invite` refuse it (errorcode {TACKY GROUPCALL ENCRYPTED}), an answer is withheld with a <Warning>. A contact with no OMEMO at all, where the chat's default turned it off, and a chat whose OMEMO is off get them in the clear as before. An enveloped invite or answer is read as a clear one is, and clear ones are still read. Since 1.3.0 a call in a Matrix chat (a chat through a gateway whose disco#info carries https://ns.another.im/matrix-rtc/0, docs/protocol/matrix-rtc-0.md) is a MatrixRTC call, Element Call's and Element X's: the room's membership events, a LiveKit SFU (the call's focus) and frames encrypted end to end with keys sent over Olm; every verb here works on it with the chat's bare JID as `jid` (start, join, leave, decline, set_video, status, participants, list, in_call, get, since 1.3.0-rc9 set_mute and set_screen_share; invite is refused, a Matrix call has none), and its events carry `kind` `matrixrtc` and the `focus`. Work in progress: it needs the native tacky::matrixrtc and a media backend with frame access (media ABI 1.6); without them `start` and `join` refuse. Since 1.3.0-beta6 a MUX voice channel (a channel whose disco#info says https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md) is a group call the same way: its token from the channel (<join/>), its media on the LiveKit SFU the token names (the LiveKit client, tacky::livekit, as a MatrixRTC call's, without the MatrixRTC module: camera and screen share as there), its participants the channel's occupancy node, frame E2EE none (a channel that encrypts is refused); its events carry `kind` `muxvoice`, its <State> rows `voice` and `occupant_id`, and `invite` sends XEP-0482 with <voice/>. The voice-only verbs are module muxvoice's.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/groupcall.tcl"],
+      "tcl": ["tacky/xmpp/calls/groupcall.tcl"],
       "methods": {
         "apply_preferred_camera": {
           "kind": "request",
@@ -7403,7 +7404,7 @@
     "history": {
       "doc": "Since 1.3.0-rc9. The archive of the account's own devices (https://ns.another.im/history/0, docs/protocol/history-0.md): a device asks another device of the account, as the server's archive is asked (a XEP-0313 query, by chat, time and pages, or by message ids), for the end-to-end encrypted messages it cannot read itself (sent before it had a key, or not encrypted to it), and keeps what comes marked as handed over (Message.transferred_from, its sender_fp cleared). It took the place of `historytransfer` and `historyrelay` of the 1.3.0 release candidates. The gate is an own device trusted on both sides, which since 1.4.0 only a comparison makes it (`verify`, a scanned code, a device link's, `account link_device`, or such a verification synced from another device of ours); one trusted before 1.4.0 by a bare tap, blind or not, still counts. The blind-trust setting alone never counts, and a device it alone covers is told nothing. No code is compared and nobody is asked: since 1.4.0 a verified device is answered with no further question (`allow`, `deny` and <Asked> of 1.3.0 to 1.3.10 are removed; a yes or no they kept is deleted). A device on a version before 1.4.0 is not supported beside this one since 1.5.0 (<DeviceOutdated>): its word that its user must first say yes counts as a refusal, and <Waiting>, HistoryDevice's and HistoryStatus's `waiting` are removed. The asking is automatic: 3 s after the last catch-up that stored something, at a session's start, when a verified device comes online or is verified, the messages the runs of unreadable messages count are asked for by ids (50 at a time, newest first), and once per verified device its whole history is pulled, the chats with the newest messages first, each from its newest page back (250 messages a page; where it stopped is kept, so it goes on in the next session). Only OMEMO messages are handed over (`encryption` omemo, or mls in a store that has such rows), never a secret chat's (OTR, MTProto). Queries and pages are sealed (https://ns.another.im/sealed/1), a page to a one-time key of its query. A device answers at most 600 queries and 60000 messages an hour per device. The setting `history_sync` \"0\" turns the asking and the answering off for the account; any other value (\"auto\", \"1\") or none leaves them on.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/history.tcl"],
+      "tcl": ["tacky/xmpp/devices/devicehistory.tcl"],
       "methods": {
         "ask": {
           "kind": "request",
@@ -7488,9 +7489,9 @@
       }
     },
     "http": {
-      "doc": "The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- over tacky/https and rustls, with the account's or the installation's certificate answers and Tacky's redirect rules (TRANSFER.md §8, §10). Every host but the browser tab: its worker has no sockets, and the page keeps its own fetch.",
+      "doc": "The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- over tacky/http and rustls, with the account's or the installation's certificate answers and Tacky's redirect rules. Every host but the browser tab: its worker has no sockets, and the page keeps its own fetch.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/http.tcl"],
+      "tcl": ["tacky/xmpp/client/http.tcl"],
       "methods": {
         "cancel": {
           "kind": "notify",
@@ -7505,7 +7506,7 @@
           "doc": "Fetch a URL to a file or into the answer, with progress (`http <Progress>`), a size cap and cancel, and answer {status size url path data}.",
           "since": "1.0.0-beta2",
           "args": {
-            "acc": {"type": "jid", "required": false, "doc": "The account the exchange is made for: its certificate answers apply and a refused certificate is its `account <CertificateUntrusted>`. Without it, the installation's (`setting <CertificateUntrusted>`)."},
+            "acc": {"type": "jid", "required": false, "doc": "The account the exchange is made for: its certificate answers apply and a refused certificate is its `account <CertificateUntrusted>`. Without it, the installation's (`setting <CertificateUntrusted>`). Since 1.5.0 a disabled account's exchange is refused before anything is looked up or dialled, with the error `account disabled` and the code `TACKY ACCOUNT DISABLED`; an account that is not there has the code `TACKY ACCOUNT UNKNOWN`."},
             "auto": {"type": "bool", "required": false, "doc": "An automatic fetch (needs `acc`), gated as `file download -auto` is: `attachment_autofetch` never refuses it; otherwise the sender (`from`) must be one the `attachment_autofetch` policy admits (under `contacts`, the default, a mutual contact of the account (subscription both, since 1.2.5; to or from before) or the account itself, a room's occupant (`from` room/nick) by the real JID the room shows behind them since 1.3.0-beta6 (`occupant_id`; none counted from 1.2.2 to 1.3.0-beta5), and a sender trusted with `file trust_sender` as a contact since 1.3.0-beta6; under `anyone` any sender, see `setting` for its risk), wherever the URL is (since 1.1.5: before, a URL on the account's domain or below was fetched whoever sent it), and a host other than the account's domain or below needs the `attachment_autofetch_foreign` setting. Every redirect must stay within the account's domain unless `attachment_autofetch_foreign` allows any host. Since 1.1.9 a fetch from a host beyond the account's domain is made to the public internet only, as a sticker's is (https, no proxy, no address of this device or a private, shared, link-local, unique-local, multicast or reserved range, a redirect's neither): a share naming http://127.0.0.1:PORT/... or a LAN address is never fetched unasked; the account's own server may be on the LAN or this machine and keeps the plain dial. A download without `auto` (the user's tap) is not gated."},
             "from": {"type": "jid", "required": false, "doc": "Who sent the URL, for an automatic fetch (`auto`): the sender the `attachment_autofetch` policy (`attachment_autofetch_stickers` for a sticker) judges, and whose share's XEP-0300 hash a sticker is checked against."},
             "headers": {"type": "map<string>", "required": false, "doc": "Request headers, as a key/value object. They go to the URL's origin only, never to a redirect's other host."},
@@ -7527,7 +7528,7 @@
           "doc": "Make one HTTP request with a text body and answer {status body url}: any completed exchange, any status.",
           "since": "0.18.0-alpha1",
           "args": {
-            "acc": {"type": "jid", "required": false, "doc": "The account the exchange is made for: its certificate answers apply and a refused certificate is its `account <CertificateUntrusted>`. Without it, the installation's (`setting <CertificateUntrusted>`)."},
+            "acc": {"type": "jid", "required": false, "doc": "The account the exchange is made for: its certificate answers apply and a refused certificate is its `account <CertificateUntrusted>`. Without it, the installation's (`setting <CertificateUntrusted>`). Since 1.5.0 a disabled account's exchange is refused before anything is looked up or dialled, with the error `account disabled` and the code `TACKY ACCOUNT DISABLED`; an account that is not there has the code `TACKY ACCOUNT UNKNOWN`."},
             "body": {"type": "string", "required": false, "doc": "The request body, as text (UTF-8)."},
             "headers": {"type": "map<string>", "required": false, "doc": "Request headers, as a key/value object. They go to the URL's origin only, never to a redirect's other host; a Content-Type among them is the body's type (`type` wins)."},
             "id": {"type": "string", "required": false, "doc": "The host's name for the exchange, for `http cancel`."},
@@ -7546,7 +7547,7 @@
           "doc": "Send a file or bytes with PUT or POST, with progress (`http <Progress>`), and answer {status body url}: any completed exchange, any status.",
           "since": "1.0.0-beta2",
           "args": {
-            "acc": {"type": "jid", "required": false, "doc": "The account the exchange is made for: its certificate answers apply and a refused certificate is its `account <CertificateUntrusted>`. Without it, the installation's (`setting <CertificateUntrusted>`)."},
+            "acc": {"type": "jid", "required": false, "doc": "The account the exchange is made for: its certificate answers apply and a refused certificate is its `account <CertificateUntrusted>`. Without it, the installation's (`setting <CertificateUntrusted>`). Since 1.5.0 a disabled account's exchange is refused before anything is looked up or dialled, with the error `account disabled` and the code `TACKY ACCOUNT DISABLED`; an account that is not there has the code `TACKY ACCOUNT UNKNOWN`."},
             "data": {"type": "base64", "required": false, "doc": "The bytes to send, 16 MiB at most; name a `path` for more. Exactly one of `data` and `path`."},
             "headers": {"type": "map<string>", "required": false, "doc": "Request headers, as a key/value object. They go to the URL's origin only, never to a redirect's other host; a Content-Type among them is the body's type (`type` wins)."},
             "id": {"type": "string", "required": true, "doc": "The host's name for the transfer: `http <Progress>` carries it and `http cancel` takes it."},
@@ -7575,7 +7576,7 @@
     "ibb": {
       "doc": "XEP-0047 in-band bytestreams, the fallback transport of a direct file.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/ibb.tcl"],
+      "tcl": ["tacky/xmpp/files/ibb.tcl"],
       "methods": {
         "accept": {
           "kind": "notify",
@@ -7663,7 +7664,7 @@
     "iq": {
       "doc": "The account's IQ tracker; the modules' plumbing, not an API.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/iq.tcl"],
+      "tcl": ["tacky/xmpp/client/iq.tcl"],
       "methods": {
         "request": {
           "kind": "request",
@@ -7701,7 +7702,7 @@
     "jinglefile": {
       "doc": "XEP-0234 file transfer sessions behind `file accept/decline/cancel`, over the XEP-0343 data channel, XEP-0260 SOCKS5 bytestreams (direct candidates and the server's XEP-0065 proxy) and XEP-0261 IBB; with the account's SOCKS5 proxy and transport order (`proxies`, `set_proxy`, `proxy`, `set_transports`, `transports`), reserved at 0.9.9-alpha6 and live since 1.1.0.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/jinglefile.tcl"],
+      "tcl": ["tacky/xmpp/files/jinglefile.tcl"],
       "methods": {
         "accept": {
           "kind": "notify",
@@ -7803,7 +7804,7 @@
     "library": {
       "doc": "Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, WITH_OPENPGP, WITH_CHATMAIL; since 1.5.0-rc2 OMEMO alone is on by default, all were before); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, matrix for olm, ox for openpgp, chatmail) answers an error with errorcode {TACKY NOT_BUILT <protocol>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/library.tcl"],
+      "tcl": ["tacky/xmpp/client/library.tcl"],
       "methods": {
         "version": {
           "kind": "request",
@@ -7818,7 +7819,7 @@
     "linkmeta": {
       "doc": "XEP-0511 Link Metadata (0.1.1), since 1.1.6: link previews as the sender attaches them (an <rdf:Description/> of OpenGraph properties beside the body; under OMEMO 2 inside the envelope, and never beside a ciphertext: the legacy OMEMO profile carries none), under the setting `link_previews`, shown as Message.link_metadata. Ours are made by this device and no other: with `link_previews` `always`, `message send` fetches the body's first https link (or takes what `preview` fetched in the last 10 minutes) over the public-only path (https, public addresses only, a redirect's too; never through or around a proxy: an account with a proxy, Tor or I2P makes none, nor does a disabled account), its HTML up to 1 MiB within 4 s and its og:image up to 32 KiB within 2 s, and waits 5 s at most before the message goes without it. A receiver never fetches anything for a preview. The XEP defines no disco feature, and none is advertised.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/linkmeta.tcl"],
+      "tcl": ["tacky/xmpp/messages/linkpreview.tcl"],
       "methods": {
         "preview": {
           "kind": "request",
@@ -7837,7 +7838,7 @@
     "log": {
       "doc": "The log file and levels, so a host writes into the same log as the backend.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/jlog.tcl"],
+      "tcl": ["tacky/xmpp/base/log.tcl"],
       "methods": {
         "get_file": {
           "kind": "request",
@@ -7930,7 +7931,7 @@
     "mam": {
       "doc": "XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiving preferences (`prefs`, `set_prefs`, implemented since 1.1.9).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mam.tcl"],
+      "tcl": ["tacky/xmpp/messages/mam.tcl"],
       "methods": {
         "discover_fields": {
           "kind": "request",
@@ -8024,9 +8025,9 @@
       }
     },
     "matrix": {
-      "doc": "Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS emoji verification) for the chats with Matrix users and rooms through a gateway whose disco#info carries https://ns.another.im/megolm/0 and the identity gateway/matrix, and since 1.3.0 between XMPP accounts with no gateway (docs/protocol/megolm-0.md, replacing matrix-e2e/0, which is neither spoken nor read). One device per installation, its public keys in the account's PEP node; every private key (the Olm account and sessions, the Megolm sessions, the cross-signing seeds) stays on the device, in the account's store; a gateway only translates and holds no key. A Matrix chat is an ordinary chat: `message send`, `edit` and `retract` go through Megolm when its room is encrypted (a new DM is created encrypted unless the installation setting `matrix_encrypt_dms` is 0), replies and edits name Matrix event ids, a redaction from either side retracts the row and keeps what it said as a revision (never a delete). Its rows carry Message.encryption `matrix` and sender_fp the sending device's Ed25519 key; a message whose room key has not come is a placeholder (Message.unreadable `matrix_key`) decrypted in place (message <Edited>) when it comes, or asked of our own verified devices (`request_keys`). Our own devices are cross-signed with one master key whose seeds are synced sealed among them (the OMEMO device link verifies them). Files go as Matrix's EncryptedFile (`send_file` and `send_album` on an encrypted Matrix chat: the file AES-256-CTR encrypted on the device, the ciphertext uploaded to the account's own store under an mxc the gateway mints, the key inside the Megolm event; a received file is a share whose `mxc://` url `file download` fetches through the gateway, checks against its SHA-256 and decrypts into the attachments store). Since 1.2.0 `react` and `clear_reactions` go as Matrix reactions (one m.reaction inside Megolm per emoji, taken back by redaction). Since 1.3.0 `send_location` goes as an m.location (geo_uri and MSC3488's location) and an m.location received is a location row, and `stickers send` as an m.sticker (its picture an EncryptedFile, as a file's) and an m.sticker received is a sticker row with no pack. Since 1.3.0 `forward` into an encrypted Matrix chat (from any chat but an OTR or MTProto one) sends what was said as it is, as Element forwards (an m.text of its words, a file as a media event of its own, encrypted and uploaded anew), the forward header on our row only; a forward out of an encrypted Matrix chat into another chat is refused with errorcode {MATRIX REFUSED forward}, never sent in clear. Since 1.3.0 the account's Megolm sessions are kept in the gateway's server-side key backup (m.megolm_backup.v1.curve25519-aes-sha2, `backup_status` and the other `backup_*` methods; on by default, its key sealed to the account's verified devices and shown as a recovery key only on request). With the installation setting `matrix_e2e_enabled` at 0 nothing is advertised; unset is 1 since 1.3.0 (0 in 1.2). What is a Matrix gateway's waits until one is found among the account's server's items or, only when the server lists none, its roster transports; the first one found is pinned to the account (a server listing another later changes nothing). The module is inert in a build without tacky::olm.",
+      "doc": "Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS emoji verification) for the chats with Matrix users and rooms through a gateway whose disco#info carries https://ns.another.im/megolm/0 and the identity gateway/matrix, and since 1.3.0 between XMPP accounts with no gateway (docs/protocol/megolm-0.md, replacing matrix-e2e/0, which is neither spoken nor read). One device per installation, its public keys in the account's PEP node; every private key (the Olm account and sessions, the Megolm sessions, the cross-signing seeds) stays on the device, in the account's store; a gateway only translates and holds no key. A Matrix chat is an ordinary chat: `message send`, `edit` and `retract` go through Megolm when its room is encrypted (a new DM is created encrypted unless the installation setting `matrix_encrypt_dms` is 0), replies and edits name Matrix event ids, a redaction from either side retracts the row and keeps what it said as a revision (never a delete). Its rows carry Message.encryption `matrix` and sender_fp the sending device's Ed25519 key; a message whose room key has not come is a placeholder (Message.unreadable `matrix_key`) decrypted in place (message <Edited>) when it comes, or asked of our own verified devices (`request_keys`). Our own devices are cross-signed with one master key whose seeds are synced sealed among them (the OMEMO device link verifies them). Files go as Matrix's EncryptedFile (`send_file` and `send_album` on an encrypted Matrix chat: the file AES-256-CTR encrypted on the device, the ciphertext uploaded to the account's own store under an mxc the gateway mints, the key inside the Megolm event; a received file is a share whose `mxc://` url `file download` fetches through the gateway, checks against its SHA-256 and decrypts into the attachments store). Since 1.2.0 `react` and `clear_reactions` go as Matrix reactions (one m.reaction inside Megolm per emoji, taken back by redaction). Since 1.3.0 `send_location` goes as an m.location (geo_uri and MSC3488's location) and an m.location received is a location row, and `stickers send` as an m.sticker (its picture an EncryptedFile, as a file's) and an m.sticker received is a sticker row with no pack. Since 1.3.0 `forward` into an encrypted Matrix chat (from any chat but an OTR or MTProto one) sends what was said as it is, as Element forwards (an m.text of its words, a file as a media event of its own, encrypted and uploaded anew), the forward header on our row only; a forward out of an encrypted Matrix chat into another chat is refused with errorcode {MATRIX REFUSED forward}, never sent in clear. Since 1.3.0 the account's Megolm sessions are kept in the gateway's server-side key backup (m.megolm_backup.v1.curve25519-aes-sha2, `backup_status` and the other `backup_*` methods; on by default, its key sealed to the account's verified devices and shown as a recovery key only on request). With the installation setting `olm_enabled` at 0 nothing is advertised; unset is 1 since 1.3.0 (0 in 1.2). What is a Matrix gateway's waits until one is found among the account's server's items or, only when the server lists none, its roster transports; the first one found is pinned to the account (a server listing another later changes nothing). The module is inert in a build without tacky::olm.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/matrix.tcl", "tacky/xmpp/modules/matrixbackup.tcl"],
+      "tcl": ["tacky/xmpp/encryption/olm/matrix.tcl", "tacky/xmpp/networks/matrix/matrixbackup.tcl"],
       "methods": {
         "backup_disable": {
           "kind": "request",
@@ -8350,7 +8351,7 @@
     "media": {
       "doc": "The media backend calls run on (webrtc, datachannel, host or remote, one per process; tacky_type's -media-backend also takes auto) and the host backend's event channel.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/media.tcl"],
+      "tcl": ["tacky/xmpp/calls/media.tcl"],
       "methods": {
         "backend": {
           "kind": "request",
@@ -8450,7 +8451,7 @@
     "meetings": {
       "doc": "XEP-0483 HTTP Online Meetings, since 1.2.0 (reserved at 1.1.6): a meeting on a web service (Jitsi, Galene, ...) requested from the account's server, and XEP-0482 invitations to it with the XEP-0066 and body fallbacks. Joining a meeting is the host's: it opens the URL. An invitation from someone else arriving live is <Invited> (its row is stored as before, the body fallback); answers to ours are <Answered>, a withdrawn one <Retracted>; a call invite to a Muji room stays groupcall's. We advertise urn:xmpp:http:online-meetings:invite:0. Since 1.2.1, in a chat whose OMEMO is on, invite, accept, reject, leave and retract refuse (error code MEETINGS ENCRYPTED) rather than put the meeting's URL, its bearer secret, in the clear. Since 1.3.0 services and providers walk the server's disco#items (the first 50) for the providers that offer meetings beside the server itself, and create asks the provider of its type. Since 1.3.0 the invitations (the newest 256) are kept in the account's store and outlive a restart, and in a chat whose OMEMO is on every meeting message goes sealed inside an OMEMO 2 envelope as groupcall's call invites do (XEP-0384's fallback body beside an invitation's ciphertext), refused with MEETINGS ENCRYPTED only where no device of the chat can read an envelope (OMEMO 0.3 alone); an answer to an invitation that came in the clear goes in the clear. Missing: a peer's caps are not asked before inviting it.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/meetings.tcl"],
+      "tcl": ["tacky/xmpp/calls/meetings.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
@@ -8576,7 +8577,7 @@
     "message": {
       "doc": "Messages: history and paging, sending, edits, reactions, retractions, receipts, read markers, search, threads and uploads.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/message.tcl"],
+      "tcl": ["tacky/xmpp/messages/message.tcl"],
       "methods": {
         "call_history": {
           "kind": "notify",
@@ -8737,7 +8738,7 @@
             "general": {"type": "bool", "required": false, "doc": "Since 1.4.0. The chat's messages in no XEP-0201 thread alone (`thread` left out): the General entry of a threaded view, where `thread \"\"` also takes the rows whose thread has no root here."},
             "limit": {"type": "int", "required": false, "doc": "The most rows to answer."},
             "tag": {"type": "string", "required": false, "doc": "A tag `message cancel` can stop the query by."},
-            "thread": {"type": "string", "required": false, "doc": "One thread's rows (THREADS.md), or with `\"\"` the chat's timeline: the rows in no thread and those in a thread with no root here (Message `thread_root_ts`); every row when left out."}
+            "thread": {"type": "string", "required": false, "doc": "One thread's rows, or with `\"\"` the chat's timeline: the rows in no thread and those in a thread with no root here (Message `thread_root_ts`); every row when left out."}
           },
           "reply": "list<Message>"
         },
@@ -9074,7 +9075,7 @@
         },
         "send_direct": {
           "kind": "request",
-          "doc": "Send a file of ours whose upload failed straight to the contact's device instead (JINGLE-FT.md): the host's answer to a failed `<Status>` that carried `direct` 1, for instance after asking the user. The same row goes on: `uploading`, the transfer's `file <Update>`s, then the announcement as any direct file's; a direct send that fails too leaves the row failed with the upload's words. An error for a row that is no failed file of ours with its file on this device, an album, or a chat where no device can take the file now: since 1.5.0 that last one has errorcode {TACKY MESSAGE SEND_DIRECT <word>}, the word one of `<Status>`'s `direct_reason` (`unsupported` for a room, a gateway's user or a stranger; `too-large` is followed by the limit in bytes), and its text begins `send_direct: <word>, `. Nothing waits for the contact to come online.",
+          "doc": "Send a file of ours whose upload failed straight to the contact's device instead: the host's answer to a failed `<Status>` that carried `direct` 1, for instance after asking the user. The same row goes on: `uploading`, the transfer's `file <Update>`s, then the announcement as any direct file's; a direct send that fails too leaves the row failed with the upload's words. An error for a row that is no failed file of ours with its file on this device, an album, or a chat where no device can take the file now: since 1.5.0 that last one has errorcode {TACKY MESSAGE SEND_DIRECT <word>}, the word one of `<Status>`'s `direct_reason` (`unsupported` for a room, a gateway's user or a stranger; `too-large` is followed by the limit in bytes), and its text begins `send_direct: <word>, `. Nothing waits for the contact to come online.",
           "since": "1.2.9",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9482,7 +9483,7 @@
     "microblog": {
       "doc": "XEP-0277 Microblogging over XMPP (Deferred, 0.6.5) as the microblog profile of XEP-0472 Pubsub Social Feed (0.2.1), with XEP-0470 Pubsub Attachments (0.2.0) for reactions and \"noticed\". A feed is any pubsub node holding Atom entries: a person's urn:xmpp:microblog:0 PEP node (their microblog, read by contacts through urn:xmpp:microblog:0+notify, which is advertised, and by anyone else through a subscription), or a node on a pubsub service (a community's feed, create_feed). Every method takes -jid and -node for the feed, the account's own microblog when left out. A post links a comments node of its own, urn:xmpp:microblog:0:comments/<id> on pubsub.<domain>, open to anyone's comments, and an attachments node urn:xmpp:pubsub-attachments:1/<the post's xmpp: URI> on the feed's service; the account follows both for its own posts and the comments of the posts it comments on. Comments and attachments are read from the services; since 1.3.0 the account's store keeps the posts of the feeds it reads as its own (its microblog, a contact's, one it follows), at most 512 a feed, the oldest dropped, filled from the notifications and from posts reads, and answers posts and posts_page from them while the account is not connected (before, nothing was stored). Reserved at 0.9.9-alpha6; implemented since 1.2.0 (urn:xmpp:microblog:0+notify and urn:xmpp:pubsub-social-feed:1 advertised).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/microblog.tcl"],
+      "tcl": ["tacky/xmpp/people/microblog.tcl"],
       "methods": {
         "attachments": {
           "kind": "request",
@@ -9733,7 +9734,7 @@
     "mood": {
       "doc": "XEP-0107 User Mood over PEP: ours, account-wide, and our contacts'. Our presence status follows our mood unless an explicit status is set (presence set -follow_mood). Since 1.4.0, with the installation setting `profile_styles` at 0, our contacts' moods are not subscribed to (no +notify) nor kept; turning it off forgets them, each told as <Changed> with no mood, so a contact's one status (`status get`) is their presence status.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mood.tcl", "tacky/xmpp/modules/pepstatus.tcl", "tacky/xmpp/modules/pepexpiry.tcl"],
+      "tcl": ["tacky/xmpp/people/mood.tcl", "tacky/xmpp/people/pepstatus.tcl", "tacky/xmpp/people/pepexpiry.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -9799,7 +9800,7 @@
     "mtproto": {
       "doc": "MTProto secret chats (MTProto 2.0 end-to-end, Telegram's own protocol) with a contact who is a gateway's user, relayed by that gateway over https://ns.another.im/mtproto/1 (docs/protocol/mtproto-1.md). The key is agreed and kept on this device only (the account's encrypted store): the gateway and both servers carry the Diffie-Hellman halves and ciphertext, never a key or a text. One device owns a chat, as on Telegram: the one that started it or whose accept won; another device of the account learns of it as `elsewhere` (`mtproto chats`) and may end it, nothing more. A chat is a chat of its own in the chat list (ChatEntry kind `mtproto`) beside the contact's ordinary chat: its jid is <peer>+e2e-<chat id>@<gateway>, a bare JID of its own at the gateway (since 1.3.0-rc8; before, <peer>@<gateway>/e2e-<chat id>, renamed when the store opens), `peer` the contact. Text, replies, files (photos, videos, voice notes, documents), stickers and GIFs go through `message send`, `send_file` and `stickers send` with that jid; `message retract` deletes a message at the peer (Telegram's DeleteMessages) and retracts it here, its content kept as its history, as everywhere: nothing of a chat is deleted on this device (a timer's end and the peer's deletions retract the rows too; a clearing of the history by either side archives them as `message clear_history` does), `mark_displayed` tells the peer it was read and starts the self-destruct timers, `chat_state` composing is typing; an edit, a reaction, a forward, an album and a location are refused with errorcode {MTPROTO REFUSED <what>}, never sent in clear. Incoming files are fetched only when opened (`file download` of the row's `mtproto:` url: the gateway is asked for the ciphertext, the device decrypts it). Its rows (Message.encryption `mtproto`) are never archived, synced, backed up, searched or shown in a notification's text (`Secret message`). The comparison of keys is the user's: `mtproto fingerprint` gives Telegram's picture (a 12x12 grid of key_hash), hex and five emoji, which the peer's Telegram app shows too. With the installation setting `mtproto_enabled` at 0 the feature is not advertised and `start` and `accept` are refused {MTPROTO REFUSED disabled}. `verify` records the user's comparison of the key. The direct mode between two XMPP devices with no gateway (since 1.2.0, experimental, https://ns.another.im/mtproto-direct/0) is parked to 2.0 since 1.3.0-rc8: a chat of it in a store is `ended`, reason `parked`, its history kept. The browser build has no module. Since 1.4.0 also a gateway contact's web apps (docs/protocol/mtproto-1.md, \"Web apps\"): `webapp_list`, `webapp_open`, `webapp_keep`, `webapp_send_data`, and `app`/`app_ref` on a received message's QuickAction and QuickResponse; these four work in every full-tier client, the browser build's and a build without MTProto included.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mtproto.tcl", "tacky/xmpp/modules/mtprotoapps.tcl"],
+      "tcl": ["tacky/xmpp/encryption/mtproto/mtproto.tcl", "tacky/xmpp/networks/telegram/webapps.tcl"],
       "methods": {
         "accept": {
           "kind": "request",
@@ -9965,7 +9966,7 @@
         },
         "webapp_open": {
           "kind": "request",
-          "doc": "Ask the contact for a web app's page (<webapp-open/>): the app of a button (`ref`, a received message's QuickAction.app_ref or QuickResponse.app_ref) or the contact's own (`kind` menu or main); exactly one of the two. The answer is checked (an https url, a session, keep 0..3600 seconds). A ref no received message of the chat offers, or one a message that came encrypted offered, is refused, nothing sent. Only on the user's press: the contact's site learns the user's address and its login data. Errors, by their words: `gone` (the button or session is no longer valid: close the page), `not acceptable`, `unsupported` (no web apps there), `refused: CONDITION`, `timed out`, `failed: CONDITION`, `bad answer: WHY` (`bad answer: not https`). Requests go only to the contact's bare JID: a room, an occupant, a secret chat's JID and our own are refused. The url is a bearer secret: answered to the host alone, never logged, stored or put in an event, blanked in the XML console. Unlike the secret chats, available in every full-tier client, the browser build's and a build without MTProto included (a Tcl part of its own, modules/mtprotoapps.tcl). Since the 1.4.0 audit only for a bot on a gateway the account is registered with (its domain a roster item subscribed to) whose disco#info lists https://ns.another.im/mtproto/1: any other JID is refused with the words `not a web app gateway` before anything is sent to it (the gateway's disco#info asked first when its features are not known yet).",
+          "doc": "Ask the contact for a web app's page (<webapp-open/>): the app of a button (`ref`, a received message's QuickAction.app_ref or QuickResponse.app_ref) or the contact's own (`kind` menu or main); exactly one of the two. The answer is checked (an https url, a session, keep 0..3600 seconds). A ref no received message of the chat offers, or one a message that came encrypted offered, is refused, nothing sent. Only on the user's press: the contact's site learns the user's address and its login data. Errors, by their words: `gone` (the button or session is no longer valid: close the page), `not acceptable`, `unsupported` (no web apps there), `refused: CONDITION`, `timed out`, `failed: CONDITION`, `bad answer: WHY` (`bad answer: not https`). Requests go only to the contact's bare JID: a room, an occupant, a secret chat's JID and our own are refused. The url is a bearer secret: answered to the host alone, never logged, stored or put in an event, blanked in the XML console. Unlike the secret chats, available in every full-tier client, the browser build's and a build without MTProto included (a Tcl part of its own, networks/telegram/webapps.tcl). Since the 1.4.0 audit only for a bot on a gateway the account is registered with (its domain a roster item subscribed to) whose disco#info lists https://ns.another.im/mtproto/1: any other JID is refused with the words `not a web app gateway` before anything is sent to it (the gateway's disco#info asked first when its features are not known yet).",
           "since": "1.4.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -10057,7 +10058,7 @@
     "muc": {
       "doc": "XEP-0045 group chats: join, leave, moderation, configuration and occupants.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/muc.tcl"],
+      "tcl": ["tacky/xmpp/rooms/muc.tcl"],
       "methods": {
         "accept_invite": {
           "kind": "request",
@@ -10865,7 +10866,7 @@
     "mucsub": {
       "doc": "ejabberd's MUC/Sub (urn:xmpp:mucsub:0, https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/): a user subscribes to a room and is sent its messages without joining it (no presence), so the room's messages reach the user's own archive and push, which is what always-on groups need on ejabberd. The subscriptions are kept in the account's store and reconciled with the server's list after each connect's domain walk; a room's events are believed only from a room in that list, and its messages are filed as the room's as if joined.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mucsub.tcl"],
+      "tcl": ["tacky/xmpp/rooms/mucsub.tcl"],
       "methods": {
         "nick": {
           "kind": "request",
@@ -11019,7 +11020,7 @@
     "mux": {
       "doc": "MUX (https://ns.another.im/mux/0, the MUX design), since 1.3.0-rc1: multi-channel rooms on a MUX service, a component whose rooms are worlds with members, hats and channels. This module is the native side: services, rooms and channels discovered, created and changed, the room joined as a member, subscriptions, members, the per-channel summary, permissions, overwrites, hats and invites. A text channel is a XEP-0045 room and its chat is module muc's (its row carries mux_room and mux_kind); the room's channel list is its XEP-0503 space node on the room JID. A refusal is the service's text, else words by condition. Nothing is advertised. The 1.3 betas' Megolm channels (mux-megolm/0) are not in 1.3.0: such a channel is listed with its requirements and cannot be joined (megolm/0 replaces it).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/mux.tcl"],
+      "tcl": ["tacky/xmpp/mux/mux.tcl"],
       "methods": {
         "catalogue": {
           "kind": "request",
@@ -11528,7 +11529,7 @@
     "muxvoice": {
       "doc": "MUX voice channels (https://ns.another.im/mux/voice/0, the MUX service's docs/protocol/mux-voice-0.md), since 1.3.0-rc1: the verbs a voice channel has beyond groupcall's (which join, leave, mute, camera and screen share on the channel's JID): following a channel's occupancy without joining (the sidebar), its #info form, deafen, the raised hand, and a moderator's actions. A voice channel whose voice#e2ee is `pairwise` (since 1.3.0-rc7) is joined with frame encryption, its keys sealed to each participant; one whose voice#e2ee is `none` (since 1.5.0), `mls` (a 1.3 beta's: MLS is not in 1.3) or anything else, or a device without a frame hook, is refused no-e2ee and never joins in clear. GroupcallKeys on <State> says where the keys stand.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/muxvoice.tcl"],
+      "tcl": ["tacky/xmpp/mux/muxvoice.tcl"],
       "methods": {
         "channel": {
           "kind": "request",
@@ -11627,7 +11628,7 @@
     "nick": {
       "doc": "XEP-0172 nicknames: ours and the cache of everyone else's.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/nick.tcl"],
+      "tcl": ["tacky/xmpp/people/nick.tcl"],
       "methods": {
         "fetch": {
           "kind": "request",
@@ -11684,10 +11685,18 @@
     },
     "notify": {
       "doc": "Per-chat notification policy as the notification layer reads it.",
-      "scope": "account",
-      "tcl": ["tacky/xmpp/modules/notify.tcl"],
+      "scope": "mixed",
+      "tcl": ["tacky/xmpp/notify/notify.tcl"],
       "notes": "Which message alerts, first that speaks wins: a policy set for the chat (notify set, chats mute/unmute, synced by chatsync); for a room, its bookmark's XEP-0492 setting for this client's identity (always, on-mention, never: never silences mentions too); the default of the chat's kind (a room muted with mentions on, a 1:1 chat unmuted). `notify get` names which one it was (source); `notify forget` takes the first away.",
       "methods": {
+        "confirms": {
+          "kind": "notify",
+          "doc": "This host says of every `<Sealed>` what it showed of it (`notify told` with `shown`), so a message counts as told only then: until it does, the message is given again by the next process (`<Sealed>` with `again`) and told of by `<Notify>` after the unlock, sound and all. Say it once at each start, before the store is opened; it holds for this process and is never kept, as the next one may be a host that confirms nothing. Without it a `<Sealed>` counts as told as it is given.",
+          "since": "1.5-rc3",
+          "args": {
+            "value": {"type": "bool", "doc": "False takes it back; true when left out."}
+          }
+        },
         "forget": {
           "kind": "request",
           "doc": "Take a chat's own notification level away, with a mute's end and its quiet setting, here and on the account's other devices (1.4.0 and later): a room follows its bookmark's XEP-0492 setting again, any other chat its kind's default. Then notify `<Settings>` and one chatlist `<Item>` say what holds, unless the chat had no level of its own. Answers what `notify get` says now. A level chosen later on another device stands; one chosen before this call, but heard of after it, does not come back.",
@@ -11724,12 +11733,13 @@
         },
         "told": {
           "kind": "request",
-          "doc": "The host showed these messages itself: a push its shell or service worker turned into a notification with no libtacky running. `<Notify>` then never tells of them again; they stay unread and counted. Name each by the id the push gave (its `archive_id`, else its `id`) or `<Sealed>` did (`server_id`, else `id`); one of a message not filed yet is kept as well. Call it as the app starts, before the account is enabled: what the catch-up brings is judged as it comes in. What `<Notify>` and `<Sealed>` told is known without it, over restarts too. Answers how many of the ids were not known as told.",
+          "doc": "The host showed these messages itself: a push its shell or service worker turned into a notification with no libtacky running. `<Notify>` then never tells of them again; they stay unread and counted. Name each by the id the push gave (its `archive_id`, else its `id`) or `<Sealed>` did (`server_id`, else `id`); one of a message not filed yet is kept as well. Call it as the app starts, before the account is enabled: what the catch-up brings is judged as it comes in. What `<Notify>` and `<Sealed>` told is known without it, over restarts too. While the main tier is shut it works too, for what `<Sealed>` gave (see `confirms`). Say it after the post, never before it. An id of a message not here yet is kept in either tier and matched when the message comes. After the unlock `<Notify>` waits for no word of the host's: it rings for what was not spoken of as the message is filed; a word that comes after it still counts for every later start. A notice the person swiped away is the host's to remember: it is not put back for a `<Notify>` with `told`. Answers how many of the ids were not known as told.",
           "since": "1.5-rc3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's (with or without `?join`), or a room occupant's for a private message."},
-            "ids": {"type": "list<string>", "required": true, "doc": "The messages' ids, 1000 at most."}
+            "ids": {"type": "list<string>", "required": true, "doc": "The messages' ids, 1000 at most."},
+            "shown": {"type": "string", "doc": "What stood on the screen or in the shade, with a sound or without: `words` (the default), the message; `name`, who wrote and not what, whose `<Notify>` still comes, with `told` `name` and `quiet`; `nothing`, where nothing could be shown (notifications off, the channel blocked, the chat silent by the host's own rule): it is then told of after the unlock as if never given, where the chat's own level lets it."}
           },
           "reply": "int"
         }
@@ -11767,6 +11777,7 @@
             "silent": {"type": "bool", "doc": "Since 1.1.4. The message asked to be announced quietly (docs/protocol/hints-0.md): post it with no sound, no vibration and no heads-up or banner where the platform separates those (Android's low-importance channel, iOS's passive level, the desktop's silent notification); it still lands in the tray."},
             "spoiler": {"type": "bool", "doc": "Since 1.3.10. The message is a XEP-0382 spoiler: `body` is its hint, else `Spoiler`, never its words."},
             "timestamp": {"type": "int"},
+            "told": {"type": "string", "doc": "Since 1.5-rc3. `name` when the host said it had shown this message without its words while the main tier was shut (`notify told` with `shown` `name`): put the words into that notice (matched by `server_id`, else `id`; in a room by `server_id`, the room's stanza-id), make no sound (`quiet` is true), and do not put back one the person swiped away. Absent otherwise."},
             "unread": {"type": "int"},
             "unreadable": {"type": "string", "doc": "Since 1.5.0-rc1 `key_changed`, in any chat: a message refused because its sender's identity key changed, a warning, told once per such message as any message is. Since 1.5.0. An OMEMO message that came live in a 1:1 chat and that this device cannot read: `not_for_us` or `crypto`, as Message.unreadable. `body` is then tacky's own English words, and `timestamp` that of the row that shows it, which may be the day's run. Told once a chat until the chat is read, however many come; `unread` counts them all. Absent otherwise."}
           },
@@ -11777,6 +11788,7 @@
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "again": {"type": "bool", "doc": "Since 1.5-rc3, for a host that `confirms`. True when an earlier process was given this message and never said that it showed it. Given before the walk's `<CatchupDone>`, 50 at most, each chat's newest before any chat's second, and no older than 7 days; never one read on another device meanwhile, nor one the server's archive does not hold. Absent otherwise."},
             "chat": {"type": "jid", "required": true, "doc": "The sender's bare JID for a 1:1; the room's bare JID for a room's message or private message; for `invite` (since 1.2.8) the room's chat, room?join, for a room's relayed invitation, and the inviter's bare JID for a XEP-0249 direct one: the chat a tap should open; for `secret` (since 1.2.0) the sender's full JID, which is the secret chat's own JID (otr), so a host that keys secret chats by it can withdraw the notice; it names no one from it."},
             "encrypted": {"type": "bool", "required": true, "doc": "Whether it came encrypted (OMEMO, OTR)."},
             "file_duration": {"type": "int", "doc": "Since 1.5.0, with `file_kind` `voice`, `audio` or `video`: its running time in milliseconds, as the sender stated it. Absent when not stated."},
@@ -11784,6 +11796,7 @@
             "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none, as `<Notify>`'s."},
             "kind": {"type": "string", "required": true, "doc": "`chat` (a 1:1), `pm` (a room's private message), `groupchat` (a room's message) or, since 1.2.0, `secret`: an OTR message or query (a `?OTR` body) of a secret chat, to be told as the open tier tells one (\"Secret chat\" / \"Secret message\", no sender, no picture, the contact's ordinary chat not opened); its `chat` is the sender's full JID and `encrypted` is 1; since 1.2.8 `invite`: a room's relayed invitation (XEP-0045 7.8.2, a normal message from the room's bare JID with a muc#user <invite/>, bodyless or not), its `chat` the room's chat (room?join), where the full client files it, never a 1:1 with the room (until 1.2.8 it came as `chat` from the room's bare JID, and a host that opened that chat showed a conversation with the room itself, where nothing joined it and a message went to the room as a 1:1 and was refused); also since 1.2.8 a XEP-0249 direct invitation (a <x jabber:x:conference/> from the inviter, bodied or bodyless as Conversations and Gajim send it, which until then was told as `chat` when it had a body and not at all without one), its `chat` the inviter's bare JID, where the full client files it with its Join."},
             "mention": {"type": "bool", "doc": "Since 1.5.0. For `groupchat`, 1 when the message names us as the full tier counts a mention of a person: a XEP-0372 reference or a XEP-0513 mention of our bare JID, our nick in the room or our occupant id (not one marked noping), a XEP-0461 reply to our nick, and, with `muc_legacy_mentions` 1, our nick written as a word; and always for a XEP-0452 mention notification. Group mentions (#channel, a role, an affiliation, a hat) are not counted, the sender's role being unknown to the call tier, nor is a mention inside an OMEMO 2 message, which the call tier cannot read: both come with 0. 0 for every other kind, and for a room the call tier has no hints of. A host that drops a room's sealed notices may let a mention through, by the room's own mention rule, and in an encrypted room (`encrypted` 1) has to choose between telling of every message and missing its mentions."},
+            "more": {"type": "int", "doc": "Since 1.5-rc3. On the last one given `again`, how many more there are that are not: they are told of after the unlock. Absent where none was left out, never 0."},
             "name": {"type": "string", "doc": "Since 1.5.0. For `chat`, the name the message gives its sender (XEP-0172 §4.3, its <nick xmlns='http://jabber.org/protocol/nick'/>, trimmed, at most 256 characters), as a gateway names its contacts; \"\" for any other kind or when it gives none. The roster's names are in the shut main tier: the sender's own word, which nobody vouched for, to be shown as a host shows a stranger's name, and only where the host keeps no name of its own for the chat."},
             "nick": {"type": "string", "doc": "The occupant's nick for `pm` and `groupchat`, \"\" for `chat` and `secret`."},
             "quiet": {"type": "bool", "doc": "Since 1.5.0. With `unreadable` alone: 1 when another such message of the chat was told and the chat not read since. Count it and raise no second alert, as for `<Notify>`'s `quiet`."},
@@ -11819,7 +11832,7 @@
     "omemo": {
       "doc": "OMEMO encryption: per-chat switch, devices, trust and fingerprints.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/omemo.tcl"],
+      "tcl": ["tacky/xmpp/encryption/omemo/omemo.tcl"],
       "methods": {
         "accept_identity": {
           "kind": "request",
@@ -12273,16 +12286,16 @@
       }
     },
     "omemolink": {
-      "doc": "Since 1.0.0-beta7. The OMEMO verification a device link carries, for one account (omemolink.tcl). account link_device puts this device's OMEMO device id, its identity key's fingerprint and a one-time secret of 32 random bytes in the link (`omemo`, `ofp`, `osec`); the secret is kept in the account's store for a day (at most eight at a time). The device made from the link (add_from_uri) verifies the showing device once our server serves that device id with exactly that key, then publishes on the account's private PEP node https://ns.another.im/omemo-link/0, as item id its own device id, `<claim xmlns='https://ns.another.im/omemo-link/0' device='B' fp='FB' for='A' mac='M'/>`, M the base64 of HMAC-SHA-256(secret, \"https://ns.another.im/omemo-link/0\" NUL account NUL A NUL B NUL FB). The showing device verifies B when the MAC is one of its secrets' (constant-time; the secret is then spent and the claim retracted) and the key it pinned for B is FB. A wrong MAC, a replayed or expired one and a claim for another device verify nothing; a key that differs from the one vouched for is <LinkVerifyFailed>. A verification here is the user's own (it ends blind trust for our other devices and goes to them through pte_seal). What it changes is told as omemo <LinkVerified>, <TrustChanged> and <TrustList>. No methods: `account` and `omemo` are the face hosts call.",
+      "doc": "Since 1.0.0-beta7. The OMEMO verification a device link carries, for one account (link.tcl). account link_device puts this device's OMEMO device id, its identity key's fingerprint and a one-time secret of 32 random bytes in the link (`omemo`, `ofp`, `osec`); the secret is kept in the account's store for a day (at most eight at a time). The device made from the link (add_from_uri) verifies the showing device once our server serves that device id with exactly that key, then publishes on the account's private PEP node https://ns.another.im/omemo-link/0, as item id its own device id, `<claim xmlns='https://ns.another.im/omemo-link/0' device='B' fp='FB' for='A' mac='M'/>`, M the base64 of HMAC-SHA-256(secret, \"https://ns.another.im/omemo-link/0\" NUL account NUL A NUL B NUL FB). The showing device verifies B when the MAC is one of its secrets' (constant-time; the secret is then spent and the claim retracted) and the key it pinned for B is FB. A wrong MAC, a replayed or expired one and a claim for another device verify nothing; a key that differs from the one vouched for is <LinkVerifyFailed>. A verification here is the user's own (it ends blind trust for our other devices and goes to them through pte_seal). What it changes is told as omemo <LinkVerified>, <TrustChanged> and <TrustList>. No methods: `account` and `omemo` are the face hosts call.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/omemolink.tcl"],
+      "tcl": ["tacky/xmpp/devices/link.tcl"],
       "methods": {},
       "events": {}
     },
     "otr": {
       "doc": "OTR v3 secret chats (the Off-the-Record Messaging Protocol version 3 with the Socialist Millionaires' Protocol, carried as XEP-0364 says). A secret chat is a chat of its own in the chat list (ChatEntry.kind `secret`) beside the contact's ordinary chat, which it never touches: its `jid` is the peer's FULL JID, so it is bound to one device of theirs and to this device of ours. Off the record on the wire: every stanza of it goes `type='chat'` to that full JID with the XEP-0334 <no-copy/>, <no-store/> and <no-permanent-store/> hints, the XEP-0280 <private/> and (since 1.2.0) https://ns.another.im/hints/0's <no-push kind='otr'/>, never OMEMO-wrapped, so neither the server's archive nor a carbon to our other devices keeps it and no push tells of it; no receipt, marker, chat state or XEP-0490 read point is sent for it. Off the record here: its rows (Message.encryption `otr`) live in this device's encrypted store only, never in a backup, the chat sync, the archive catch-up, the search index or a notification's text (`notify <Notify>` says `Secret message`), and `otr forget` ends the session and deletes the chat with its history. Text goes through `message send`, `edit` and `retract` with the secret chat's jid (a correction's or retraction's target rides inside OTR, a TLV of libtacky's own, never beside the body); what OTR cannot carry (files, albums, locations, reactions, stickers, forwards in or out) is refused with errorcode {OTR REFUSED secret}, never sent in clear. The protocol is Tcl (tacky/otr), every key and secret is tacky-crypto's behind handles. Only version 3 is spoken. Trust is per fingerprint (OtrTrust): `untrusted`, `smp` (an SMP run succeeded) or `manual` (the user compared fingerprints), smp ranking over manual. With the installation setting `otr_enabled` at 0 the module offers nothing and an OTR message is the foreign-encryption notice as before: turning it to 0 ends every live secret chat session (TLV 1 to an encrypted peer, otr <State> `finished` by us), and while it is 0 a send (its row failed, fail_reason `otr`), correction, retraction, SMP and `otr accept` are refused with errorcode {OTR REFUSED disabled}; at 1 (unset is 1) a contact's OTR query or key exchange opens a pending secret chat the user accepts (`otr accept`) or declines (`otr decline`), never started on its own; a stranger's (no roster subscription and no chat history) and a room occupant's are dropped. While otr_enabled is on the account announces XEP-0378's urn:xmpp:otr:0 in its disco#info and caps (since 1.4.0; from 1.2.0 to 1.3.10 https://ns.another.im/otr/0, docs/protocol/otr-0.md, neither advertised nor read since), and ChatEntry.otr_capable and otr_tagged say whether a contact announced OTR (caps) or showed it (a v3 whitespace tag).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/otr.tcl"],
+      "tcl": ["tacky/xmpp/encryption/otr/otr.tcl"],
       "notes": "The module was a stub at 1.0.0 and was rewritten for 1.1.0-beta1: its smp_answer method, the <Ended>, <SmpRequest> and <SmpResult> events and the OtrSmpResult type of the stub are gone, verify takes a fingerprint since, and the `since` of what the stub had reads 1.1.0-beta1. A binding generated from the 1.0.0 schema breaks here and nowhere else.",
       "methods": {
         "accept": {
@@ -12480,7 +12493,7 @@
     "ox": {
       "doc": "Since 1.5.0. OpenPGP for XMPP: the account's OpenPGP key and its contacts' (XEP-0373) and one-to-one messages under them (XEP-0374). An option of the account, off unless its setting `openpgp_enabled` is 1: while it is off nothing of it is loaded, advertised, published or fetched, a received OpenPGP message is the notice `unreadable:urn:xmpp:openpgp:0`, and every method here answers errorcode {TACKY MODULE_OFF ox}. In a build without OpenPGP (WITH_OPENPGP=0) they answer {TACKY NOT_BUILT openpgp}.\n\nOne key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ensure`, or a first message), its public half in PEP for anyone to read, the secret half in the account's store and, sealed to the user's verified devices alone, in the account's sync store. A chat is written under OpenPGP only when the user chose it (`set_enabled`); a message then goes under OpenPGP or fails with fail_reason `encrypt`, never another way. Rooms are not covered. Unlike OMEMO, OpenPGP has no forward secrecy: whoever gets the secret key reads every message ever sent to it.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/ox.tcl"],
+      "tcl": ["tacky/xmpp/encryption/openpgp/openpgp.tcl"],
       "methods": {
         "backup": {
           "kind": "request",
@@ -12612,7 +12625,7 @@
     "polls": {
       "doc": "Polls in a chat, since 1.2.0 the Fluux protocol (urn:fluux:poll:0, ProcessOne's, docs/protocol/poll-fluux-0.md), which replaced libtacky's https://ns.another.im/poll/0 of 1.1.5 (reserved at 0.9.9-alpha6). A poll is a message with content type `poll` (MessageContent.poll) and a fallback body listing its options with their emojis; a vote is the voter's XEP-0444 reactions on it, tallied per voter (a room's by occupant id, refused without one); its creator closes it with a <poll-closed/> message carrying the tally, which is a row of its own and closes the poll once checked against it; the creator's client answers <poll-results/> queries. Rooms are the protocol's scope; a 1:1 chat carries the same elements (an extension: Fluux Messenger shows polls in rooms only). Each change is announced as <Updated> and the row's `message <Edited>`. The disco feature urn:fluux:poll:0 is advertised.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/polls.tcl"],
+      "tcl": ["tacky/xmpp/messages/polls.tcl"],
       "methods": {
         "close": {
           "kind": "request",
@@ -12684,7 +12697,7 @@
     "presence": {
       "doc": "Presence: ours, and what we know of our contacts'.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/presencemod.tcl"],
+      "tcl": ["tacky/xmpp/people/presence.tcl"],
       "methods": {
         "get": {
           "kind": "request",
@@ -12788,16 +12801,16 @@
       }
     },
     "pte_seal": {
-      "doc": "Since v1.0.0-alpha5, as urn:libtacky:sealed:1 (https://ns.another.im/sealed/1 since v1.0.0-alpha7; this module of its own since 1.0.0-beta9, the seal chatsync's before). Our own XEP-0477 (PTE) mechanism, https://ns.another.im/sealed/1, for one account (pte_seal.tcl): the seal every private node of the account is encrypted under, and the account's synced lists. An item is a content key sealed to each own device's seal key (published, signed by the device's OMEMO identity, on https://ns.another.im/drafts-keys/0) and the whole signed by the publishing device's OMEMO identity, bound to the node, the item id and its stamp; it is read only when published by this account, signed by a device of ours OMEMO would encrypt to, and opened with this device's key, so the server can neither read an item nor plant one. A device of ours that publishes its key later (or becomes one OMEMO encrypts to) has every item already on the account's nodes sealed again to it, with the stamp it had, by a device of ours that can read it. A device without an OMEMO identity seals nothing. The synced lists are one item, `current`, the whole list each time, stamped with the list's own time: read when the session is ready and on every PEP event, a newer one replacing the list here whole (merged per device for the trust decisions) without being published back, an older or equal one ignored, and the list here published when the node holds nothing, something older or nothing readable. Since 1.4.0 every list named here lives in the sync store, one entry per element (docs/protocol/sync-0.md 7.4), and its node is a legacy list: read once for the move, then neither read nor written. The lists as they were on their nodes: the chat list's pinned chats (https://ns.another.im/chatpins/0, `chatlist pin`; closed chats are not synced, pins made before the sync go up when the node is empty and give way to a list already there); the per-chat OMEMO choice (https://ns.another.im/omemo-chats/0, `<chats xmlns='https://ns.another.im/omemo-chats/0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat; omemo set_enabled and set_mode, told as <Enabled>, <ChatState> and a room's <RoomStatus>; since 1.4.0 one entry per chat, omemo-chat/<jid>, in the sync store's verified tier, the old node read once to move its list there and never written); and the user's OMEMO trust decisions (since 1.4.0 one entry per device decided about, omemo-trust/<jid>/<device> {\"fp\",\"state\",\"blind\"} at the decision's own stamp, in the sync store's verified tier, the old node read once to move its list there and never written; until then https://ns.another.im/omemo-trust/0, `<decisions xmlns='https://ns.another.im/omemo-trust/0'><device jid='J' id='D' fp='F' state='S' ts='T'/>...</decisions>`, each bound to the fingerprint of the key it was about: `trusted` after checking it, `untrusted`, `undecided`, or a new key `accepted`; one applies here only to the same key, once this device has itself pinned it or, for `accepted`, seen it claimed; a synced `trusted` counts as verified here; blind trust is never synced as trust, though since 1.2.5 a verified key moved to blind trust goes as `undecided` with `blind='1'`, which leaves a device trusted elsewhere trusted but no longer verified; told as <TrustChanged> and <TrustList>); and, since 1.3.0-beta6, the senders trusted for auto-download (https://ns.another.im/autofetch-senders/0, `file trust_sender`; since 1.4.0 entries of the sync store's verified tier, the node read once to move them). The lists are read only when signed by this device or one of ours the user verified (since 1.4.0, for our own devices, one trusted here, which only a comparison makes it, or one trusted before 1.4.0 by a bare tap; one blind trust alone would encrypt to may be the server's; the pinned chats since 1.1.0-beta1, the two OMEMO lists from the start), so the server cannot switch encryption off, replay an old choice or decide a key. Before 1.0.0-beta9 each list had a module of its own (chatpinsync, tagsync, autofetchsync, omemochatsync, omemotrustsync) and the seal was chatsync's; the nodes and their items are unchanged. The auto-download hosts list (https://ns.another.im/autofetch/0, the `autofetch` module) is gone since 1.1.5: its node is never read, and 1.3.0 deletes it once (`cleanup`). The custom chat-list tags (https://ns.another.im/tags/0) left libtacky in 1.3.0: the hosts keep tags and workspaces in the sync store (`sync`), and the old node is deleted once. No methods: `chatlist`, `file` and `omemo` are the faces hosts call.",
+      "doc": "Since v1.0.0-alpha5, as urn:libtacky:sealed:1 (https://ns.another.im/sealed/1 since v1.0.0-alpha7; this module of its own since 1.0.0-beta9, the seal chatsync's before). Our own XEP-0477 (PTE) mechanism, https://ns.another.im/sealed/1, for one account (seal.tcl): the seal every private node of the account is encrypted under, and the account's synced lists. An item is a content key sealed to each own device's seal key (published, signed by the device's OMEMO identity, on https://ns.another.im/drafts-keys/0) and the whole signed by the publishing device's OMEMO identity, bound to the node, the item id and its stamp; it is read only when published by this account, signed by a device of ours OMEMO would encrypt to, and opened with this device's key, so the server can neither read an item nor plant one. A device of ours that publishes its key later (or becomes one OMEMO encrypts to) has every item already on the account's nodes sealed again to it, with the stamp it had, by a device of ours that can read it. A device without an OMEMO identity seals nothing. The synced lists are one item, `current`, the whole list each time, stamped with the list's own time: read when the session is ready and on every PEP event, a newer one replacing the list here whole (merged per device for the trust decisions) without being published back, an older or equal one ignored, and the list here published when the node holds nothing, something older or nothing readable. Since 1.4.0 every list named here lives in the sync store, one entry per element (docs/protocol/sync-0.md 7.4), and its node is a legacy list: read once for the move, then neither read nor written. The lists as they were on their nodes: the chat list's pinned chats (https://ns.another.im/chatpins/0, `chatlist pin`; closed chats are not synced, pins made before the sync go up when the node is empty and give way to a list already there); the per-chat OMEMO choice (https://ns.another.im/omemo-chats/0, `<chats xmlns='https://ns.another.im/omemo-chats/0'><chat jid='J' enabled='0|1' mode='auto|modern|legacy'/>...</chats>`, `enabled` absent when the user never switched the chat; omemo set_enabled and set_mode, told as <Enabled>, <ChatState> and a room's <RoomStatus>; since 1.4.0 one entry per chat, omemo-chat/<jid>, in the sync store's verified tier, the old node read once to move its list there and never written); and the user's OMEMO trust decisions (since 1.4.0 one entry per device decided about, omemo-trust/<jid>/<device> {\"fp\",\"state\",\"blind\"} at the decision's own stamp, in the sync store's verified tier, the old node read once to move its list there and never written; until then https://ns.another.im/omemo-trust/0, `<decisions xmlns='https://ns.another.im/omemo-trust/0'><device jid='J' id='D' fp='F' state='S' ts='T'/>...</decisions>`, each bound to the fingerprint of the key it was about: `trusted` after checking it, `untrusted`, `undecided`, or a new key `accepted`; one applies here only to the same key, once this device has itself pinned it or, for `accepted`, seen it claimed; a synced `trusted` counts as verified here; blind trust is never synced as trust, though since 1.2.5 a verified key moved to blind trust goes as `undecided` with `blind='1'`, which leaves a device trusted elsewhere trusted but no longer verified; told as <TrustChanged> and <TrustList>); and, since 1.3.0-beta6, the senders trusted for auto-download (https://ns.another.im/autofetch-senders/0, `file trust_sender`; since 1.4.0 entries of the sync store's verified tier, the node read once to move them). The lists are read only when signed by this device or one of ours the user verified (since 1.4.0, for our own devices, one trusted here, which only a comparison makes it, or one trusted before 1.4.0 by a bare tap; one blind trust alone would encrypt to may be the server's; the pinned chats since 1.1.0-beta1, the two OMEMO lists from the start), so the server cannot switch encryption off, replay an old choice or decide a key. Before 1.0.0-beta9 each list had a module of its own (chatpinsync, tagsync, autofetchsync, omemochatsync, omemotrustsync) and the seal was chatsync's; the nodes and their items are unchanged. The auto-download hosts list (https://ns.another.im/autofetch/0, the `autofetch` module) is gone since 1.1.5: its node is never read, and 1.3.0 deletes it once (`cleanup`). The custom chat-list tags (https://ns.another.im/tags/0) left libtacky in 1.3.0: the hosts keep tags and workspaces in the sync store (`sync`), and the old node is deleted once. No methods: `chatlist`, `file` and `omemo` are the faces hosts call.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/pte_seal.tcl"],
+      "tcl": ["tacky/xmpp/devices/seal.tcl"],
       "methods": {},
       "events": {}
     },
     "pubsub": {
       "doc": "XEP-0060 Publish-Subscribe, the generic client: subscriptions, nodes, items and affiliations on any pubsub service or PEP service (since 1.2.0). libtacky's own PEP data (avatars, bookmarks, OMEMO, stickers, ...) is its modules' business; this module is for what a host follows or keeps itself, a community's feed on pubsub.<domain> say, whose notifications come as <Notification>.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/pubsub.tcl"],
+      "tcl": ["tacky/xmpp/discovery/pubsub.tcl"],
       "methods": {
         "affiliations": {
           "kind": "request",
@@ -12974,7 +12987,7 @@
     "push": {
       "doc": "XEP-0357 push targets this device wants registered with the account's server.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/push.tcl"],
+      "tcl": ["tacky/xmpp/notify/push.tcl"],
       "methods": {
         "decrypt_envelope": {
           "kind": "request",
@@ -13135,7 +13148,7 @@
     "register": {
       "doc": "XEP-0077 in-band registration of a new account, one session per token.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/register.tcl"],
+      "tcl": ["tacky/xmpp/account/register.tcl"],
       "methods": {
         "cancel": {
           "kind": "notify",
@@ -13287,7 +13300,7 @@
     "roster": {
       "doc": "The roster (RFC 6121) and XEP-0379 pre-authenticated invitations.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/roster.tcl", "tacky/xmpp/modules/identify.tcl"],
+      "tcl": ["tacky/xmpp/people/roster.tcl", "tacky/xmpp/discovery/identify.tcl"],
       "methods": {
         "accept_invite": {
           "kind": "request",
@@ -13492,7 +13505,7 @@
     "search": {
       "doc": "XEP-0055 directory search, and the services the domain's disco walk found.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/search.tcl"],
+      "tcl": ["tacky/xmpp/discovery/search.tcl"],
       "methods": {
         "form": {
           "kind": "request",
@@ -13539,9 +13552,10 @@
       }
     },
     "setting": {
-      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `edit_attention_minutes` (60) and `edit_attention_percent` (30), since 1.4.0: when a peer's correction makes a read message unread again (Message.unread_again), 0 turning each rule off. `attachment_autofetch` and `attachment_autofetch_stickers` (since 1.2.2 each `contacts`, `never` or `anyone`; unset is `contacts`): whether a file or picture a sender shares (`file download -auto`, `http download -auto`), and for the second a sticker (`http download -auto 1 -sticker 1`), is downloaded without a tap. `contacts`, the default of both (the stickers' was `everyone` before 1.2.2): only from mutual contacts since 1.2.5, a contact with a subscription both ways (`both`; to or from was enough before), or the account itself; a room's occupant counts as the contact the room shows behind the nick since 1.3.0-beta6 (the real JID it showed with the message's occupant id, or the occupant now under the nick; never the nick's own words), a room's private message alike, and an occupant whose JID the room hides does not (from 1.2.2 to 1.3.0-beta5 no occupant counted). A sender the user trusts for auto-download (`file trust_sender`, since 1.3.0-beta6) counts as a contact under both policies. A service of the account's own server counts as a contact since 1.2.2: a JID with no localpart and no resource whose domain is the account's or a subdomain of it (pubsub.example.org for example.org: the sticker catalogue's service, and a pack sheet served from there); another server's service does not, nor a user of the account's server who is not a contact. `never`: none. `anyone`: from any sender. WARNING: `anyone` lets any sender, strangers included, make this device fetch a URL of their choosing by itself, which tells that host the user's IP address and that they are online, and fetches content nobody vetted; a host should not offer it to its users. The older value `everyone` is `contacts`, not `anyone`: a store holding it is rewritten as `contacts` when it opens (the installation's settings and an account's copy, logged once at inform), and any other unknown value reads as `contacts` too. `attachment_autofetch_foreign` (the host) and `attachment_autofetch_max` (the size) apply on top of `attachment_autofetch`. `happy_eyeballs` (`0` off, unset or anything else on; since 1.2.0, on by default since 1.3.0, before which only `1` was on): XEP-0495 Happy Eyeballs, each account's SRV dial racing the targets of one SRV priority together (IPv6 first, the families alternating, 250 ms apart) before it tries the next priority, the losing attempts closed once one wins; read at each connect. An account with a proxy never races: it dials the proxy once and the proxy resolves the domain. `iap` (`1` on, unset or anything else off, since 1.2.0): XEP-0509 Initial Authentication Pipelining, a redial's SASL2 authentication sent with the stream open, before the features, where the server advertised a config version on an earlier stream (no server known to the rigs does yet). Since 1.3.0 the version and the server's pre-authentication offer are kept in the account's store, never a credential, so the first dial after a restart pipelines too; dropped when the server reports a changed configuration or the account's server changes. `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `software_info_public` (`0` or `1`, unset is `0`, since 1.2.0): at 1 every account's disco#info carries a XEP-0232 software information form (XEP-0128; FORM_TYPE urn:xmpp:dataforms:softwareinfo) naming the software and the library's version as XEP-0092 would, never the OS; public, unlike `software_version_private`'s answer, since anyone may ask a client's disco#info, and hashed into the caps ver, which peers learn from the next presence. `matrix_e2e_enabled` (`0` or `1`, since 1.2.0; unset is `1` since 1.3.0, `0` in 1.2): Matrix end-to-end encryption through a gateway (module `matrix`); at 0 nothing is advertised or registered and the gateway's iqs are refused; on, an account whose server has no Matrix gateway registers nothing and advertises nothing of Matrix until one is found. `matrix_encrypt_dms` (`0` or `1`, unset is `1`, since 1.2.0): a new Matrix DM we start is created encrypted. `matrix_rtc_private_focus` (`0` or `1`, unset is `0`, since 1.3.0): at `1` a MatrixRTC call's server and its JWT service may be on a private or loopback address (a test rig); at `0` they must be on public addresses. They are dialled over https and wss, except that at `1` (since 1.3.0-beta6) a MUX voice channel's SFU on a private or loopback address may also be dialled over plain ws; a public address is never dialled over http or ws. The setting applies to a MUX voice channel's SFU the same way. `muc_legacy_mentions` (`0` or `1`, unset is `0`, since 1.3.0-rc7; the user's ruling of 2026-11-28, libtacky#55): at `0` a room's message mentions us only when its sender marked it so (a XEP-0372 reference, a XEP-0513 mention) or it replies to a message of ours (Message.mentions_me, unread_mentions, notifications, and what mod_apush pushes for a room on mentions only); at `1` our nick written anywhere in its text counts too, as a whole word and caseless, never inside a link or a code span, and every apush target is enabled again with apushNickMentions `1` so the server reads a body it can read the same way. Read at each message. An account's own setting (`setting set -acc A`, the account's scope, not the installation's): `retract_hint` (`0` or `1`, unset is `1`, since 1.2.4): in a chat on OMEMO 2 a retraction rides inside the encryption, and on, a bare `<retract id/>` stands beside the ciphertext, which the server's archive (ejabberd's mod_mam) deletes the original message by; the server learns which message was retracted. At `0` nothing of the retraction is outside the envelope and the archive keeps the original's ciphertext; a retraction that cannot be sealed (a device on OMEMO 0.3 alone aside, which gets it in the clear as always) is then not sent at all, where on it goes as the bare `<retract/>`. Read at each retraction; not synced between devices. `legacy_file_metadata` (`0` or `1`, since 1.2.1; unset is `0` since 1.2.8, `1` before): at `1` an uploaded file sent under OMEMO 0.3, which has no envelope, carries its XEP-0385 SIMS beside the ciphertext so a 0.3 reader shows it by name and a voice note as one: the file's name, size and media type and a note's length go in the clear, to the peer's server and into both sides' archives (never the thumbnail, the hash or the source, which is the encrypted aesgcm:// body); at `0` or unset nothing of the file stands beside the ciphertext, the body alone, and a 0.3 reader shows a file with no name. OMEMO 2 seals the metadata either way, and the account's own server sees the size and the type but not the name in the upload slot request since 1.3.0-rc6 (a random name keeping the file's extension; before, the file's name too). A file sent through an upload (`message send_file`, `send_album`, a forward of an encrypted file, `retry_upload`, `upload_slot`'s `encrypt` for a host that uploads itself) goes up encrypted (XEP-0454, AES-256-GCM, an aesgcm:// url carrying the key) exactly when its message is end-to-end encrypted (OMEMO); a chat whose message goes in the clear uploads in the clear (https, XEP-0066 OOB and XEP-0447/SIMS beside it), since an aesgcm:// key in a clear message protects nothing and other clients show a link they cannot open. The setting `file_never_plain` (1.2.9 to 1.4.0-rc4: every upload encrypted, in a chat without OMEMO too) is no longer read; a host may keep the key for its own question before a file goes into a chat in the clear. Stickers already on a server (a pack's) are sent by their url and uploaded by nobody. Since 1.2.11 a file for a user or a room behind a gateway the account is registered with, in a chat without OMEMO, goes to the gateway's own upload service when the peer's bare JID lists urn:xmpp:http:upload:0 in its disco#info (a gateway serving its users' uploads advertises it on their and its rooms' JIDs, never on its domain), in the clear over TLS: the gateway is the recipient's side and hands the bytes on to its network, so nothing of the file is stored on the account's server (`file upload` `peer`); a gateway with no such service, or that gives no slot, gets the file through the account's own service (so too a file whose PUT to the gateway failed, tried once more there). An album to such a chat keeps its one-row form, each file asked of the gateway first. `file_direct_fallback` (`0` or `1`, unset is `1`, since 1.2.9): at `1` a file whose upload failed for any reason but the user's cancel (the server's limit, its quota, a refused slot, the network) goes straight to the contact's device where a one-to-one chat allows (JINGLE-FT.md: a contact, not a gateway's user, with a device online that takes XEP-0234, in an OMEMO chat XEP-0391 too); at `0` the row fails and its `<Status>` says with `direct` whether `message send_direct` can still send it, for the host to ask. A file over the server's known limit, or for a server known to have no upload service, is not tried: it fails or goes direct at once. Before 1.2.9 only that case went direct, whatever was set. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, file offer, captcha, mediated invite, and a call propose where `calls_from_strangers` is unset) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody, nor since 1.5.0 does a mail gateway, Delta Chat's, whose user anybody in the world is: there a sender is no stranger when the gateway says so on the mail, or by the other rules here, and the first mail of a stranger's is told as a contact request, roster `<Subscribe>` with `preauth` 0 and a notice in the chat, once), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies; someone this account has written to in a one-to-one chat (a message of ours in the chat of that bare JID, sent here or by another device of ours and stored from a carbon or the archive), so a stranger's answer to us is kept; someone this account has asked to subscribe to while the request waits (a roster item at subscription none with ask subscribe). The archive catch-up applies the same rule, a page of the archive judged as a whole: a message of ours on the page to the sender counts as one stored, and what the rule dropped earlier in the same catch-up run (500 at most) is stored once a later page of the run brings our message to its sender (since 1.2.0). Only messages of ours in the store count: one `message clear_history` moved away, or one older than anything this device read from the archive, does not, so a device may keep a stranger's answer another device drops. `calls_from_strangers` (`0` or `1`; unset follows `messages_from_strangers`; since 1.2.0): the same rule for a call propose (XEP-0353) alone and, since 1.3.0, an XEP-0482 invite to a direct Jingle session (which rings only when its <jingle jid/> is one of the inviter's own resources, so the session's peer is the account the rule judged), so a host can let strangers write but not ring, or the other way round. At 0 a stranger's propose, a stranger as `messages_from_strangers` has it, is dropped before anything is answered: no `<ringing/>` (which would tell the caller the device is online and its full JID), no `<reject/>`, no calls `<Incoming>`, no call record; it is told as message `<Blocked>` with reason `stranger`. A server or component (a JID with no localpart) is no stranger here either, as mod_block_strangers has it for messages, so whoever runs a domain can ring from its bare domain. Read at each propose. A client in the call tier (storage `call`) applies neither rule: the roster is in the shut store. `offer_timeout` (seconds, 10 to 600; unset or anything else is 60; since 1.2.21): how long an offer waits for the other side to accept, one timeout for both kinds (the user's ruling of 2026-11-18, libtacky #41): a call's ring (XEP-0353 propose; then missed, or unanswered for ours, and a propose older than it in offline storage never rings) and a direct file's offer (XEP-0234; then the sender ends the session `timeout` and sends the file through the server on the same row, and the receiver's offer row ends with `fail_reason` and `p2p_state` `expired`, its transfer failed with error `expired`; the receiver itself gives the offer up half a minute later, should no word come). The transport's own minute after an accept is apart from it. Read at each offer. `room_presence_status` (`0` or `1`, unset is `1`, since 1.3.0): at 1 every room we are in gets our presence's status text and XEP-0319 idle time beside our show (XEP-0045 §7.7), as our contacts do; at 0 a room gets our show alone, no status text and no idle time, which strangers in an open room would otherwise see; a room's own text set with `muc status` still goes to it. The rooms hear the change at once. `profile_styles` (`0` or `1`, unset is `1`, since 1.4.0; the host's Show profile styles switch): at `0` every account leaves alone the decorative PEP of everyone but itself: avatars (XEP-0084, and XEP-0153 vCard photos of contacts, rooms and occupants), XEP-0107 mood, XEP-0108 activity, XEP-0118 tune and the shared items (https://ns.another.im/shared/0: profile style, cover). Their +notify leaves our caps, so the server sends none of them, and nothing of them is asked, kept or told; our own are published and read as ever. Turning it off drops what was kept of others, each told as its module's usual change with nothing (avatar <Update> with an empty hash, mood, activity and tune <Changed> with none, shared <Update> -deleted 1), and each connected account sends its presence once for the new caps; at `1` again the +notify comes back with one presence more and the server's notifications bring the rest. With it off, the server no longer tells this device at once of our own mood, activity, tune or avatar published from another device of ours (it sends our own notifications only to a resource whose caps carry the +notify): ours are read once after each sign-in instead. Nicks (XEP-0172), vCard4 names, geolocation, microblog and everything else are untouched. `ice_relay_only` (`0` or `1`, unset is `0`, since 1.2.13): at `1` no peer learns this device's address. Calls (one-to-one, group-call legs) open their peer connection with the ICE transport policy relay on every media backend (tacky_media_peer_config.relay_only, the host's createPeer relayOnly, the page's <MediaOpen> relay_only), with only the TURN services the account's server lists (XEP-0215; since 1.3.0-rc1 the domain's MUX service's where the server lists none, `extdisco fetch`), and no host or server-reflexive candidate is ever sent (any the backend still reports is dropped); a call where the server lists no TURN service, or none answers with credentials, fails with reason `relay-unavailable` (calls <Failed>) and the peer gets <failed-transport/>, rather than go direct. Since 1.3.5 a MatrixRTC call's and a MUX voice channel's SFU pcs are relay-only too, over the TURN services the SFU lists, and one whose SFU lists none leaves with groupcall <Warning> code `relay-unavailable`. Direct file transfers (XEP-0234) use only relayed transports: the data channel over TURN with the same policy, SOCKS5 with no listener or address of ours offered and only our own server's XEP-0065 proxy dialled or offered (a candidate of the peer's own proxy on another server is not tried), and IBB; with no TURN service a data channel is skipped for the next transport (as the sender) or replaced with IBB (as the receiver), and a file that cannot go so goes by upload. Read at each call and transfer; a host should say the setting needs a TURN service of the account's server (`extdisco fetch` answers its URLs). `room_markers_public` (`0` or `1`, unset is `0`, since 1.2.22; the user's ruling of 2026-11-18): at 1 a room that is not private gets our XEP-0333 read markers too (`message mark_displayed`); at 0 only a private room does, one whose disco#info lists muc_membersonly and muc_nonanonymous, as Conversations does, and a room at a gateway the account is registered with unless its disco#info says muc_public or muc_semianonymous. `send_chat_markers` `0` sends no marker anywhere whatever this says. Read at each read. `offline` (since 1.1.5) was removed in 1.2.0: the installation-wide offline mode is gone, a written key is kept and does nothing; an account is taken off the network on its own with `account disable` (its push targets disabled on the server first) and brought back with `account enable`. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview. `first_sync_days` (a whole number of days, 1 to 3650; unset, or anything else, is 30; since 1.4.0): how far back a new account's first archive walk reads, and from when each roster contact and each chat our other devices' read points name (XEP-0490) that has no row is asked for its newest page, so the chat list of a fresh install holds every such chat active in that time. The privacy choices `messages_from_strangers`, `calls_from_strangers`, `contacts_first`, `send_chat_markers`, `room_markers_public`, `send_chat_states` and `send_idle` (the last two of them and `contacts_first` the host's, libtacky carrying them) are each account's since 1.4.0 (docs/protocol/sync-0.md section 7.4, libtacky#88): written with `-acc` they are the account's on every one of its devices, carried as libtacky's entries of the sync store's verified tier, which only this device or an own device the user verified can write, so a device trusted blindly never turns one on; another device's change is taken here and told as `<Changed>` with `synced` and `dev`, once. The installation's value is the starting value of an account that has none, and a write without `-acc` (a host of before 1.4.0) sets every account's value too. At the first read of the verified tier after the update the more private of this device's value and the account's wins for each key (each switch off; for `contacts_first` on), so the first device to update does not make its value the account's; until then, and while that read fails, the device keeps its own. The account setting `privacy_local` (`1`, this device alone, never synced) keeps this device's own values: nothing put, nothing taken; back at `0` it takes the account's value of each key the store holds and puts nothing. A device of an older build keeps its installation values; `setting privacy_status` names the devices that follow, so a host can say which device is old. The keys libtacky reads are typed in this module's `settings` (type, default, bounds, scope), which the generated bindings carry as SETTINGS for a host's raw editor; `readonly_raw` marks one such an editor shows but never writes (a destructive or plaintext switch, a path) and `secret` one it shows only as set or not set. The store's own records (chat list state, quiet hours, OMEMO bookkeeping) are not settings and are not listed.",
+      "doc": "Installation-wide settings, a key/value store the host reads and writes, and the installation's answers about certificates that do not verify for the requests of no account (CERTPIN). Keys are free-form. `edit_attention_minutes` (60) and `edit_attention_percent` (30), since 1.4.0: when a peer's correction makes a read message unread again (Message.unread_again), 0 turning each rule off. `attachment_autofetch` and `attachment_autofetch_stickers` (since 1.2.2 each `contacts`, `never` or `anyone`; unset is `contacts`): whether a file or picture a sender shares (`file download -auto`, `http download -auto`), and for the second a sticker (`http download -auto 1 -sticker 1`), is downloaded without a tap. `contacts`, the default of both (the stickers' was `everyone` before 1.2.2): only from mutual contacts since 1.2.5, a contact with a subscription both ways (`both`; to or from was enough before), or the account itself; a room's occupant counts as the contact the room shows behind the nick since 1.3.0-beta6 (the real JID it showed with the message's occupant id, or the occupant now under the nick; never the nick's own words), a room's private message alike, and an occupant whose JID the room hides does not (from 1.2.2 to 1.3.0-beta5 no occupant counted). A sender the user trusts for auto-download (`file trust_sender`, since 1.3.0-beta6) counts as a contact under both policies. A service of the account's own server counts as a contact since 1.2.2: a JID with no localpart and no resource whose domain is the account's or a subdomain of it (pubsub.example.org for example.org: the sticker catalogue's service, and a pack sheet served from there); another server's service does not, nor a user of the account's server who is not a contact. `never`: none. `anyone`: from any sender. WARNING: `anyone` lets any sender, strangers included, make this device fetch a URL of their choosing by itself, which tells that host the user's IP address and that they are online, and fetches content nobody vetted; a host should not offer it to its users. The older value `everyone` is `contacts`, not `anyone`: a store holding it is rewritten as `contacts` when it opens (the installation's settings and an account's copy, logged once at inform), and any other unknown value reads as `contacts` too. `attachment_autofetch_foreign` (the host) and `attachment_autofetch_max` (the size) apply on top of `attachment_autofetch`. `happy_eyeballs` (`0` off, unset or anything else on; since 1.2.0, on by default since 1.3.0, before which only `1` was on): XEP-0495 Happy Eyeballs, each account's SRV dial racing the targets of one SRV priority together (IPv6 first, the families alternating, 250 ms apart) before it tries the next priority, the losing attempts closed once one wins; read at each connect. An account with a proxy never races: it dials the proxy once and the proxy resolves the domain. `iap` (`1` on, unset or anything else off, since 1.2.0): XEP-0509 Initial Authentication Pipelining, a redial's SASL2 authentication sent with the stream open, before the features, where the server advertised a config version on an earlier stream (no server known to the rigs does yet). Since 1.3.0 the version and the server's pre-authentication offer are kept in the account's store, never a credential, so the first dial after a restart pipelines too; dropped when the server reports a changed configuration or the account's server changes. `preserve_history` (`0` or `1`, unset is `1`, since 1.0.0-rc1; on by default since 1.1.3): the master switch of kept history. On, no message is ever deleted: every account keeps the earlier forms of a message a correction or retraction replaces (`message revisions`), a retracted message's downloaded files stay, and `message clear_history` archives rows instead of deleting them. `0`: a correction overwrites and keeps nothing, a retraction leaves only its tombstone and deletes the message's downloaded files, `clear_history` deletes; turning it off PURGES at once, with no undo, everything kept so far: every message's kept revisions (what corrections and retractions replaced), every archived row and the downloaded files only those named, from every account's store (an account not loaded as its client starts), so a host should ask the user to confirm before it writes `0`; set to `1` again, keeping starts from then and nothing purged comes back. A build before 1.1.3 reads an unset key as off and purges the same way when it starts. `xml_console_backlog` (a count; unset or 0 is none, at most 100000): each account's session keeps the last that many elements of its stream in memory, rendered and redacted as the XML console's and 2 MiB of text at most, whether the console is on or not, for `account xml_console` to answer as its `backlog`; applied to every account at once when set, never stored beyond the setting itself and never logged; 0 drops what was kept. `otr_enabled` (`0` or `1`, unset is `1`, since 1.1.0): OTR v3 secret chats (module `otr`); at 0 nothing of them is offered and an OTR message is the foreign-encryption notice. `mtproto_enabled` (`0` or `1`, unset is `1`, since 1.1.3): MTProto secret chats over a gateway (module `mtproto`); at 0 the feature is not advertised, nothing is started or accepted and the gateway's relaying is refused. `software_info_public` (`0` or `1`, unset is `0`, since 1.2.0): at 1 every account's disco#info carries a XEP-0232 software information form (XEP-0128; FORM_TYPE urn:xmpp:dataforms:softwareinfo) naming the software and the library's version as XEP-0092 would, never the OS; public, unlike `software_version_private`'s answer, since anyone may ask a client's disco#info, and hashed into the caps ver, which peers learn from the next presence. `olm_enabled` (`0` or `1`, since 1.2.0; unset is `1` since 1.3.0, `0` in 1.2): Matrix end-to-end encryption through a gateway (module `matrix`); at 0 nothing is advertised or registered and the gateway's iqs are refused; on, an account whose server has no Matrix gateway registers nothing and advertises nothing of Matrix until one is found. `matrix_encrypt_dms` (`0` or `1`, unset is `1`, since 1.2.0): a new Matrix DM we start is created encrypted. `matrix_rtc_private_focus` (`0` or `1`, unset is `0`, since 1.3.0): at `1` a MatrixRTC call's server and its JWT service may be on a private or loopback address (a test rig); at `0` they must be on public addresses. They are dialled over https and wss, except that at `1` (since 1.3.0-beta6) a MUX voice channel's SFU on a private or loopback address may also be dialled over plain ws; a public address is never dialled over http or ws. The setting applies to a MUX voice channel's SFU the same way. `muc_legacy_mentions` (`0` or `1`, unset is `0`, since 1.3.0-rc7; the user's ruling of 2026-11-28, libtacky#55): at `0` a room's message mentions us only when its sender marked it so (a XEP-0372 reference, a XEP-0513 mention) or it replies to a message of ours (Message.mentions_me, unread_mentions, notifications, and what mod_apush pushes for a room on mentions only); at `1` our nick written anywhere in its text counts too, as a whole word and caseless, never inside a link or a code span, and every apush target is enabled again with apushNickMentions `1` so the server reads a body it can read the same way. Read at each message. `retract_hint` (`0` or `1`, unset is `1`, since 1.2.4; an account's own setting, `setting set -acc A`, not the installation's): in a chat on OMEMO 2 a retraction rides inside the encryption, and on, a bare `<retract id/>` stands beside the ciphertext, which the server's archive (ejabberd's mod_mam) deletes the original message by; the server learns which message was retracted. At `0` nothing of the retraction is outside the envelope and the archive keeps the original's ciphertext; a retraction that cannot be sealed (a device on OMEMO 0.3 alone aside, which gets it in the clear as always) is then not sent at all, where on it goes as the bare `<retract/>`. Read at each retraction; not synced between devices. `legacy_file_metadata` (`0` or `1`, since 1.2.1; unset is `0` since 1.2.8, `1` before): at `1` an uploaded file sent under OMEMO 0.3, which has no envelope, carries its XEP-0385 SIMS beside the ciphertext so a 0.3 reader shows it by name and a voice note as one: the file's name, size and media type and a note's length go in the clear, to the peer's server and into both sides' archives (never the thumbnail, the hash or the source, which is the encrypted aesgcm:// body); at `0` or unset nothing of the file stands beside the ciphertext, the body alone, and a 0.3 reader shows a file with no name. OMEMO 2 seals the metadata either way, and the account's own server sees the size and the type but not the name in the upload slot request since 1.3.0-rc6 (a random name keeping the file's extension; before, the file's name too). A file sent through an upload (`message send_file`, `send_album`, a forward of an encrypted file, `retry_upload`, `upload_slot`'s `encrypt` for a host that uploads itself) goes up encrypted (XEP-0454, AES-256-GCM, an aesgcm:// url carrying the key) exactly when its message is end-to-end encrypted (OMEMO); a chat whose message goes in the clear uploads in the clear (https, XEP-0066 OOB and XEP-0447/SIMS beside it), since an aesgcm:// key in a clear message protects nothing and other clients show a link they cannot open. The setting `file_never_plain` (1.2.9 to 1.4.0-rc4: every upload encrypted, in a chat without OMEMO too) is no longer read; a host may keep the key for its own question before a file goes into a chat in the clear. Stickers already on a server (a pack's) are sent by their url and uploaded by nobody. Since 1.2.11 a file for a user or a room behind a gateway the account is registered with, in a chat without OMEMO, goes to the gateway's own upload service when the peer's bare JID lists urn:xmpp:http:upload:0 in its disco#info (a gateway serving its users' uploads advertises it on their and its rooms' JIDs, never on its domain), in the clear over TLS: the gateway is the recipient's side and hands the bytes on to its network, so nothing of the file is stored on the account's server (`file upload` `peer`); a gateway with no such service, or that gives no slot, gets the file through the account's own service (so too a file whose PUT to the gateway failed, tried once more there). An album to such a chat keeps its one-row form, each file asked of the gateway first. `file_direct_fallback` (`0` or `1`, unset is `1`, since 1.2.9): at `1` a file whose upload failed for any reason but the user's cancel (the server's limit, its quota, a refused slot, the network) goes straight to the contact's device where a one-to-one chat allows (a contact, not a gateway's user, with a device online that takes XEP-0234, in an OMEMO chat XEP-0391 too); at `0` the row fails and its `<Status>` says with `direct` whether `message send_direct` can still send it, for the host to ask. A file over the server's known limit, or for a server known to have no upload service, is not tried: it fails or goes direct at once. Before 1.2.9 only that case went direct, whatever was set. `messages_from_strangers` (`0` or `1`, unset is `0`): at 0 a one-to-one stanza (message, sealed or not, file offer, captcha, mediated invite, and a call propose where `calls_from_strangers` is unset) from a stranger is dropped unread and told as message `<Blocked>` with reason `stranger`. Not a stranger, as ejabberd's mod_block_strangers allows: a roster item at subscription to, from or both; a user of a transport (XEP-0100), that is a sender whose domain part is a bare domain JID in the roster at subscription to or both (the account registered with and subscribed to that gateway; a gateway at from or none vouches for nobody, nor since 1.5.0 does a mail gateway, Delta Chat's, whose user anybody in the world is: there a sender is no stranger when the gateway says so on the mail, or by the other rules here, and the first mail of a stranger's is told as a contact request, roster `<Subscribe>` with `preauth` 0 and a notice in the chat, once), whether or not the user is a roster item; a server or component (a JID with no localpart); a room joined or subscribed to; the account's own copies; someone this account has written to in a one-to-one chat (a message of ours in the chat of that bare JID, sent here or by another device of ours and stored from a carbon or the archive), so a stranger's answer to us is kept; someone this account has asked to subscribe to while the request waits (a roster item at subscription none with ask subscribe). The archive catch-up applies the same rule, a page of the archive judged as a whole: a message of ours on the page to the sender counts as one stored, and what the rule dropped earlier in the same catch-up run (500 at most) is stored once a later page of the run brings our message to its sender (since 1.2.0). Only messages of ours in the store count: one `message clear_history` moved away, or one older than anything this device read from the archive, does not, so a device may keep a stranger's answer another device drops. `calls_from_strangers` (`0` or `1`; unset follows `messages_from_strangers`; since 1.2.0): the same rule for a call propose (XEP-0353) alone and, since 1.3.0, an XEP-0482 invite to a direct Jingle session (which rings only when its <jingle jid/> is one of the inviter's own resources, so the session's peer is the account the rule judged), so a host can let strangers write but not ring, or the other way round. At 0 a stranger's propose, a stranger as `messages_from_strangers` has it, is dropped before anything is answered: no `<ringing/>` (which would tell the caller the device is online and its full JID), no `<reject/>`, no calls `<Incoming>`, no call record; it is told as message `<Blocked>` with reason `stranger`. A server or component (a JID with no localpart) is no stranger here either, as mod_block_strangers has it for messages, so whoever runs a domain can ring from its bare domain. Read at each propose. A client in the call tier (storage `call`) applies neither rule: the roster is in the shut store. `offer_timeout` (seconds, 10 to 600; unset or anything else is 60; since 1.2.21): how long an offer waits for the other side to accept, one timeout for both kinds (the user's ruling of 2026-11-18, libtacky #41): a call's ring (XEP-0353 propose; then missed, or unanswered for ours, and a propose older than it in offline storage never rings) and a direct file's offer (XEP-0234; then the sender ends the session `timeout` and sends the file through the server on the same row, and the receiver's offer row ends with `fail_reason` and `p2p_state` `expired`, its transfer failed with error `expired`; the receiver itself gives the offer up half a minute later, should no word come). The transport's own minute after an accept is apart from it. Read at each offer. `room_presence_status` (`0` or `1`, unset is `1`, since 1.3.0): at 1 every room we are in gets our presence's status text and XEP-0319 idle time beside our show (XEP-0045 §7.7), as our contacts do; at 0 a room gets our show alone, no status text and no idle time, which strangers in an open room would otherwise see; a room's own text set with `muc status` still goes to it. The rooms hear the change at once. `profile_styles` (`0` or `1`, unset is `1`, since 1.4.0; the host's Show profile styles switch): at `0` every account leaves alone the decorative PEP of everyone but itself: avatars (XEP-0084, and XEP-0153 vCard photos of contacts, rooms and occupants), XEP-0107 mood, XEP-0108 activity, XEP-0118 tune and the shared items (https://ns.another.im/shared/0: profile style, cover). Their +notify leaves our caps, so the server sends none of them, and nothing of them is asked, kept or told; our own are published and read as ever. Turning it off drops what was kept of others, each told as its module's usual change with nothing (avatar <Update> with an empty hash, mood, activity and tune <Changed> with none, shared <Update> -deleted 1), and each connected account sends its presence once for the new caps; at `1` again the +notify comes back with one presence more and the server's notifications bring the rest. With it off, the server no longer tells this device at once of our own mood, activity, tune or avatar published from another device of ours (it sends our own notifications only to a resource whose caps carry the +notify): ours are read once after each sign-in instead. Nicks (XEP-0172), vCard4 names, geolocation, microblog and everything else are untouched. `ice_relay_only` (`0` or `1`, unset is `0`, since 1.2.13): at `1` no peer learns this device's address. Calls (one-to-one, group-call legs) open their peer connection with the ICE transport policy relay on every media backend (tacky_media_peer_config.relay_only, the host's createPeer relayOnly, the page's <MediaOpen> relay_only), with only the TURN services the account's server lists (XEP-0215; since 1.3.0-rc1 the domain's MUX service's where the server lists none, `extdisco fetch`), and no host or server-reflexive candidate is ever sent (any the backend still reports is dropped); a call where the server lists no TURN service, or none answers with credentials, fails with reason `relay-unavailable` (calls <Failed>) and the peer gets <failed-transport/>, rather than go direct. Since 1.3.5 a MatrixRTC call's and a MUX voice channel's SFU pcs are relay-only too, over the TURN services the SFU lists, and one whose SFU lists none leaves with groupcall <Warning> code `relay-unavailable`. Direct file transfers (XEP-0234) use only relayed transports: the data channel over TURN with the same policy, SOCKS5 with no listener or address of ours offered and only our own server's XEP-0065 proxy dialled or offered (a candidate of the peer's own proxy on another server is not tried), and IBB; with no TURN service a data channel is skipped for the next transport (as the sender) or replaced with IBB (as the receiver), and a file that cannot go so goes by upload. Read at each call and transfer; a host should say the setting needs a TURN service of the account's server (`extdisco fetch` answers its URLs). `room_markers_public` (`0` or `1`, unset is `0`, since 1.2.22; the user's ruling of 2026-11-18): at 1 a room that is not private gets our XEP-0333 read markers too (`message mark_displayed`); at 0 only a private room does, one whose disco#info lists muc_membersonly and muc_nonanonymous, as Conversations does, and a room at a gateway the account is registered with unless its disco#info says muc_public or muc_semianonymous. `send_chat_markers` `0` sends no marker anywhere whatever this says. Read at each read. `offline` (since 1.1.5) was removed in 1.2.0: the installation-wide offline mode is gone, a written key is kept and does nothing; an account is taken off the network on its own with `account disable` (its push targets disabled on the server first) and brought back with `account enable`. `link_previews` (`never`, `sender` or `always`; unset, or any other word, is `sender`; since 1.1.6, module `linkmeta`): XEP-0511 link previews. `never`: none is attached to what we send and none shown (Message.link_metadata absent, a received one not even kept); `sender`: the previews others attached are shown, none is made of ours; `always`: as `sender`, and `message send` attaches a preview of the body's first https link, which this device fetches (the site sees our address, as opening the link would), and `linkmeta preview` answers. A receiver never fetches anything for a preview. `first_sync_days` (a whole number of days, 1 to 3650; unset, or anything else, is 30; since 1.4.0): how far back a new account's first archive walk reads, and from when each roster contact and each chat our other devices' read points name (XEP-0490) that has no row is asked for its newest page, so the chat list of a fresh install holds every such chat active in that time.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/setting.tcl", "tacky/xmpp/modules/certtrust.tcl"],
+      "tcl": ["tacky/xmpp/store/setting.tcl", "tacky/xmpp/client/certificates.tcl"],
+      "notes": "The privacy choices `messages_from_strangers`, `calls_from_strangers`, `contacts_first`, `send_chat_markers`, `room_markers_public`, `send_chat_states` and `send_idle` (the last two of them and `contacts_first` the host's, libtacky carrying them) are each account's since 1.4.0 (docs/protocol/sync-0.md section 7.4, libtacky#88): written with `-acc` they are the account's on every one of its devices, carried as libtacky's entries of the sync store's verified tier, which only this device or an own device the user verified can write, so a device trusted blindly never turns one on; another device's change is taken here and told as `<Changed>` with `synced` and `dev`, once. The installation's value is the starting value of an account that has none, and a write without `-acc` (a host of before 1.4.0) sets every account's value too. At the first read of the verified tier after the update the more private of this device's value and the account's wins for each key (each switch off; for `contacts_first` on), so the first device to update does not make its value the account's; until then, and while that read fails, the device keeps its own. The account setting `privacy_local` (`1`, this device alone, never synced) keeps this device's own values: nothing put, nothing taken; back at `0` it takes the account's value of each key the store holds and puts nothing. A device of an older build keeps its installation values; `setting privacy_status` names the devices that follow, so a host can say which device is old. The keys libtacky reads are typed in this module's `settings` (type, default, bounds, scope), which the generated bindings carry as SETTINGS for a host's raw editor; `readonly_raw` marks one such an editor shows but never writes (a destructive or plaintext switch, a path) and `secret` one it shows only as set or not set. The store's own records (chat list state, quiet hours, OMEMO bookkeeping) are not settings and are not listed.",
       "settings": {
         "attachment_autofetch": {"type": "enum", "default": "contacts", "values": ["contacts", "never", "anyone"], "scope": "installation", "since": "1.2.2", "doc": "Who a file or picture is downloaded from without a tap; `anyone` lets strangers make this device fetch a URL."},
         "attachment_autofetch_foreign": {"type": "bool", "default": "0", "scope": "installation", "since": "1.2.2", "doc": "Auto-download from any host, not only the account's own server."},
@@ -13563,7 +13577,6 @@
         "language": {"type": "string", "default": "", "scope": "installation", "doc": "The stream's xml:lang; unset follows the environment."},
         "legacy_file_metadata": {"type": "bool", "default": "0", "scope": "installation", "since": "1.2.1", "doc": "A file under OMEMO 0.3 carries its name, size and type in the clear."},
         "link_previews": {"type": "enum", "default": "sender", "values": ["never", "sender", "always"], "scope": "installation", "since": "1.1.6", "doc": "XEP-0511 link previews: none, others' only, or ours too."},
-        "matrix_e2e_enabled": {"type": "bool", "default": "1", "scope": "installation", "since": "1.2.0", "doc": "Matrix end-to-end encryption through a gateway."},
         "matrix_encrypt_dms": {"type": "bool", "default": "1", "scope": "installation", "since": "1.2.0", "doc": "A new Matrix DM we start is created encrypted."},
         "matrix_rtc_private_focus": {"type": "bool", "default": "0", "scope": "installation", "since": "1.3.0", "doc": "A MatrixRTC server may be on a private or loopback address (a test rig)."},
         "message_max_kib": {"type": "int", "default": "256", "min": 0, "max": 1024, "scope": "installation", "since": "1.5.0-rc2", "doc": "The largest message read, in KiB; a larger one, or one of more than 8192 elements, is shown as a notice (encryption `unreadable:too-large`). 0 leaves only the stream's own bound of 1 MiB; 1 to 9 count as 10."},
@@ -13574,6 +13587,7 @@
         "notify_grace_ms": {"type": "int", "default": "120000", "min": 0, "max": 86400000, "scope": "installation", "doc": "How long notifications stay quiet after activity on another device, in ms."},
         "offer_timeout": {"type": "int", "default": "60", "min": 10, "max": 600, "scope": "installation", "since": "1.2.21", "doc": "How long a call's ring or a direct file's offer waits, in seconds."},
         "offline": {"type": "bool", "default": "0", "scope": "installation", "since": "1.1.5", "readonly_raw": true, "doc": "Removed in 1.2.0: kept and does nothing."},
+        "olm_enabled": {"type": "bool", "default": "1", "scope": "installation", "since": "1.2.0", "doc": "Olm and Megolm: Matrix end-to-end encryption through a gateway. `matrix_e2e_enabled` until 1.5.0-rc2; that name is still taken."},
         "omemo.blind_trust": {"type": "bool", "default": "1", "scope": "account", "doc": "Trust a contact's new OMEMO devices until one is verified."},
         "omemo.device_label": {"type": "string", "default": "", "scope": "account", "doc": "This device's OMEMO label; unset is the client's name."},
         "openpgp_enabled": {"type": "bool", "default": "0", "scope": "account", "since": "1.5.0", "doc": "OpenPGP for XMPP (module `ox`): off, nothing of it is loaded, published or fetched, and a key this device published is taken off the server."},
@@ -13729,7 +13743,7 @@
     "shared": {
       "doc": "Items shared with contacts (https://ns.another.im/shared/0, docs/protocol/sync-0.md section 5): a host's value under a key -- a profile style, a cover -- in a PEP node per audience (open, presence, roster groups, whitelist), the bytes it names beside it under their SHA-256, as XEP-0084 keeps an avatar. libtacky never reads a value. Since 1.4.0 our own keys starting `saved.` are lazy: their items are read and told as any, their bytes fetched only by `fetch`. Since 1.4.0, with the installation setting `profile_styles` at 0, no contact's items are subscribed to (no +notify of any audience), read, fetched or kept (`refresh` of a contact answers an empty list unasked); turning it off drops them, each told as <Update> -deleted 1. Our own items are read as ever.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/shared.tcl"],
+      "tcl": ["tacky/xmpp/people/shareditems.tcl"],
       "methods": {
         "audience": {
           "kind": "request",
@@ -13895,7 +13909,7 @@
     "spaces": {
       "doc": "XEP-0503 Server-side Spaces, since 1.2.0 (reserved at 0.9.9-alpha6): named groups of rooms kept as pubsub nodes (pubsub#type urn:xmpp:spaces:0) on the account's server's pubsub service (pubsub.<domain>), as communities. A space's JID is SERVICE/NODE, the service's JID with the node as its resource; the methods take the node's xmpp: URI (xmpp:service?;node=NODE) too. Since 1.3.0 the account's spaces are kept up to date by their nodes' notifications, other services' spaces are browsed, and a room's claimed space is checked against the space's items (ChatEntry.space_verified). A refusal is the service's, in words; nothing is advertised.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/spaces.tcl"],
+      "tcl": ["tacky/xmpp/rooms/spaces.tcl"],
       "methods": {
         "add_room": {
           "kind": "request",
@@ -14003,7 +14017,7 @@
     "status": {
       "doc": "One status per person, readable by every XMPP client: set as our XEP-0107 mood (<undefined/> with the text) that every device of ours mirrors into its presence <status/> (Gajim, Conversations, Monal, Movim and converse.js read only that), and read as a contact's mood, else activity, else the presence status of the device they used last that has one.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/status.tcl"],
+      "tcl": ["tacky/xmpp/people/status.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -14056,7 +14070,7 @@
     "stickers": {
       "doc": "XEP-0449 Stickers (0.2.0) over XEP-0447 Stateless File Sharing: the account's sticker packs, kept in its store and on its own PEP node urn:xmpp:stickers:0 so its other devices have them (read at every sign-in and followed by its events; since 1.2.0 through an explicit subscription to that node, see Disco), imported from another's node or an https document, made from images at https URLs or files on the host (add, create_pack), and sent as a message whose XEP-0447 share has a <sticker/> beside it. Disco: urn:xmpp:stickers:0; since 1.2.0 no longer its +notify, which had every contact's packs pushed at every sign-in (84 KB on one account) though none was read. The account's own devices still follow each other live: each session subscribes to the account's own node after <Ready> (on a server that refuses PEP subscriptions another device's change comes at the next sign-in). A contact's pack is fetched on demand, when fetch_pack asks for it; contacts' nodes are never subscribed to. A received sticker is a Message with `sticker` 1 and, since 1.0.8, `sticker_pack_uri`, which fetch_pack previews and import_pack takes. Public packs (since 1.0.8) are a catalogue: the items of node urn:xmpp:stickers:0 on the server's pubsub service (pubsub.<domain>, access_model open), which catalogue lists; an admin publishes one with `tackyd stickers publish -acc JID -password PASSWORD -dir DIR -name NAME [-summary TEXT] [-jid pubsub.<domain>]`, which uploads DIR's images through that account's upload service, makes the node when it is not there and prints the pack's URI. Reserved at 0.9.9-alpha6; implemented since 1.0.6.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/stickers.tcl"],
+      "tcl": ["tacky/xmpp/files/stickers.tcl"],
       "methods": {
         "add": {
           "kind": "request",
@@ -14200,7 +14214,7 @@
     "storage": {
       "doc": "The encrypted store: lock screen, unlock, encryption on and off, PIN and device keys, backups.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/storage.tcl"],
+      "tcl": ["tacky/xmpp/store/storage.tcl"],
       "methods": {
         "cancel_pending": {
           "kind": "request",
@@ -14276,7 +14290,7 @@
           "doc": "Restore a backup onto a fresh install (no accounts, not encrypted). The restored store is encrypted under `passphrase`, whether the file was sealed or plain. A restored install is a new device: messages, roster, bookmarks, settings and the trust in contacts' keys are back; the user-agent id, the FAST and OAuth tokens, the account's own OMEMO, Matrix and OpenPGP keys and sessions, secret chats, push registrations (the host calls `push enable` again) and the caches are not. The enabled accounts connect at once, the way they did: through their `proxy`, `tor` or `i2p` and with their `sasl2` (since 1.5.0; a backup written before says nothing of them, and its accounts connect directly). To ask the user or set a route first, restore with `enable` 0. A proxy's password is only in a sealed backup with passwords.",
           "since": "0.18.0-alpha1",
           "args": {
-            "enable": {"type": "bool", "required": false, "doc": "Since 1.5.0. Connect the accounts the backup had enabled; default 1. 0 restores every account disabled, and none connects before `account enable`; the reply's `enabled` names those the backup had enabled, and nothing else does, so keep it until they are enabled."},
+            "enable": {"type": "bool", "required": false, "doc": "Since 1.5.0. Connect the accounts the backup had enabled; default 1. 0 restores every account disabled, and none connects or makes an HTTP request before `account enable`; the reply's `enabled` names those the backup had enabled, and nothing else does, so keep it until they are enabled."},
             "passphrase": {"type": "string", "required": true, "doc": "The backup's passphrase, which also encrypts the install; for a plain file, the new install's own."},
             "path": {"type": "string", "required": true, "doc": "The backup file."},
             "pin": {"type": "string", "required": false, "doc": "A PIN slot to add."}
@@ -14491,7 +14505,7 @@
     "sync": {
       "doc": "The account's sync store (https://ns.another.im/sync/0, docs/protocol/sync-0.md): a host's key/value entries for the account's own devices -- drafts, pinned messages, workspaces, preferences -- sealed to them and signed by the writing device (sealed-1), merged per key (last writer wins on a hybrid clock, tombstones), read by pages. libtacky never reads a value. Without an OMEMO identity the store stays on this device.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/sync.tcl"],
+      "tcl": ["tacky/xmpp/devices/sync.tcl"],
       "methods": {
         "delete": {
           "kind": "request",
@@ -14500,7 +14514,9 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
-            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.1), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."}
+            "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.1), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
+            "seen": {"type": "timestamp_us", "doc": "Since 1.5-rc3. The `ts` of the entry this write was made from, 0 where there was none. Where the store holds a newer one, a deleted one too, nothing is written and the answer is that entry, `written` false: merge, and write again with its `ts`. It judges by what this device holds; two devices writing at one moment are settled by the newest stamp, as ever. Left out: written whatever is there."},
+            "seen_dev": {"type": "int", "doc": "Since 1.5-rc3, beside `seen`: the `dev` of that entry. Two devices can give two entries one `ts`; with this, another device's entry of the same `ts` is not the one seen, and nothing is written over it. Left out: `ts` alone is compared."}
           },
           "reply": "SyncEntry"
         },
@@ -14537,6 +14553,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "key": {"type": "string", "required": true, "doc": "The key: UTF-8, 1 to 1024 bytes, no control characters ({TACKY SYNC BAD_KEY})."},
             "ns": {"type": "string", "required": true, "doc": "The entry's namespace: `shared` for the well-known keys every host of the user reads (docs/protocol/sync-0.md section 7.1), or the host's own name, `[a-z0-9][a-z0-9.-]{0,63}` (a reverse-DNS name is a good choice). `tacky` is libtacky's and refused (errorcode {TACKY SYNC BAD_NS})."},
+            "seen": {"type": "timestamp_us", "doc": "Since 1.5-rc3. The `ts` of the entry this write was made from, 0 where there was none. Where the store holds a newer one, a deleted one too, nothing is written and the answer is that entry, `written` false: merge, and write again with its `ts`. It judges by what this device holds; two devices writing at one moment are settled by the newest stamp, as ever. Left out: written whatever is there."},
+            "seen_dev": {"type": "int", "doc": "Since 1.5-rc3, beside `seen`: the `dev` of that entry. Two devices can give two entries one `ts`; with this, another device's entry of the same `ts` is not the one seen, and nothing is written over it. Left out: `ts` alone is compared."},
             "value": {"type": "string", "required": true, "doc": "UTF-8 text the host defines (JSON, say), at most 16384 bytes, only characters XML 1.0 allows ({TACKY SYNC BAD_VALUE})."}
           },
           "reply": "SyncEntry"
@@ -14585,7 +14603,7 @@
     "transfer": {
       "doc": "The backend's HTTP transfer object; hosts answer its `file <Transfer>` through `file transfer_progress/transfer_done`.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/transfer.tcl"],
+      "tcl": ["tacky/xmpp/client/httptransfer.tcl"],
       "methods": {
         "done": {
           "kind": "notify",
@@ -14635,7 +14653,7 @@
     "tune": {
       "doc": "XEP-0118 User Tune over PEP: what we and our contacts are listening to. Nothing is published unless the host calls `set` (from its player); receiving is on unless the account setting `tune_notify` is 0 or (since 1.4.0) the installation setting `profile_styles` is 0.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/tune.tcl", "tacky/xmpp/modules/pepstatus.tcl"],
+      "tcl": ["tacky/xmpp/people/tune.tcl", "tacky/xmpp/people/pepstatus.tcl"],
       "methods": {
         "clear": {
           "kind": "request",
@@ -14706,7 +14724,7 @@
     "vcard": {
       "doc": "Profiles: XEP-0292 vCard4 over PEP and XEP-0054 vcard-temp as one profile; our name and photo in vcard-temp; other people's cards.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/vcard.tcl"],
+      "tcl": ["tacky/xmpp/people/vcard.tcl"],
       "methods": {
         "clear_name": {
           "kind": "request",
@@ -14889,7 +14907,7 @@
     "verify": {
       "doc": "Since 1.4.0. Interactive verification of another device of the account (https://ns.another.im/verify/0, docs/protocol/verify-0.md): both devices show eight emoji derived from both identity keys (as each pinned them) and two nonces, committed before they are revealed, and each user says whether they match; a device marks the other verified only when both users confirmed. Or one device scans the other's code (`uri`), which verifies both at once when the code's secret comes back as a MAC. Every message is an iq between two full JIDs of the account, sealed (https://ns.another.im/sealed/1) to the other device's seal key and signed by the sender's OMEMO identity. A device that cannot speak this (no seal key, or a resource without the feature) gets a `manual` session: the fingerprints and the scan, one way. At most four sessions at once, ten minutes each; six requests an hour from one device. `undecided` and <Undecided> are the reminder: the own devices the user never decided about or whose key changed, announced when they come online. The only way the host makes an own device trusted: `omemo trust` and `accept_identity` refuse one (OWN_VERIFY).",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/verify.tcl"],
+      "tcl": ["tacky/xmpp/devices/verify.tcl"],
       "methods": {
         "cancel": {
           "kind": "request",
@@ -14995,7 +15013,7 @@
     "video": {
       "doc": "Cameras for video calls, process-wide.",
       "scope": "process",
-      "tcl": ["tacky/xmpp/modules/video.tcl"],
+      "tcl": ["tacky/xmpp/calls/video.tcl"],
       "methods": {
         "enumerate_cameras": {
           "kind": "request",
@@ -15034,7 +15052,7 @@
     "webxdc": {
       "doc": "XEP-0491 WebXDC apps in a chat, since 1.2.0 (reserved at 0.9.9-alpha6, a skeleton in 1.1.6). An app is a .xdc file share whose message carries a <thread/>: that thread is the instance's app_id. A received app is an ordinary Message whose `media` names `webxdc` (beside `file`) and whose `thread` is the app_id. Its state updates are XEP-0491 messages of the thread (<x xmlns='urn:xmpp:webxdc:0'/>: document, summary, the XEP-0335 JSON payload, the info as the body), never chat rows: each is filed in the webxdc_update table, numbered per instance in arrival order, deduplicated on its message id and sender, and told as <Update>; `message clear_history` clears them with the chat. Realtime data (XEP-0491 section 8) is told live as <Realtime> and never stored; since 1.4.0 it is sent in Cheogram's form (<x><data/></x> in a chat message) and read in both that and the XEP's. Since 1.4.0 `describe` and `file` read an instance's .xdc for the host to run it (bounded, in memory; selfAddr and selfName as Cheogram gives them) and `inspect` reads one in no chat. Since 1.3.0, in a chat (or a room) whose OMEMO is on, updates and realtime data go inside an OMEMO 2 envelope (XEP-0420) to its :2 devices and ours, nothing of the app beside the ciphertext, and are read back after decryption; a chat none of whose devices reads OMEMO 2 (0.3 alone) refuses them (error code WEBXDC ENCRYPTED) rather than go in the clear, as they are refused (with that module's error) in an OTR or MTProto secret chat or an encrypted Matrix chat. Since 1.4.0 an update or realtime data arriving in the clear is taken only where ours would go in the clear (OMEMO off for the chat, or a contact with no OMEMO at all): elsewhere it is dropped, never filed or told. Missing: the host renders and sandboxes the app.",
       "scope": "account",
-      "tcl": ["tacky/xmpp/modules/webxdc.tcl"],
+      "tcl": ["tacky/xmpp/messages/webxdc.tcl"],
       "methods": {
         "describe": {
           "kind": "request",

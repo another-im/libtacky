@@ -1,5 +1,5 @@
 # Resumable downloads: `http download -keep_partial 1 -resume 1`
-# (tacky/xmpp/modules/http.tcl) and file.tcl's own .part kept and continued,
+# (tacky/xmpp/client/http.tcl) and file.tcl's own .part kept and continued,
 # over tacky/http's Range and If-Range (spec `offset`, `if_range`). Against
 # an in-process HTTP server on 127.0.0.1 that answers ranges as a file
 # server does (a 206 from the asked offset when If-Range still names the
@@ -656,7 +656,7 @@ test file-download-a-416-is-held-to-the-cap {a .part another fetch of the url le
         set ch [open $full.part wb]
         puts -nonewline $ch [string range $::FILE 0 $::CUT-1]
         close $ch
-        array set [$::_client file info vars Partials] [list $full.part \
+        array set [$::_client.file.downloads info vars Partials] [list $full.part \
             [dict create size $::CUT validator {"v1"} fetchurl $u at [clock milliseconds]]]
         set id [$::_client file NewTransfer download $u "" 50000]
         $::_client file SetTransfer $id tmpfile $full.part
@@ -682,5 +682,102 @@ test file-download-the-size-cap-keeps-no-part {an automatic fetch stopped by its
         srv_stop $srv
         list [fu_last] [file exists $full.part]
     } -result {{idle {} 0 0} 0}
+
+# --- the .part's other ends (the branches of the coverage of 2026-12-25) ----
+
+# A download of NAME stopped by a cancel once COUNT bytes are in its .part,
+# -> its url. The .part is left as file.tcl keeps it.
+proc cut_download {name count} {
+    set u [url $name]
+    set part [$::_client file AttachPath $u].part
+    $::_client file download -url $u
+    until {[file exists $part] && [file size $part] >= $count}
+    $::_client file cancel -url $u
+    return $u
+}
+proc whole_download {u} {
+    set ::_done NONE
+    $::_client file download -url $u -command {apply {{p} {set ::_done $p}}} \
+        -onerror {apply {{e} {set ::_done error:$e}}}
+    until {$::_done ne "NONE"} 10000
+    return $::_done
+}
+# What the server was asked: each request's Range offset.
+proc asked {} { lmap r $::_seen { lindex $r 1 } }
+
+test file-download-a-416-of-the-kept-length-is-the-file {a .part that is the whole file already, the connection cut after its last byte: the server's 416 naming that length ends the download done, nothing fetched again} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set srv [srv_start]
+        rs_file g1 $::FILE {"v1"} "" [list [list cut $::CUT] [list 416 $::CUT]]
+        set u [cut_download g1 $::CUT]
+        set path [whole_download $u]
+        srv_stop $srv
+        list [asked] [lindex [fu_last] 0] [expr {[slurp $path] eq [string range $::FILE 0 $::CUT-1]}] \
+            [file exists $path.part]
+    } -result {{{} 70000} done 1 0}
+
+test file-download-a-416-of-another-length-starts-again {a 416 naming another length than the .part's: the download starts again from the first byte, once} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set srv [srv_start]
+        rs_file g2 $::FILE {"v1"} "" [list [list cut $::CUT] {416 5}]
+        set u [cut_download g2 $::CUT]
+        set path [whole_download $u]
+        srv_stop $srv
+        list [asked] [lindex [fu_last] 0] [expr {[slurp $path] eq $::FILE}] [file exists $path.part]
+    } -result {{{} 70000 {}} done 1 0}
+
+test file-download-a-503-keeps-the-part-it-resumes {a resume answered 503 is asked again after the answer's Retry-After, from the same offset, its .part as it was} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set srv [srv_start]
+        rs_file g3 $::FILE {"v1"} "" [list [list cut $::CUT] 503]
+        set u [cut_download g3 $::CUT]
+        set path [whole_download $u]
+        srv_stop $srv
+        list [asked] [lindex [fu_last] 0] [expr {[slurp $path] eq $::FILE}]
+    } -result {{{} 70000 70000} done 1}
+
+test file-download-stopped-twice-goes-on-from-the-second-stop {a resume stopped short itself keeps what it added: the third download goes on from there} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set srv [srv_start]
+        rs_file g4 $::FILE {"v1"} "" [list [list cut $::CUT] {cut 30000}]
+        cut_download g4 $::CUT
+        set u [cut_download g4 [expr {$::CUT + 30000}]]
+        set path [whole_download $u]
+        srv_stop $srv
+        list [asked] [lindex [fu_last] 0] [expr {[slurp $path] eq $::FILE}]
+    } -result {{{} 70000 100000} done 1}
+
+test file-download-a-resume-the-network-refuses-keeps-the-part {a resume that never got an answer leaves the .part it came with, and the next one goes on from it} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set srv [srv_start]
+        rs_file g5 $::FILE {"v1"} "" [list [list cut $::CUT]]
+        set u [cut_download g5 $::CUT]
+        srv_stop $srv
+        set refused [string match error:* [whole_download $u]]
+        set kept [file size [$::_client file AttachPath $u].part]
+        set srv [socket -server srv_accept -myaddr 127.0.0.1 $::_port]
+        set path [whole_download $u]
+        srv_stop $srv
+        list $refused $kept [asked] [lindex [fu_last] 0] [expr {[slurp $path] eq $::FILE}]
+    } -result {1 70000 {{} 70000} done 1}
+
+test file-download-keeps-so-many-parts {past PARTIALS_MAX kept .part files the oldest is deleted, and its download starts from the first byte} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set srv [srv_start]
+        set saved $::tacky_file::PARTIALS_MAX
+        set ::tacky_file::PARTIALS_MAX 2
+        set parts {}
+        try {
+            foreach n {h1 h2 h3} {
+                rs_file $n $::FILE {"v1"} "" [list [list cut $::CUT]]
+                lappend parts [$::_client file AttachPath [cut_download $n $::CUT]].part
+                pump 5
+            }
+            set there [lmap p $parts { file exists $p }]
+            set ok [lmap n {h1 h3} { expr {[slurp [whole_download [url $n]]] eq $::FILE} }]
+        } finally { set ::tacky_file::PARTIALS_MAX $saved }
+        srv_stop $srv
+        list $there $ok [lrange [asked] 3 end]
+    } -result {{0 1 1} {1 1} {{} 70000}}
 
 cleanupTests

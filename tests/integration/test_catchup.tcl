@@ -315,7 +315,7 @@ namespace eval ::test::catchup_int {
     # until 2026-10-26 the query waited with it while the initial presence
     # went out at the bind -- Prosody then handed the session its offline
     # store live, ahead of the walk. The query now goes at the <Ready>,
-    # ahead of the presence (message.tcl FirstWalk): every missed message
+    # ahead of the presence (accountwalk.tcl FirstWalk): every missed message
     # is the walk's, none comes live as a <New>.
     test catchup-int-fresh-account-walk-before-presence \
         {a fresh account whose first walk waits for the bookmarks still asks the archive before its initial presence: the offline backlog comes by the walk, none of it live} \
@@ -412,7 +412,7 @@ namespace eval ::test::catchup_int {
     # duplicates first: 6 or 7 pages, not the page bound this case is
     # about (run alone it passed). The setup's stream drops seconds after
     # its walk stored the anchor, well within the margin, so the re-read
-    # stays even with the moment the drop stores (ReorderSettled, since
+    # stays even with the moment the drop stores (reorderSettled, since
     # 1.3.0). The margin is off here; its re-read and its skip are the
     # unit suite's (test_message.tcl, the reorder cursor cases).
     test catchup-int-backlog-in-big-pages \

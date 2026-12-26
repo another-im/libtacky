@@ -12,8 +12,8 @@
 | **Namespace** | `https://ns.another.im/pins/0` (PEP node and payload) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
 | **Since** | v0.9.9-alpha6 (as `urn:libtacky:pins:0`); `https://ns.another.im/pins/0` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7); sealed since v1.0.0-alpha5; stamp order since 1.1.0-beta1; `<also/>` since 1.3.0 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (`pin_message`, `unpin_message`, `pinned_messages`, `RowIds`, `PinTs`, `PublishPins`, `ApplyPinsItem`, `OnInserted`, `FetchUnresolved`) |
-| **Disco feature** | `https://ns.another.im/pins/0+notify` (`chatsync.tcl:constructor`) |
+| **Code** | Until 1.3.0: `tacky/xmpp/notify/mute.tcl` (`pin_message`, `unpin_message`, `pinned_messages`, `RowIds`, `PinTs`, `PublishPins`, `ApplyPinsItem`, `OnInserted`, `FetchUnresolved`) |
+| **Disco feature** | `https://ns.another.im/pins/0+notify` (`mute.tcl:constructor`) |
 | **Depends on** | XEP-0163, XEP-0223, XEP-0359 (message ids), [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -111,7 +111,7 @@ under the pinned id (`FetchAround`). Held while the chat syncs and asked
 once it settles, once per pin a session and at most 64 a session
 (`FetchUnresolved`); a room we are neither in nor have bookmarked is not
 asked. What comes is stored as a fetched island when it carries the id
-(`message StoreFetched`). A purge or delete empties
+(`message pages storeFetched`). A purge or delete empties
 the list while no stamp is kept here, and, like a list in clear, never on a
 device with an OMEMO identity.
 

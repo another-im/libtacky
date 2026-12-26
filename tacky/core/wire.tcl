@@ -290,7 +290,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         matrix_member {verified bool devices {list matrix_device}}
         matrix_sas  {emoji {list {dict {}}} decimal {list int}}
         avatar_meta {bytes int width int height int}
-        sync_entry  {exists bool deleted bool ts int dev int}
+        sync_entry  {exists bool deleted bool ts int dev int written bool}
         sync_page   {entries {list sync_entry} more bool}
         sync_status {entries int bytes int max_entries int max_bytes int pending int}
         shared_blob {bytes int cached bool}
@@ -762,7 +762,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         chatlist/<Item>         {dict {item chat_entry}}
         notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool edited bool file_duration int}}
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
-        notify/<Sealed>         {dict {chat string nick string name string kind string encrypted bool timestamp int silent bool mention bool quiet bool file_duration int}}
+        notify/<Sealed>         {dict {chat string nick string name string kind string encrypted bool timestamp int silent bool mention bool quiet bool file_duration int again bool more int}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
         push/<Refused>          {dict {public bool definitive bool retry int}}
         push/<Accepted>         {dict {public bool}}

@@ -175,7 +175,7 @@ test selfchat-single-device-is-sealed {a note to oneself from an account with no
         # A fresh identity is made once our own lists have answered
         # (omemo.tcl AwaitOwnListsForNewDevice): no node for either here.
         foreach p $::xmpp::client::omemo::PROFILES {
-            $::_client omemo OnOwnListForNewDevice user@example.com $p {} 1
+            $::_client.omemo.listing OnOwnListForNewDevice user@example.com $p {} 1
         }
         set mine [$::_client omemo device_id]
         foreach p $::xmpp::client::omemo::PROFILES {
@@ -202,7 +202,7 @@ test selfchat-unsealable-send-fails-never-clear {a chat switched on whose peer h
         # A fresh identity is made once our own lists have answered
         # (omemo.tcl AwaitOwnListsForNewDevice): no node for either here.
         foreach p $::xmpp::client::omemo::PROFILES {
-            $::_client omemo OnOwnListForNewDevice user@example.com $p {} 1
+            $::_client.omemo.listing OnOwnListForNewDevice user@example.com $p {} 1
         }
         set mine [$::_client omemo device_id]
         foreach p $::xmpp::client::omemo::PROFILES {

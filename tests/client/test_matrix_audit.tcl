@@ -1,4 +1,4 @@
-# tacky_matrix (tacky/xmpp/modules/matrix.tcl): the findings of the Matrix
+# tacky_matrix (tacky/xmpp/encryption/olm/matrix.tcl): the findings of the Matrix
 # audit of 2026-11-02 (AUDIT-B, the device side), one test or more each, on
 # the fixture of matrix_fixture.tcl (juliet's devices c and e, the fake
 # gateway mx.example, the scripted Matrix user @bob:matrix.org).
@@ -84,6 +84,42 @@ test matrix-audit-b1-a-master-key-missing-then-another-does-not-pass-for-the-ver
             [::mxg::trustOf c $::mxg::BOB BOBEVILXXX] [::mxg::trustOf c $::mxg::BOB BOBPHONEAA] \
             [lmap e [::mxg::events matrix <KeyChanged>] { list [dict get $e -mxid] [dict get $e -device] }]
     } -result [list 1 verified 1 1 verified 0 1 unverified unverified [list [list @bob:matrix.org {}]]]
+
+test matrix-audit-b1-a-self-signing-key-counts-by-the-master-keys-signature \
+    {bob verified; an answer with his own master key beside a self-signing key it did not sign, and a device under that one: he stays verified, the device is not; with his own self-signing key again a device under it is (B1)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set xs1 [::mxg::xsignFor]
+        set real [dict get $::mxg::Xsign $::mxg::BOB]
+        c message send -chat $::mxg::BOBJID -body "hi"
+        ::mxg::pump
+        c matrix Put xsign_verified/$::mxg::BOB [dict create master [::mxg::masterOf $xs1] signed "" ts [clock microseconds]]
+        ::mxg::query c [list $::mxg::BOB]
+        set xs2 [::mxg::xsignFor]
+        dict set ::mxg::Xsign $::mxg::BOB master [dict get $real master]
+        ::mxg::newDevice $::mxg::BOB BOBOTHERXX $xs2
+        ::mxg::query c [list $::mxg::BOB]
+        set out [list [dict get [c matrix Get user/$::mxg::BOB] verified] [::mxg::trustOf c $::mxg::BOB BOBOTHERXX]]
+        dict set ::mxg::Xsign $::mxg::BOB $real
+        ::mxg::newDevice $::mxg::BOB BOBTABLETX $xs1
+        ::mxg::query c [list $::mxg::BOB]
+        lappend out [::mxg::trustOf c $::mxg::BOB BOBOTHERXX] [::mxg::trustOf c $::mxg::BOB BOBTABLETX]
+    } -result {1 unverified unverified verified}
+
+test matrix-audit-b1-a-blocked-device-of-a-verified-user-stays-blocked \
+    {bob's phone, signed by his self-signing key, blocked by the user, then bob verified and his keys read again: the phone stays blocked, his other device signed as it is is verified (B1)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set xs [::mxg::xsignFor]
+        c message send -chat $::mxg::BOBJID -body "hi"
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust blocked
+        c matrix Put xsign_verified/$::mxg::BOB [dict create master [::mxg::masterOf $xs] signed "" ts [clock microseconds]]
+        ::mxg::newDevice $::mxg::BOB BOBTABLETX $xs
+        ::mxg::query c [list $::mxg::BOB]
+        list [dict get [c matrix Get user/$::mxg::BOB] verified] [dict get [c matrix Get device/$::mxg::BOB/BOBPHONEAA] signed_by_ssk] \
+            [::mxg::trustOf c $::mxg::BOB BOBPHONEAA] [::mxg::trustOf c $::mxg::BOB BOBTABLETX]
+    } -result {1 1 blocked verified}
 
 test matrix-audit-b1-own-user-a-gateway-master-key-gives-no-verified-own-device \
     {our own user: an answer with no master key, then one with a master key of the gateway's making and a device X signed under it: X is not verified, and X's m.room_key_request is answered m.room_key.withheld m.unauthorised, never with the key (B1)} \
@@ -314,7 +350,7 @@ test matrix-audit-b8-the-gateway-is-our-servers-and-a-room-info-cannot-move-a-ro
         set ri [j room-info -ns $::mxg::NS -id $room -version 9 -direct 1 -encryption m.megolm.v1.aes-sha2 {
             j member -id @mallory:matrix.org -membership join
         }]
-        set taken [c matrix TakeRoomInfo carol%matrix.org@mx.example $ri]
+        set taken [c matrixgateway TakeRoomInfo carol%matrix.org@mx.example $ri]
         list [c matrix A gw] [llength [lsearch -all -index 1 $::mxg::Others evil.example]] \
             $taken [dict get [c matrix Get room/$room] jid] [lsort [dict keys [dict get [c matrix Get room/$room] members]]]
     } -result {mx.example 0 {} bob%matrix.org@mx.example {@bob:matrix.org @juliet:capulet.lit}}
@@ -363,7 +399,7 @@ test matrix-audit-h3-a-roster-transport-never-comes-before-the-servers-gateway \
         ::mxg::h3::evilTransport
         try {
             ::mxg::up c
-            list [c matrix A gw] $::mxg::h3::Evil [c matrix HasGateway]
+            list [c matrix A gw] $::mxg::h3::Evil [c matrixgateway HasGateway]
         } finally { ::mxg::h3::restore }
     } -result {mx.example {} 1}
 
@@ -391,10 +427,10 @@ test matrix-audit-h3-the-accounts-gateway-is-pinned \
     {mx.example the account's gateway, its server later lists another Matrix gateway: the account stays with mx.example (nothing sent to the other)} \
     {*}$::mxg::common -body {
         ::mxg::up c
-        c matrix OnServices -services [list [dict create jid mx2.example identities [list [dict create category gateway type matrix]] \
+        c matrixgateway OnServices -services [list [dict create jid mx2.example identities [list [dict create category gateway type matrix]] \
             features [list $::mxg::NS]]]
         ::mxg::pump
-        list [c matrix A gw] [c matrix OwnGateway] [llength [lsearch -all -index 1 $::mxg::Others mx2.example]]
+        list [c matrix A gw] [c matrixgateway OwnGateway] [llength [lsearch -all -index 1 $::mxg::Others mx2.example]]
     } -result {mx.example mx.example 0}
 
 # ---- B5: a room's members while it is active -----------------------------------
@@ -635,18 +671,20 @@ test matrix-audit-b14-an-olm-message-waiting-for-its-senders-keys-survives-a-res
         ::mxg::pump
         set sid [::tacky::olm group id $g]
         set waiting [llength [c matrix Keys inbox/*]]
+        c matrixgateway destroy
         c matrix destroy
         set ::mxg::Silent {}
         tacky_matrix c.matrix2 -client c
+        tacky_matrixgateway c.gateway2 -client c -matrix c.matrix2
         c.matrix2 Work
         ::mxg::pump
         list $waiting [llength [c.matrix2 Keys inbox/*]] [c.matrix2 Has megolm_in/$room/$sid]
-    } -cleanup [concat {catch {c.matrix2 destroy};} [dict get $::mxg::common -cleanup]] \
+    } -cleanup [concat {catch {c.gateway2 destroy}; catch {c.matrix2 destroy};} [dict get $::mxg::common -cleanup]] \
     -result {1 0 1}
 
 # ---- B17, B21: verification requests ------------------------------------------------
 
-proc ::mxg::sasCount {cl} { dict size [set [lindex [$cl.matrix info vars Sas] 0]] }
+proc ::mxg::sasCount {cl} { dict size [set [lindex [$cl.matrix.verification info vars Sas] 0]] }
 
 test matrix-audit-b17-verification-requests-are-bounded-and-ended-ones-forgotten \
     {a hundred requests from a stranger sharing no room keep nothing; ten from bob keep three; another user's request under one of bob's txns does not replace it; an ended one goes after SAS_KEEP_MS (B17, B21)} \
@@ -683,6 +721,35 @@ test matrix-audit-b17-verification-requests-are-bounded-and-ended-ones-forgotten
         }
         lappend out [::mxg::sasCount c]
     } -result {0 3 3 @bob:matrix.org 2}
+
+test matrix-audit-b17-the-open-verifications-of-all-are-bounded-and-each-is-its-users \
+    {with room for two, bob's third request is not taken though he may have three; a cancel from carol under the transaction of one of bob's ends nothing, bob's own ends it (B17, B21)} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        proc verif {what from txn args} {
+            ::mxg::toDevice [::mxg::devOf c] m.key.verification.$what $from [::mxg::M jobj \
+                transaction_id [::mxg::M jstr $txn] {*}$args]
+            ::mxg::pump
+        }
+        c matrix Put room/!carol:matrix.org [dict create jid carol%matrix.org@mx.example direct 1 encrypted 0 members \
+            [dict create $::mxg::ME join @carol:matrix.org join]]
+        set max $::tacky::xmpp::client::matrix::SAS_OPEN_MAX
+        set ::tacky::xmpp::client::matrix::SAS_OPEN_MAX 2
+        try {
+            foreach txn {B0 B1 B2} {
+                verif request $::mxg::BOB $txn from_device [::mxg::M jstr DEVX] methods [::mxg::M jarr [::mxg::M jstr m.sas.v1]] \
+                    timestamp [::mxg::M jint [clock milliseconds]]
+            }
+        } finally { set ::tacky::xmpp::client::matrix::SAS_OPEN_MAX $max }
+        set out [list [::mxg::sasCount c]]
+        foreach from [list @carol:matrix.org $::mxg::BOB] {
+            verif cancel $from B0 code [::mxg::M jstr m.user] reason [::mxg::M jstr no]
+            set key [c.matrix.verification SasFind $::mxg::BOB B0]
+            set v [lindex [c.matrix.verification info vars Sas] 0]
+            lappend out [dict get [set $v] $key s stage]
+        }
+        set out
+    } -cleanup [concat {catch {rename verif {}};} [dict getdef $::mxg::common -cleanup {}]] -result {2 requested cancelled}
 
 # ---- Low: B20, B24 ---------------------------------------------------------------
 

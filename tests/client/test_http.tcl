@@ -1,4 +1,4 @@
-# The wire's HTTP verbs (tacky/xmpp/modules/http.tcl): `http
+# The wire's HTTP verbs (tacky/xmpp/client/http.tcl): `http
 # upload`, `http download`, `http request` and `http cancel` with the
 # `http <Progress>` event, over the builtin transfer backend -- the verbs
 # every host but the browser tab makes its HTTP with. Against an in-process
@@ -427,7 +427,7 @@ test http-refuses-plain-http-off-this-machine {https anywhere, plain http only t
         pump 100
         srv_stop $srv
         set out
-    } -result {{http download: plain http only to this machine: http://example.com/x} {http download: only https URLs: ftp://example.com/x} {http download: plain http only to this machine: http://127.0.0.1.example.org/x} {http download: plain http only to this machine: http://user@evil.example/x} {} {} {} {} {http request: no such account: nobody@example.com} {http upload: same is already running}}
+    } -result {{http download: plain http only to this machine: http://example.com/x} {http download: only https URLs: ftp://example.com/x} {http download: plain http only to this machine: http://127.0.0.1.example.org/x} {http download: plain http only to this machine: http://user@evil.example/x} {} {} {} {} {no such account: nobody@example.com} {http upload: same is already running}}
 
 test http-origins-compare-scheme-host-and-port {an upload's redirect rule: the same scheme, host and default-filled port} -body {
     list [tacky_http_same_origin https://a.example/x https://A.example:443/y] \
@@ -568,6 +568,7 @@ test http-download-auto-keeps-to-the-accounts-domain {-auto 1 fetches only withi
 test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreign 1 lets an automatic fetch reach any host of the public internet, for a sender the policy admits: plain http and this machine stay out of reach (the final audit of 2026-10-27, M5)} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set srv [srv_start]
         set cb {apply {{r} {}}}
@@ -591,6 +592,7 @@ test http-download-auto-follows-the-foreign-setting {attachment_autofetch_foreig
 test http-download-auto-follows-the-autofetch-policy {never refuses an automatic fetch even on the account's domain; under contacts a foreign host needs a sender who is a contact} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set c [[the_backend] client user@example.com]
         $c roster StoreItem [j item -jid alice@example.org -subscription both]
@@ -623,6 +625,7 @@ test http-download-auto-follows-the-autofetch-policy {never refuses an automatic
 test http-download-auto-contacts-are-mutual {under contacts an automatic fetch needs a sender at subscription both; to and from are refused, a sticker from them too} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set c [[the_backend] client user@example.com]
         foreach sub {both to from} {
@@ -646,10 +649,11 @@ sticker-from=from@example.org is not a mutual contact (attachment_autofetch_stic
 
 # Since 1.3.0-beta6 a sender the user trusts for auto-download (file
 # trust_sender) passes `contacts` as a contact does, a file's and a
-# sticker's alike (file.tcl AdmitsSender).
+# sticker's alike (autofetch.tcl AdmitsSender).
 test http-download-auto-trusted-sender {a sender trusted for auto-download passes the contacts policy for a file and a sticker; untrusted again, refused} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set c [[the_backend] client user@example.com]
         set u https://upload.example.com/x.png
@@ -668,6 +672,7 @@ test http-download-auto-trusted-sender {a sender trusted for auto-download passe
 test http-download-sticker-own-server-service {a sticker from our own server's pubsub service passes the contacts policy; another server's service's and a stranger of ours' are refused} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         [the_backend] client user@example.com
         set u https://upload.example.com/s.webp
@@ -686,6 +691,7 @@ stranger@example.com is not a mutual contact (attachment_autofetch_stickers is c
 test http-download-sticker-contacts-are-mutual {under attachment_autofetch_stickers contacts a sticker needs a sender at subscription both; to and from are refused; our own server's service and ourselves pass} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set c [[the_backend] client user@example.com]
         foreach sub {both to from} {
@@ -707,6 +713,7 @@ user@example.com/other=}
 test http-download-sticker-follows-its-own-policy {a sticker is judged by attachment_autofetch_stickers (contacts by default since 1.2.2, anyone, never; the older everyone and an unknown value are contacts), not by attachment_autofetch or the foreign-host setting, and needs -auto; under contacts a stranger's sticker on our own server is refused too (audit L1)} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set c [[the_backend] client user@example.com]
         $c roster StoreItem [j item -jid alice@example.org -subscription both]
@@ -754,6 +761,7 @@ a sticker is fetched over https only}
 test http-download-sticker-dials-no-local-address {an automatic sticker fetch is made to the public internet only: a URL on this machine is never dialled} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set srv [srv_start]
         # anyone: the policy lets it through, the dial rule is what is tried.
@@ -771,6 +779,7 @@ test http-download-sticker-dials-no-local-address {an automatic sticker fetch is
 test http-download-sticker-hash-mismatch {a sticker body that does not hash to what its sender's share advertised is a mismatch; another sender's hash, or none, judges nothing} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
+        tacky_account_on user@example.com
         until {[[the_backend] account exists -acc user@example.com]}
         set c [[the_backend] client user@example.com]
         set f [file tempfile path]

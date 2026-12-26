@@ -346,7 +346,7 @@ perf::case O05 {bundle fetches queued, each asked again urgently, then drained -
     for {set i 0} {$i < $n} {incr i} { c omemo FetchBundle q$i@verona.lit 1 legacy }
     for {set i 0} {$i < $n} {incr i} { c omemo FetchBundle q$i@verona.lit 1 legacy {} 1 }
     for {set i [expr {$n - 1}]} {$i >= 0} {incr i -1} {
-        c omemo TakeBundleWaiters [list q$i@verona.lit 1 legacy]
+        c.omemo.bundling TakeBundleWaiters [list q$i@verona.lit 1 legacy]
     }
 } {
     ::bencho::down

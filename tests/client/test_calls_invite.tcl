@@ -1,5 +1,5 @@
 # Unit tests for XEP-0482 invites to a direct Jingle session (since 1.3.0:
-# message.tcl ParseCallInvite, calls.tcl OnInviteRing, AnswerInvite,
+# callinvites.tcl ParseCallInvite, calls.tcl OnInviteRing, AnswerInvite,
 # OnInviteRetracted): <invite><jingle sid jid?/></invite> stored as a
 # call_invite row with its sid and no room, ringing as calls <Incoming>,
 # answered by calls accept and reject with XEP-0482's <accept/> and
@@ -159,6 +159,20 @@ test invite-reject-answers-and-declines \
         list [inv_answers] [lindex [inv_rows] 0 3] [lrange [lindex [inv_named <Ended>] 0] 0 4] [dict exists [calls_state] tk-j4]
     } -result {{{reject inv4 {} {}}} declined {<Ended> -sid tk-j4 -outcome declined} 0}
 
+foreach {verb state} {accept joined reject declined} {
+    test invite-$verb-tells-the-row-again \
+        "after $verb the invite's row is told again, once, as $state" \
+        {*}$inv_env -body [string map [list @VERB@ $verb] {
+            c.conn feed [inv_invite inv-t tk-t]
+            set ::_emitted {}
+            c.calls @VERB@ -sid tk-t
+            lmap e $::_emitted {
+                if {[lrange $e 0 1] ne {message <Edited>}} continue
+                dict get [lrange $e 2 end] -message content state
+            }
+        }] -result $state
+}
+
 test invite-the-inviters-retract-stops-the-ring \
     {the inviter's <retract id/> ends the ringing call missed and the row reads missed} \
     {*}$inv_env -body {
@@ -256,6 +270,48 @@ test invite-our-other-devices-reject-stops-the-ring \
         c.conn feed [inv_own_answer reject inv12 tk-j12]
         list [lrange [lindex [inv_named <Ended>] 0] 0 4] [dict exists [calls_state] tk-j12] [lindex [inv_rows] 0 3]
     } -result {{<Ended> -sid tk-j12 -outcome other_device} 0 declined}
+
+test invite-a-ring-that-runs-out-is-missed \
+    {an invite nobody answers: missed after the ring and told as missed, nothing sent (XEP-0482 has no word for it), its row still pending} \
+    {*}$inv_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -reason] }}}
+        set ::tacky_calls::RING_TIMEOUT_MS 30
+        try {
+            c.conn feed [inv_invite inv13 tk-j13]
+            after 90 {set ::inv_t 1}; vwait ::inv_t
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS "" }
+        list [lrange [lindex [inv_named <Ended>] 0] 0 4] $::missed [inv_answers] [llength [inv_jmi]] \
+            [lindex [inv_rows] 0 3] [dict exists [calls_state] tk-j13]
+    } -result {{<Ended> -sid tk-j13 -outcome missed} timeout {} 0 pending 0}
+
+test invite-retracted-after-our-accept-is-missed \
+    {the inviter takes the invite back after we accepted and before any session: the call ends missed; a retract naming another invite ends nothing} \
+    {*}$inv_env -body {
+        c.conn feed [inv_invite inv14 tk-j14]
+        c.calls accept -sid tk-j14
+        c.conn feed [j message -type chat -from $::INV_PEER -to user@test.example.com/res { j retract -ns $::NS_CI -id other }]
+        set before [dict get [calls_state] tk-j14 state]
+        c.conn feed [j message -type chat -from $::INV_PEER -to user@test.example.com/res { j retract -ns $::NS_CI -id inv14 }]
+        list $before [lrange [lindex [inv_named <Ended>] 0] 0 4] [dict exists [calls_state] tk-j14]
+    } -result {proceeded {<Ended> -sid tk-j14 -outcome missed} 0}
+
+test invite-from-a-stranger-does-not-ring \
+    {with calls_from_strangers off a stranger's invite rings nobody and gets no answer} \
+    {*}$inv_env -body {
+        tacky setting set -key messages_from_strangers -value 1
+        tacky setting set -key calls_from_strangers -value 0
+        c.conn feed [inv_invite inv15 tk-j15]
+        list [inv_named <Incoming>] [inv_answers] [dict exists [calls_state] tk-j15]
+    } -result {{} {} 0}
+
+test invite-in-the-clear-in-a-sealed-chat-does-not-ring \
+    {a chat a driver seals: an invite written in the clear there is nobody's, as a propose is not} \
+    {*}$inv_env -body {
+        c.calls AddDriver far [list apply {{verb args} { expr {$verb in {Claims Sealed}} }}] Far
+        c.conn feed [inv_invite inv16 tk-j16]
+        list [inv_named <Incoming>] [dict exists [calls_state] tk-j16]
+    } -result {{} 0}
 
 test invite-rings-on-over-a-new-stream \
     {an invite ringing as the stream was replaced rings on: accepted on the new one its <accept/> goes out} \

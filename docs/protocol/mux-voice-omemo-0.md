@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/mux-voice-omemo/0`, an identifier only: nothing of this namespace is on the wire. The binding travels inside the sealed `<key/>` of a pairwise call (the MUX service's docs/protocol/mux-voice-0.md §9.1), which the service relays without reading. |
 | **Status** | Implemented, client side (WIP). features.md: not listed |
 | **Since** | libtacky v1.3.0 (branch feat/om-mux-omemo, the OM round of 2026-11-28; not yet in a tag) |
-| **Code** | `tacky/xmpp/modules/muxvoice.tcl` (`binding_bytes`, `binding_encode`, `binding_parse`, `wrap`, `open_key`, `BindsOmemo`, `OwnBinding`, `TakeBinding`, `Vouch`, `KeysView`), `tacky/xmpp/modules/omemo.tcl` (`VoiceDevice`, `VoiceSign`, `VoiceVouch`, `MuxOccupantJid`) |
+| **Code** | `tacky/xmpp/mux/muxvoice.tcl` (`binding_bytes`, `binding_encode`, `binding_parse`, `wrap`, `open_key`, `BindsOmemo`, `OwnBinding`, `TakeBinding`, `Vouch`, `KeysView`), `tacky/xmpp/encryption/omemo/omemo.tcl` (`VoiceDevice`, `VoiceSign`, `VoiceVouch`) |
 | **Depends on** | XEP-0384 (the device identity and its XEdDSA signature, as OMEMO 0.3 signs its signed pre-key), the MUX voice channel's pairwise mode (mux-voice-0 §9.1) |
 
 ## 1. Purpose

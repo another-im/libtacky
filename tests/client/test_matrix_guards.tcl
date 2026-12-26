@@ -1,5 +1,5 @@
 # What the device takes from a Matrix gateway and what it does not
-# (tacky/xmpp/modules/matrix.tcl, megolm-0 §10), rule by rule, on
+# (tacky/xmpp/encryption/olm/matrix.tcl, megolm-0 §10), rule by rule, on
 # matrix_fixture.tcl: the branches no other suite enters.
 # protocols: olm omemo
 package require tcltest
@@ -150,7 +150,7 @@ proc ::mxg::nothingInClear {cl} {
     foreach w $::mxg::Wire { if {[regexp {secret (one|two)|secret-file} $w]} { lappend out wire } }
     foreach {url bytes} [array get ::mxg::Blobs] { if {$bytes eq "secret-file"} { lappend out upload } }
     set ::mxg::way NONE
-    $cl matrix CallWay $::mxg::BOBJID ::mxg::hearWay
+    $cl matrixgateway CallWay $::mxg::BOBJID ::mxg::hearWay
     pump
     lappend out [lindex $::mxg::way 0] [$cl matrix Routes $::mxg::BOBJID]
 }
@@ -343,7 +343,7 @@ test guard-matrix-a-chat-known-by-its-lines-alone-stays-encrypted-over-a-restart
         ::mxg::pump
         [c cget -owner] setting set -key matrix_encrypt_dms -value 0
         e matrix Del room/[::mxg::roomOfJid $::mxg::BOBJID]
-        set [lindex [e matrix info vars JidRoom] 0] [dict create]
+        set [lindex [e.matrix.chatrooms info vars JidRoom] 0] [dict create]
         list [e matrix Routes $::mxg::BOBJID] [::mxg::nothingInClear e] [e matrix Routes [::mxg::carolJid]]
     } -result {1 {event 1} 0}
 
@@ -442,10 +442,11 @@ test guard-matrix-a-withheld-for-a-line-with-no-sender-key-is-its-authors-alone 
     } -result {{} 0 1}
 
 test guard-matrix-a-service-that-is-no-gateway-by-its-identity-is-none \
-    {the server's walk lists a service with the protocol's feature and no gateway/matrix identity, and one with the identity and no feature: neither is a Matrix gateway, nor is a chat there one of its chats} \
+    {an account with no gateway yet: the server's walk lists a service with the protocol's feature and no gateway/matrix identity, and one with the identity and no feature: neither becomes the account's gateway, nor is a chat there one of its chats; the third, both, does} \
     {*}$::mxg::common -body {
         ::mxg::up c
-        c matrix OnServices -services [list \
+        c matrixgateway SetPin ""
+        c matrixgateway OnServices -services [list \
             [dict create jid feature.example identities [list [dict create category component type generic]] features [list $::mxg::NS]] \
             [dict create jid ident.example identities [list [dict create category gateway type matrix]] features {}] \
             [dict create jid mx.example identities [list [dict create category gateway type matrix]] features [list $::mxg::NS]]]
@@ -453,16 +454,102 @@ test guard-matrix-a-service-that-is-no-gateway-by-its-identity-is-none \
         lmap d {feature.example ident.example mx.example} { c matrix IsMatrix bob%matrix.org@$d }
     } -result {0 0 1}
 
+test guard-matrix-a-sealed-line-turns-its-room-on \
+    {bob's DM is known, unencrypted; a Megolm event of his comes in it, its key not here: the chat is encrypted from then on, the host is told, and our next line goes sealed} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set jroom [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        set out [dict get [c matrix Get room/$jroom] encrypted]
+        dict set ::mxg::Rooms $jroom encrypted 1
+        set ::_emitted {}
+        ::mxg::peer::say BOBPHONEAA $jroom "sealed" {} 0
+        ::mxg::pump
+        lappend out [dict get [c matrix Get room/$jroom] encrypted] \
+            [lsort -unique [lmap e [::mxg::events matrix <State>] { dict get $e -encrypted }]]
+        c message send -chat $::mxg::BOBJID -body "ours"
+        ::mxg::pump
+        lappend out [::mxg::inClear c]
+    } -result {0 1 1 {}}
+
+test guard-matrix-only-a-transport-we-are-registered-with-is-asked \
+    {the roster has gateways' domains we are not registered with (subscription from, none): none is asked what it is; one with `to` is} \
+    {*}$::mxg::common -body {
+        foreach {dom sub} {from.example from none.example none to.example to} {
+            [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] $dom -subscription $sub]]
+        }
+        ::mxg::up c
+        list [lsort [lmap d [c matrixgateway Transports] { if {![string match *.example $d] || $d eq "mx.example"} continue; set d }]] \
+            [lmap d {from.example none.example to.example} { expr {[lsearch -index 1 $::mxg::Others $d] >= 0} }]
+    } -result {to.example {0 0 1}}
+
+test guard-matrix-a-bridge-that-fails-lets-nothing-go-in-the-clear \
+    {the bridge throws as it is asked whose a chat is: a line, a correction and a file in bob's encrypted DM, and a line in one never written to, fail with the reason; nothing is on the wire. It answers again: the next line goes sealed} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "sealed one"]
+        ::mxg::pump
+        set rid [row_id_of c $::mxg::BOBJID $ts]
+        mock_rename ::tacky_matrixgateway GatewaysChat GatewaysChat.real
+        mock_proc ::tacky_matrixgateway GatewaysChat {args} { error "broken" }
+        set n [llength $::mxg::Events]
+        set out {}
+        try {
+            c message send -chat $::mxg::BOBJID -body "line"
+            c message edit -chat $::mxg::BOBJID -id $rid -body "corrected"
+            catch { c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile a.bin 12345] -mime application/octet-stream }
+            c message send -chat [::mxg::carolJid] -body "to carol"
+            ::mxg::pump
+            lappend out [llength [lsearch -all -index 0 [lrange $::mxg::Events $n end] message]] [::mxg::inClear c] \
+                [lindex [::mxg::field c $::mxg::BOBJID server_status] 1] [::mxg::field c [::mxg::carolJid] server_status] \
+                [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] body]
+        } finally {
+            mock_rename ::tacky_matrixgateway GatewaysChat {}
+            mock_rename ::tacky_matrixgateway GatewaysChat.real GatewaysChat
+        }
+        c message send -chat $::mxg::BOBJID -body "again"
+        ::mxg::pump
+        lappend out [::mxg::inClear c] [lindex [::mxg::field c $::mxg::BOBJID server_status] end]
+    } -result {0 {} failed failed {sealed one} {} {}}
+
+test guard-matrix-a-gateways-chat-stays-shut-in-a-build-with-no-bridge \
+    {the store of a client with a gateway, read by one that has no such module: nothing goes to bob's DM, sealed or in the clear, nor to a chat never written to at that gateway} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        c matrix bridge leave
+        set n [llength $::mxg::Events]
+        c message send -chat $::mxg::BOBJID -body "line"
+        c message send -chat [::mxg::carolJid] -body "to carol"
+        ::mxg::pump
+        list [llength [lsearch -all -index 0 [lrange $::mxg::Events $n end] message]] [::mxg::inClear c] \
+            [lindex [::mxg::field c $::mxg::BOBJID server_status] 1] [::mxg::field c [::mxg::carolJid] server_status]
+    } -result {0 {} failed failed}
+
+test guard-matrix-who-a-jid-is-and-how-he-is-reached \
+    {the address book: a gateway's user by his spelling there, its room and a second spelling of a user nobody, an XMPP account by the id its JID fixes and at his own server; back from the user id; and with the bridge failing nobody at the gateway, nor any other, is somebody} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set out {}
+        set jids [list $::mxg::BOBJID !r%matrix.org@mx.example BOB%matrix.org@mx.example nurse@capulet.lit]
+        foreach j $jids { lappend out [c matrix bridge userOf $j] }
+        lappend out [expr {[c matrix JidOf $::mxg::BOB] eq $::mxg::BOBJID}] [c matrix JidOf @new:matrix.org]
+        c matrix bridge leave
+        c matrix bridge enrol {error broken}
+        lappend out [lsort -unique [lmap j $jids { c matrix MxidOfJid $j }]] [c matrix JidOf @other:matrix.org]
+    } -result {{@bob:matrix.org gateway} {{} gateway} {{} gateway} {@nurse:capulet.lit own} 1 new%matrix.org@mx.example {{}} {}}
+
 # C with bob's chat known encrypted, and its account's gateway another domain
 # since; nothing says of bob's what it is. LINES 1: the chat known by its lines
 # alone.
 proc ::mxg::elsewhere {cl lines} {
-    $cl matrix SetA gw mx.moved
-    set [lindex [$cl matrix info vars Gw] 0] [dict create]
+    $cl matrixgateway SetPin mx.moved
     if {!$lines} return
     foreach k [$cl matrix Keys room/*] { $cl matrix Del $k }
     foreach v {JidRoom PlainKnown LinesKnown} {
-        set var [lindex [$cl matrix info vars $v] 0]
+        set var [lindex [$cl.matrix.chatrooms info vars $v] 0]
         if {$var ne ""} { set $var [dict create] }
     }
 }
@@ -536,8 +623,8 @@ test guard-matrix-the-gateway-moves-when-the-server-lists-another-and-the-old-on
         c message send -chat $old -body "before"
         ::mxg::pump
         set out {}
-        set gw { list [c matrix A gw] [c matrix IsMatrix bob%matrix.org@mx.example] [c matrix IsMatrix bob%matrix.org@mx2.example] }
-        set keep $::tacky::xmpp::client::matrix::GW_GONE_MS
+        set gw { list [c matrix A gw] [c matrix bridge claims bob%matrix.org@mx.example] [c matrix bridge claims bob%matrix.org@mx2.example] }
+        set keep $::tacky_matrixgateway::GW_GONE_MS
         try {
             ::mxg::moves silent
             foreach n {1 2} { ::mxg::session c }
@@ -545,7 +632,7 @@ test guard-matrix-the-gateway-moves-when-the-server-lists-another-and-the-old-on
             set ::mxg::OldSays gone
             foreach n {1 2} { ::mxg::session c }
             lappend out [lindex [eval $gw] 0]
-            set ::tacky::xmpp::client::matrix::GW_GONE_MS 0
+            set ::tacky_matrixgateway::GW_GONE_MS 0
             ::mxg::session c
             lappend out [eval $gw]
             set ::mxg::OldAsked {}
@@ -556,11 +643,11 @@ test guard-matrix-the-gateway-moves-when-the-server-lists-another-and-the-old-on
             # (Other modules ask any chat's domain what it is, disco#info.)
             lappend out [lsearch -all -inline -not -exact $::mxg::OldAsked query]
         } finally {
-            set ::tacky::xmpp::client::matrix::GW_GONE_MS $keep
+            set ::tacky_matrixgateway::GW_GONE_MS $keep
             ::mxg::movedBack
         }
         set out
-    } -result {mx.example mx.example {mx2.example 0 1} {}}
+    } -result {mx.example mx.example {mx2.example wait 1} {}}
 
 test guard-matrix-what-is-kept-when-the-gateway-moves \
     {the old gateway answers that it is none and the server lists another: moved at once, the hosts' rows told. Kept: the old chat's lines, a verified device of bob's, the sessions, the backup's version and key. The old chat takes nothing and says where it goes on; bob's lines and ours go on in the chat at the new one, encrypted, in the same room} \
@@ -572,7 +659,7 @@ test guard-matrix-what-is-kept-when-the-gateway-moves \
         c message send -chat $old -body "ours before"
         ::mxg::pump
         c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust verified
-        set backup [[set [lindex [c matrix info vars Backup] 0]] Get backup]
+        set backup [[set [lindex [c matrixgateway info vars Backup] 0]] Get backup]
         set sessions [c matrix KeyCount megolm_in]
         set out {}
         try {
@@ -584,7 +671,7 @@ test guard-matrix-what-is-kept-when-the-gateway-moves \
             }]]
             lappend out [::mxg::bodies c $old] [dict get [c matrix Get device/$::mxg::BOB/BOBPHONEAA] trust] \
                 [expr {[c matrix KeyCount megolm_in] >= $sessions}] \
-                [expr {[[set [lindex [c matrix info vars Backup] 0]] Get backup] eq $backup}]
+                [expr {[[set [lindex [c matrixgateway info vars Backup] 0]] Get backup] eq $backup}]
             set ::_emitted {}
             c message send -chat $old -body "to the old one"
             ::mxg::pump
@@ -600,12 +687,78 @@ test guard-matrix-what-is-kept-when-the-gateway-moves \
         set out
     } -result {mx2.example bob%matrix.org@mx.example {before {ours before}} verified 1 1 failed 1 {after {ours after}} {} matrix 1}
 
+test guard-matrix-a-build-without-the-gateway-keeps-the-backups-key-for-others \
+    {the seeds' entry with the key backup's field comes to a client with no gateway's module: what it writes of its own has the field as it came, and its stamp; a later entry with another key is kept instead; a client that has the module again takes the field, and nothing of it stays behind} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set was [[set [lindex [c matrixgateway info vars Backup] 0]] Get backup]
+        c matrixgateway destroy
+        set ns https://ns.another.im/matrix-secrets/0
+        set field { j backup -ns $ns -version 7 -key $key }
+        set out {}
+        foreach {ts key} [list [clock microseconds] [string repeat A 43]= [expr {[clock microseconds] + 5000000}] [string repeat B 42]A=] {
+            c.matrix.secrets TakeSeeds $ts [dict replace [c matrix Get xsign] ts $ts] [eval $field]
+            lassign [c.matrix.secrets SecretsValue] at json
+            set back [::tacky::core::xml::parse [::mxg::M jval [::mxg::M jparse $json] backup]]
+            lappend out [expr {$at == $ts}] [expr {[xsearch $back -get @key] eq $key}] [xsearch $back -get @version]
+        }
+        tacky_matrixgateway c.gateway2 -client c
+        set b [[set [lindex [c.gateway2 info vars Backup] 0]] Get backup]
+        lappend out [expr {[dict getdef $b secret ""] eq $key}] [c matrix Has sealedfield]
+    } -cleanup [concat {catch {c.gateway2 destroy};} [dict get $::mxg::common -cleanup]] \
+    -result {1 1 7 1 1 7 1 0}
+
+test guard-matrix-what-is-enrolled-for-a-question-can-answer-it \
+    {client/ask.tcl logs an answer that fails and goes on: every command that a module of a client with a gateway enrolled names a method its object has} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set out {}
+        dict for {question answers} [set [lindex [c ask info vars Answers] 0]] {
+            dict for {owner cmd} $answers {
+                lassign $cmd obj method
+                if {![info object isa object $obj] || $method eq ""} continue
+                if {$method eq "my"} { set method [lindex $cmd 2] }
+                if {$method ni [info object methods $obj -all -private]} { lappend out $question $owner $method }
+            }
+        }
+        set out
+    } -result {}
+
+test guard-matrix-a-calls-media-key-is-taken-out-of-olm-alone \
+    {a call's media key from bob's phone: sent in the clear nobody hears of it; sealed in Olm whoever takes such keys is asked, with the device whose session brought it; one that nobody's call is of goes to the bridge, and one that a taker took does not} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ::mxg::heard {}
+        c matrix CallKeys test {apply {{room user dev content} { lappend ::mxg::heard taker $room $user $dev; expr {$room eq "!mine:x"} }}}
+        mock_rename ::tacky_matrixgateway answer answer.real
+        mock_proc ::tacky_matrixgateway answer {verb args} {
+            if {$verb eq "callKey"} { lappend ::mxg::heard bridge {*}[lrange $args 0 1]; return }
+            $self answer.real $verb {*}$args
+        }
+        set out {}
+        try {
+            foreach room {!mine:x !other:x} {
+                set key [::mxg::M jobj room_id [::mxg::M jstr $room]]
+                ::mxg::toDevice [::mxg::devOf c] io.element.call.encryption_keys $::mxg::BOB $key
+                ::mxg::pump
+                lappend out $::mxg::heard
+                ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] io.element.call.encryption_keys $key
+                ::mxg::pump
+                lappend out $::mxg::heard
+                set ::mxg::heard {}
+            }
+        } finally {
+            mock_rename ::tacky_matrixgateway answer {}
+            mock_rename ::tacky_matrixgateway answer.real answer
+        }
+        set out
+    } -result {{} {taker !mine:x @bob:matrix.org BOBPHONEAA} {} {taker !other:x @bob:matrix.org BOBPHONEAA bridge @bob:matrix.org BOBPHONEAA}}
+
 test guard-matrix-an-xmpp-room-with-a-gateways-first-letter-is-xmpps \
     {sealed lines brought in from another device, with no room's row here, in a room #x of an ordinary server: it is not taken for one a gateway made, which has its homeserver in its name; bob's chat at a domain that is no gateway's, known so by its lines, is still shut} \
     {*}$::mxg::common -body {
         ::mxg::up c
-        c matrix SetA gw mx.moved
-        set [lindex [c matrix info vars Gw] 0] [dict create]
+        c matrixgateway SetPin mx.moved
         set n 0
         foreach chat [list #x@rooms.capulet.lit?join $::mxg::BOBJID] {
             set ts [expr {[clock microseconds] - 1000000 + [incr n]}]
@@ -613,8 +766,28 @@ test guard-matrix-an-xmpp-room-with-a-gateways-first-letter-is-xmpps \
                 from_resource x body imported encryption matrix origin_id imp$n]]
         }
         lmap chat [list #x@rooms.capulet.lit?join $::mxg::BOBJID] {
-            c matrix Routes $chat
+            list [c matrix Routes $chat] [c matrix bridge claims $chat]
         }
-    } -result {0 1}
+    } -result {{0 0} {1 wait}}
+
+test guard-matrix-a-line-the-bridge-does-not-take-in-the-clear-fails \
+    {bob's DM is not encrypted; the bridge throws as the line is handed to it: the line fails with a word and keeps its mark, nothing is on the wire; the next one goes} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        mock_rename ::tacky_matrixgateway SendPlain SendPlain.real
+        mock_proc ::tacky_matrixgateway SendPlain {args} { error "broken" }
+        try {
+            c message send -chat $::mxg::BOBJID -body "one"
+            ::mxg::pump
+            set out [list [::mxg::inClear c] [::mxg::field c $::mxg::BOBJID server_status]]
+        } finally {
+            mock_rename ::tacky_matrixgateway SendPlain {}
+            mock_rename ::tacky_matrixgateway SendPlain.real SendPlain
+        }
+        c message send -chat $::mxg::BOBJID -body "two"
+        ::mxg::pump
+        lappend out [::mxg::inClear c]
+    } -result {{} failed two}
 
 cleanupTests

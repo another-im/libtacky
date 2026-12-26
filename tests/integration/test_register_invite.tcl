@@ -1,4 +1,4 @@
-# XEP-0401 against a real server (register.tcl, tacky/xmpp/invite.tcl):
+# XEP-0401 against a real server (register.tcl, tacky/xmpp/account/invite.tcl):
 # romeo asks his server for an invitation and for an account set aside, and
 # what comes back is a XEP-0445 link `account parse_uri` reads as one.
 # ejabberd 26.09's mod_invites and Prosody 13's mod_invites_adhoc both run

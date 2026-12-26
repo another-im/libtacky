@@ -1,4 +1,4 @@
-# The archive of one's own devices (history.tcl,
+# The archive of one's own devices (devicehistory.tcl,
 # https://ns.another.im/history/0) against a real server: two devices of
 # one account find each other through caps, and the queries and pages go
 # as iqs between the two full JIDs over the server's routing, sealed.

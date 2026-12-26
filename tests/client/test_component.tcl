@@ -1,4 +1,4 @@
-# tacky::xmpp::component (tacky/xmpp/component/component.tcl): the XEP-0114 component
+# tacky::xmpp::component (tacky/xmpp/services/component/component.tcl): the XEP-0114 component
 # host over tacky::xmpp::session, against fakepeer.tcl's component listener
 # (-component-secret) on a real loopback socket through the stream core:
 # the options new checks, the lifecycle and its events, the refusal that

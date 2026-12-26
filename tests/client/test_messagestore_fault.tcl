@@ -217,15 +217,15 @@ test fault-storage-error-reading-a-row-raises \
     {*}$fault_common \
     -body {
         fault_store [list [fault_msg timestamp 200 server_id s2 body hi]]
-        mock_rename ::tacky_messagestore RowToDictFull RowToDictFull.real
-        mock_proc ::tacky_messagestore RowToDictFull {row args} {
+        mock_rename ::tacky_messagestore_dress RowToDictFull RowToDictFull.real
+        mock_proc ::tacky_messagestore_dress RowToDictFull {row args} {
             error "database is locked"
         }
         try {
             set r [list [catch {fault_page alice@example.com} err] $err]
         } finally {
-            mock_rename ::tacky_messagestore RowToDictFull {}
-            mock_rename ::tacky_messagestore RowToDictFull.real RowToDictFull
+            mock_rename ::tacky_messagestore_dress RowToDictFull {}
+            mock_rename ::tacky_messagestore_dress RowToDictFull.real RowToDictFull
         }
         lappend r [fault_take] [dict get [lindex [fault_page alice@example.com] 0] content body]
     } -result {1 {database is locked} {} hi}
@@ -246,7 +246,7 @@ test fault-storage-error-is-told-from-a-bug \
     } -result {1 1 1 1 1 0 0 0}
 
 # A `return` met in a result's body (here: ParseResultNode returning from
-# its caller) leaves CatchupPage with what was filed so far, as the body
+# the body, which is a method of its own) leaves the page with what was filed so far, as the body
 # reads; the savepoint used to swallow it and go on (FL-REVIEW L5).
 test fault-archive-result-return-leaves-the-page \
     {a return in a page result's body leaves CatchupPage there, the results before it stored, the ones after it not filed, no fault} \
@@ -254,7 +254,7 @@ test fault-archive-result-return-leaves-the-page \
     -body {
         mock_rename ::tacky_message ParseResultNode ParseResultNode.real
         mock_proc ::tacky_message ParseResultNode {resultNode args} {
-            if {[xsearch $resultNode -get @id] eq "r2"} { return -level 2 left }
+            if {[xsearch $resultNode -get @id] eq "r2"} { return -level 3 left }
             $self ParseResultNode.real $resultNode {*}$args
         }
         try {

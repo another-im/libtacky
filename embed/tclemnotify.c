@@ -2,7 +2,7 @@
  * tclemnotify.c - a Tcl notifier for Emscripten.
  *
  * The problem this solves, stated plainly: Tacky is event-loop driven and
- * `tackyd-json.tcl` ends in `vwait forever`, but a browser thread -- even a
+ * its daemon waits in the event loop for ever, but a browser thread -- even a
  * Web Worker's -- cannot block. `Tcl_VwaitObjCmd` loops on `Tcl_DoOneEvent`
  * inside a C stack frame, so the only way back to JavaScript from in there is
  * to unwind the whole C stack and rewind it later. That is exactly what

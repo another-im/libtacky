@@ -101,7 +101,7 @@ tacky_test link-uri-round-trip {parse returns what build was given, ws included 
         list [expr {$a eq [dict merge $with {way "" omemo "" ofp "" osec ""}]}] [dict get $b ws] [dict get $b token]
     } -result {1 {} ab+c/d=}
 
-# The OMEMO verification a link carries (omemolink.tcl): the showing
+# The OMEMO verification a link carries (link.tcl): the showing
 # device's id, its key's fingerprint and a one-time secret of 32 bytes.
 set FP [string repeat 05ab 16]05
 set SEC [string repeat \x07 32]

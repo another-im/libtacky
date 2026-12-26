@@ -1,4 +1,4 @@
-# The account's OpenPGP key by the sync store's secret tier (ox.tcl, "the
+# The account's OpenPGP key by the sync store's secret tier (openpgp.tcl, "the
 # account's other devices"), two whole clients verified with each other
 # (three_harness.tcl): a made it, c gets it whenever OpenPGP is turned on there.
 # protocols: omemo openpgp chatmail

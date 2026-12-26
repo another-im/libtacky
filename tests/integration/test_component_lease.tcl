@@ -1,4 +1,4 @@
-# Two instances of one component (tacky/xmpp/component, its lease.tcl)
+# Two instances of one component (tacky/xmpp/services/component, its lease.tcl)
 # against a real server: two handles for the rig's component domain
 # (helpers.tcl: server_component), each answering a private iq with its own
 # name. Without a lease ejabberd lets both on and shares the domain's

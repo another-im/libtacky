@@ -28,7 +28,7 @@
 | **Namespace** | `https://ns.another.im/omemo-trust/0` (node and payload) |
 | **Status** | Superseded in v1.4.0 by `omemo-trust/<jid>/<device>` in [sync/0](sync-0.md) (read once to move, never written) |
 | **Since** | libtacky v1.0.0-beta4 |
-| **Code** | `tacky/xmpp/modules/omemo.tcl` (section "Synced with our other devices: trust decisions"), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
+| **Code** | `tacky/xmpp/encryption/omemo/decisions.tcl` (section "Synced with our other devices: trust decisions"), `tacky/xmpp/devices/seal.tcl` (`tacky_pte_list`) |
 | **Disco feature** | `https://ns.another.im/omemo-trust/0+notify` (XEP-0163 notification filter) until 1.3.10; none since 1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0384, XEP-0477, [sealed-1.md](sealed-1.md) |
 
@@ -55,7 +55,7 @@ the account's other devices, so a key checked once is checked everywhere.
   the receiving device stays verified.
 - The server must not be able to make a device trusted: only this device
   or a device of ours that is trusted here may write the list
-  (`pte_seal.tcl:OwnDeviceVerified`: for the account's own devices
+  (`seal.tcl:OwnDeviceVerified`: for the account's own devices
   "trusted" is "verified"). From 1.4.0 only a comparison makes an own
   device trusted (the verify window of verify-0.md, a scanned code, a
   device link, or such a verification synced here); one trusted before
@@ -75,7 +75,7 @@ the account's other devices, so a key checked once is checked everywhere.
 
 ## 3. Wire format
 
-The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
+The plaintext, built by `tacky/xmpp/encryption/omemo/omemo.tcl:DecisionsItem`:
 
 ```xml
 <decisions xmlns='https://ns.another.im/omemo-trust/0'>
@@ -93,11 +93,11 @@ The plaintext, built by `tacky/xmpp/modules/omemo.tcl:DecisionsItem`:
 ```
 
 - One `<device/>` per device decided about, every decision kept each time,
-  in sorted order of JID and device id (`omemo.tcl:decisionsSnapshot`).
+  in sorted order of JID and device id (`decisions.tcl:decisionsSnapshot`).
 - `jid`: the device owner's bare JID (a contact's or our own).
 - `id`: the OMEMO device id.
 - `fp`: the fingerprint of the key the decision is about, lowercase hex, at
-  least 64 digits (`omemo.tcl:isFingerprint`), as `trust_list` gives it.
+  least 64 digits (`codec.tcl:isFingerprint`), as `trust_list` gives it.
 - `state`: `trusted` (the user checked the key; never a blind trust),
   `blind` (after 1.3.10: the user trusted the key without checking it),
   `untrusted`, `undecided` (a decision taken back) or `accepted` (`fp`
@@ -126,7 +126,7 @@ only in the node name.
 
 - Node `https://ns.another.im/omemo-trust/0` on the account's own PEP service, one
   item, id `current`.
-- Publish-options (`pte_seal.tcl:privateOptions` with 1):
+- Publish-options (`seal.tcl:privateOptions` with 1):
   `pubsub#persist_items` true, `pubsub#max_items` 1,
   `pubsub#send_last_published_item` never, `pubsub#access_model`
   whitelist; through `pubsub.tcl:publishPrivate` only.
@@ -181,8 +181,8 @@ Publishing:
   nothing readable, showed something older than the last list here, or a
   decision was taken here since that list (`omemo.tcl:DecisionsAhead`).
 
-Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
-`omemo.tcl:ApplyDecisionsItem`, `applyRemoteDecisions`, `TryDecision`):
+Reader (`seal.tcl:tacky_pte_list Apply`, then
+`migrate.tcl:ApplyDecisionsItem`, `applyRemoteDecisions`, `TryDecision`):
 
 1. Sealed, by this account, stamped, opened as [sealed-1.md](sealed-1.md)
    says, and signed by this device or by a device of ours the user
@@ -209,7 +209,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
      an `accepted`. A synced `trusted` is recorded as a verification
      (`NoteVerified`), which ends blind trust for that contact as a
      verification here does.
-   - `undecided` with `blind='1'` (since 1.2.5, `omemo.tcl:TakeBackBlind`):
+   - `undecided` with `blind='1'` (since 1.2.5, `decisions.tcl:TakeBackBlind`):
      a device trusted here stays trusted, blind, its verification gone
      (blind trust for the contact may take over again); one not trusted
      here becomes `undecided`, as a plain take-back. It never makes a
@@ -313,7 +313,7 @@ blind-trust setting, and the verification, ending blind trust for the
 contact, took them out of every send with nobody asked (1.4.0-beta1).
 Since then:
 
-- **The move carries the blind trusts** (`omemo.tcl:CarryBlind`). Each
+- **The move carries the blind trusts** (`migrate.tcl:CarryBlind`). Each
   row of a contact trusted blind on the moving device goes into the store
   as `blind`: at stamp `1` when no decision is kept about its device (when
   the tap was is not known, so every decision by hand outranks it), else

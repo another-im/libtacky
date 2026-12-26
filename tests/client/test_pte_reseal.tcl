@@ -1,4 +1,4 @@
-# Sealing again for a device of ours that joins later (pte_seal.tcl, "sealing
+# Sealing again for a device of ours that joins later (seal.tcl, "sealing
 # again for a new recipient"): when an own device's seal key arrives (or a
 # trust decision makes it a recipient), every synced item this device can
 # open that lacks a key for it -- the synced lists, a node declared
@@ -16,7 +16,7 @@ package require tacky::testhelpers
 package require tacky::draftsharness
 
 set acc user@example.com
-# A one-item node declared resealable by the suite (chatsync.tcl's mute
+# A one-item node declared resealable by the suite (mute.tcl's mute
 # list stood here until it moved into the sync store in 1.4.0).
 set NS_LIST urn:test:list:0
 # The sync store stands where the message pins and the drafts were: two of
@@ -278,7 +278,7 @@ test pte-reseal-heals-at-ready {a key that arrived while this device was offline
     } -result {1 1 0 1}
 
 # A seal key whose PEP event never came (a loaded ejabberd, 2026-11-28: the
-# rig suite test_tags.tcl's device B never became a recipient of device A,
+# rig suite of the tags, since gone: its device B never became a recipient of device A,
 # so A's workspace never reached B): the device it belongs to, trusted and
 # its identity in, makes this device read the keys node again, once.
 test pte-reseal-key-event-missed-is-read-again {an own device trusted here whose seal key is on the node but never came as an event has the keys node read again KEYS_REREAD_MS later: the items are sealed to it then} \

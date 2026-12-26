@@ -3,8 +3,8 @@
 Status: Superseded by version 1 (mtproto-1.md, since 1.3.0), which keeps
 this document's iqs, items, files and queues and changes the addresses (a
 chat is `<peer>+e2e-<C>@D`, not a resource of the contact) and the nudge.
-Implemented 1.1.3 to 1.3.0-rc7. Code: `tacky/xmpp/modules/mtproto.tcl`
-(the device), `tacky/xmpp/mtproto.tcl` (the end-to-end protocol, no XMPP),
+Implemented 1.1.3 to 1.3.0-rc7. Code: `tacky/xmpp/encryption/mtproto/mtproto.tcl`
+(the device), `tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl` (the end-to-end protocol, no XMPP),
 `tacky::mtproto::*` (the cryptography, tacky-mtproto). A gateway that relays this
 extension is any XEP-0100 transport to Telegram; libtacky names none.
 
@@ -214,12 +214,12 @@ ciphertext only:
   and answers its url (https, or http as the service gives it: the same
   service the account's own files use), and the device downloads it,
   opens it in memory as it lands and cuts it to the plaintext's size
-  (mtproto.tcl `FetchFile`, `OpenFile`; file.tcl `OnMtprotoSource`). At rest
+  (mtproto.tcl `FetchFile`, `OpenFile`; files/downloads.tcl `OnSource`). At rest
   it is kept as an OMEMO file is: by default sealed again under AES-256-GCM
   with a key of its own in the account's store, so a locked store is an
   unreadable file, and plaintext only when the user keeps attachments
   decrypted (`keep_attachments_decrypted`); nothing decrypted is written on
-  the way (file.tcl `KeepMtproto`).
+  the way (atrest.tcl `KeepOpened`).
 
 ## Nothing is deleted on the device
 

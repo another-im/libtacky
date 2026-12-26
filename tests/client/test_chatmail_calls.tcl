@@ -1,4 +1,4 @@
-# Calls with a Delta Chat contact (tacky/xmpp/modules/chatmailcall.tcl over
+# Calls with a Delta Chat contact (tacky/xmpp/networks/deltachat/deltachatcall.tcl over
 # calls.tcl's signalling seam): a call is a tacky_calls call whose JMI and
 # Jingle are three encrypted, signed mails. On chatmail_fixture.tcl's two
 # accounts and gateways (ann = c, bob = e), with tacky::mockmedia for the
@@ -257,11 +257,11 @@ proc ::mc::ring {args} {
     ::mc::mail call -sdp [::mc::appOffer] -video 0 {*}$args
 }
 proc ::mc::state {cl} {
-    foreach v [$cl calls info vars] { if {[string match *::Calls $v]} { return [set $v] } }
+    foreach v [$cl calls record info vars] { if {[string match *::Calls $v]} { return [set $v] } }
 }
 # A sync that covers every chat runs, or is over.
 proc ::mc::syncing {cl on} {
-    foreach v [$cl message info vars] {
+    foreach v [$cl message syncs info vars] {
         if {![string match *::CatchupInFlight $v]} continue
         if {$on} { dict set $v "" 1 } else { dict unset $v "" }
     }
@@ -370,7 +370,7 @@ test mailcall-our-call-rings-two-minutes-and-ends-with-a-mail \
         set sid [c calls start -to [::mc::bobJid]]
         ::mf::pump
         ::mc::gathered [::mc::pc] $::mc::OFFER offer
-        set timer [dict get [::mc::state c] $sid ring_timer]
+        set timer [calls_timer $sid watch]
         set ms 0
         foreach t [after info] { if {$t eq $timer} { set ms 1 } }
         set start [lindex [::mc::sent c] 0]
@@ -589,7 +589,7 @@ test mailcall-a-call-rings-once-per-message-id-across-a-restart \
         # The process went: no call is held or remembered in memory, the
         # store is what it was.
         c calls ForeignEnd $id2 failed
-        foreach v [c calls info vars] { if {[string match *::Settled $v]} { set $v {} } }
+        foreach v [c calls record info vars] { if {[string match *::Settled $v]} { set $v {} } }
         c setting set -key chatmail_enabled -value 0
         c setting set -key chatmail_enabled -value 1
         ::mf::pump

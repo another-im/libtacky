@@ -255,7 +255,7 @@ test omemo-trustsync-decision-is-published-bound-to-the-key {trusting a device a
         foreach st [$::_client conn get_written] {
             if {[string first [$h1 fingerprint] [::tacky::core::xml::write $st]] >= 0} { set onWire 1 }
         }
-        set kept [dict get [lindex [lmap e [$::_client omemo decisionsSnapshot] {
+        set kept [dict get [lindex [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
             if {[dict get $e device] != 4242} continue; set e
         }] 0] ts]
         list [dict get [::drafts_h::inner $item] ns] $onWire \
@@ -295,7 +295,7 @@ test omemo-trustsync-list-from-an-own-device-not-verified-is-ignored {decisions 
             [list $acc 777 [$::_client omemo Fingerprint $acc 777] trusted $ts]]]
         ot_event $item
         set ignored [list [lrange [ot_row 4242] 0 1] [$::_client omemo trustOf $acc 777] \
-            [expr {[$::_client omemo decisionsSnapshot] eq ""}] $::ot_events \
+            [expr {[$::_client.omemo.decisions decisionsSnapshot] eq ""}] $::ot_events \
             [expr {[ot_logged "sync: bucket * of the verified tier was signed by a device of ours not verified here: left out"] > 0}]]
         # Verifying it publishes a decision of ours, stamped past that list.
         ot_verify_other
@@ -364,7 +364,7 @@ test omemo-trustsync-the-host-cannot-trust-an-own-device {omemo trust -state tru
         set refused [list [ot_refusal {$::_client omemo trust -jid $acc -device 777 -state trusted}] \
             [ot_refusal {$::_client omemo trust -jid $acc -device 777 -state trusted -blind 1}]]
         set untouched [list [$::_client omemo trustOf $acc 777] $::ot_events \
-            [lmap e [$::_client omemo decisionsSnapshot] { dict get $e jid }]]
+            [lmap e [$::_client.omemo.decisions decisionsSnapshot] { dict get $e jid }]]
         $::_client omemo trust -jid $acc -device 777 -state untrusted
         set declined [$::_client omemo trustOf $acc 777]
         $::_client omemo trust -jid $acc -device 777 -state undecided
@@ -492,6 +492,42 @@ test omemo-trustsync-accepted-key-is-accepted-here {a new key another own device
             [expr {[lindex [ot_row 6161] 3] eq [$h4 fingerprint]}]
     } -result {{compromised 1} undecided 1 {} compromised 1}
 
+test omemo-trustsync-a-changed-key-is-not-trusted-by-a-word-about-the-old-one {a device whose key changed stays compromised here, whatever another own device says of the key it had: only an accepted new key ends it} \
+    {*}$ot_env -body {
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        $::_client omemo set_blind_trust -value 0
+        $::_client omemo SetTrust -jid $acc -device 777 -state trusted
+        ot_romeo 4242 b
+        ot_fetch 4242
+        set r [list [lindex [ot_row 4242] 0]]
+        set ts [clock microseconds]
+        foreach state {trusted untrusted blind} {
+            ot_event [ot_from_other $other [incr ts] [list [list $ROMEO 4242 [$h1 fingerprint] $state $ts]]]
+            lappend r [lindex [ot_row 4242] 0]
+        }
+        set r
+    } -result {compromised compromised compromised compromised}
+
+test omemo-trustsync-verified-is-of-one-key-and-never-blind {a verification counts for the key the user compared alone, not for one accepted after it; and a row trusted blind does not vouch for others even where the mark of its key is still kept} \
+    {*}$ot_env -body {
+        ::drafts_h::other $acc 777
+        ::drafts_h::up $::_client $acc laptop
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set fp1 [$h1 fingerprint]
+        $::_client omemo SetTrust -jid $ROMEO -device 4242 -state trusted
+        set r [list [$::_client omemo Verified $ROMEO 4242 $fp1] [$::_client.omemo.trustsending AtmAuthenticated $ROMEO 4242]]
+        set row [$::_client omemo Row $ROMEO 4242]
+        $::_client omemo PutRow $ROMEO 4242 [dict replace $row blind 1]
+        lappend r [$::_client.omemo.trustsending AtmAuthenticated $ROMEO 4242]
+        $::_client omemo PutRow $ROMEO 4242 $row
+        set h2 [ot_romeo 4242 b]
+        lappend r [$::_client omemo Verified $ROMEO 4242 [$h2 fingerprint]]
+    } -result {1 1 0 0}
+
 test omemo-trustsync-unsigned-unsealed-or-foreign-list-is-refused {a bucket in clear, a sealed one without a signature, or one published by another account is refused with a fixed reason and changes nothing} \
     {*}$ot_env -body {
         set other [::drafts_h::other $acc 777]
@@ -567,11 +603,11 @@ test omemo-trustsync-decision-about-this-device-is-carried-not-applied {what ano
         set ts [expr {[clock microseconds] + 1000000}]
         ot_event [ot_from_other $other $ts [list [list $acc $me $myFp untrusted $ts]]]
         ot_settle
-        set kept [lmap e [$::_client omemo decisionsSnapshot] {
+        set kept [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
             if {[dict get $e device] != $me} continue
             dict get $e state
         }]
-        list $kept [dict get [set [$::_client omemo info vars Decisions]] [list $acc $me] done] $::ot_events
+        list $kept [dict get [set [$::_client.omemo.decisions info vars Decisions]] [list $acc $me] done] $::ot_events
     } -result {untrusted 1 {}}
 
 # -- the start's pull of <NewDevice> -------------------------------------------
@@ -673,7 +709,7 @@ test omemo-trustsync-decision-in-before-the-key-is-not-asked {a device whose key
 
 # The decisions kept here: {jid device state} each, sorted.
 proc ot_kept {} {
-    lsort [lmap e [$::_client omemo decisionsSnapshot] {
+    lsort [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
         list [dict get $e jid] [dict get $e device] [dict get $e state]
     }]
 }
@@ -695,7 +731,7 @@ test omemo-trustsync-unlisted-device-decision-dropped-unless-by-hand {once a con
         ot_put $ROMEO 6161 accepted [clock microseconds]
         $::_client omemo trust -jid $ROMEO -device 7171 -state undecided
         ::drafts_h::settle $acc
-        set gone [dict get [lindex [lmap e [$::_client omemo decisionsSnapshot] {
+        set gone [dict get [lindex [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
             if {[dict get $e device] != 6161} continue; set e
         }] 0] ts]
         # One list known, the other not: nothing judged yet.
@@ -736,7 +772,7 @@ test omemo-trustsync-a-take-back-survives-compaction {a verification taken back 
         foreach d {4242 6161} { set h($d) [ot_romeo $d]; ot_fetch $d }
         $::_client omemo trust -jid $ROMEO -device 6161 -state trusted
         ::drafts_h::settle $acc
-        set trustedTs [dict get [lindex [lmap e [$::_client omemo decisionsSnapshot] {
+        set trustedTs [dict get [lindex [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
             if {[dict get $e device] != 6161} continue; set e
         }] 0] ts]
         $::_client omemo trust -jid $ROMEO -device 6161 -state undecided
@@ -857,7 +893,7 @@ test omemo-trustsync-decision-dedup-follows-the-row {a decision the same as the 
         ot_fetch 4242
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
         ot_settle
-        set ts1 [dict get [lindex [$::_client omemo decisionsSnapshot] 0] ts]
+        set ts1 [dict get [lindex [$::_client.omemo.decisions decisionsSnapshot] 0] ts]
         # What 1.2.4 left: the row trusted blind, the decision still trusted.
         set row [$::_client omemo Row $ROMEO 4242]
         $::_client omemo PutRow $ROMEO 4242 [dict replace $row blind 1]
@@ -867,12 +903,12 @@ test omemo-trustsync-decision-dedup-follows-the-row {a decision the same as the 
         set a [ot_opened_blind $other]
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
         ot_settle
-        set ts3 [dict get [lindex [$::_client omemo decisionsSnapshot] 0] ts]
+        set ts3 [dict get [lindex [$::_client.omemo.decisions decisionsSnapshot] 0] ts]
         # The same row moved again behind the decision's back: untrusted.
         $::_client omemo PutRow $ROMEO 4242 [dict replace [$::_client omemo Row $ROMEO 4242] trust untrusted]
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
         ot_settle
-        set ts4 [dict get [lindex [$::_client omemo decisionsSnapshot] 0] ts]
+        set ts4 [dict get [lindex [$::_client.omemo.decisions decisionsSnapshot] 0] ts]
         set e [[ot_tier] own_get [ot_key $ROMEO 4242]]
         list $a [ot_opened_blind $other] [expr {$ts3 > $ts1}] [expr {$ts4 > $ts3}] \
             [expr {[dict get $e ts] == $ts4}] [dict get $e del]
@@ -923,7 +959,7 @@ test omemo-trustsync-blind-attribute-only-on-undecided {"blind":true on any stat
             [list $ROMEO 5151 [$h2 fingerprint] undecided $ts 1]]]
         $::_client omemo trust -jid $ROMEO -device 7171 -state untrusted
         ot_settle
-        list [lrange [ot_row 4242] 0 1] [lsort [lmap e [$::_client omemo decisionsSnapshot] {
+        list [lrange [ot_row 4242] 0 1] [lsort [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
             if {[dict get $e jid] ne $ROMEO} continue
             list [dict get $e device] [dict get $e state] [dict getdef $e blind ""]
         }]] [lsort [ot_opened_blind $other]]
@@ -951,7 +987,7 @@ test omemo-trustsync-anothers-entry-in-our-bucket-is-carried-as-it-came {an entr
             if {$k ni [list privacy-device/$own [ot_key $ROMEO 4242]]} continue
             list [string map [list $own OWN] $k] [string map [list $own OWN] [xsearch $e -get @dev]] \
                 [expr {[xsearch $e -get @ts] eq $ts}] [string match {*"blind":true*} [xsearch $e -get body]]
-        }]] [lrange [ot_row 4242] 0 1] [lmap e [$::_client omemo decisionsSnapshot] {
+        }]] [lrange [ot_row 4242] 0 1] [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
             if {[dict get $e jid] ne $ROMEO} continue
             list [dict get $e state] [dict getdef $e blind ""]
         }]
@@ -1028,7 +1064,7 @@ test omemo-trustsync-blind-trust-and-untrusted-newest-wins {between a blind trus
             [list $ROMEO 4242 [$h1 fingerprint] untrusted [expr {$ts2 + 1}]]]]
         lappend out [lrange [ot_row 4242] 0 1]
         $::_client omemo trust -jid $ROMEO -device 4242 -state untrusted
-        set b [dict get [lindex [$::_client omemo decisionsSnapshot] end] ts]
+        set b [dict get [lindex [$::_client.omemo.decisions decisionsSnapshot] end] ts]
         ot_event [ot_from_other $other 0 [list \
             [list $ROMEO 4242 [$h1 fingerprint] blind [expr {$b - 1}]]]]
         lappend out [lrange [ot_row 4242] 0 1]
@@ -1042,7 +1078,7 @@ test omemo-trustsync-blind-trust-from-an-unverified-own-device-is-ignored {a `bl
         ot_fetch 4242
         set ts [clock microseconds]
         ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] blind $ts]]]
-        list [lrange [ot_row 4242] 0 1] $::ot_events [$::_client omemo decisionsSnapshot]
+        list [lrange [ot_row 4242] 0 1] $::ot_events [$::_client.omemo.decisions decisionsSnapshot]
     } -result {{undecided 0} {} {}}
 
 test omemo-trustsync-blind-trust-waits-for-the-pin {a `blind` for a device whose key this device has not pinned waits, and makes it trusted blind once its bundle brings that key, never told as <NewDevice>; one for another key changes nothing} \
@@ -1080,7 +1116,7 @@ test omemo-trustsync-blind-trust-policy-alone-is-not-published {what the blind-t
         ot_fetch 4242
         ot_settle
         set taken [expr {[lindex [ot_row 4242] 2] eq [$h1b fingerprint]}]
-        set none [list [ot_opened $other] [$::_client omemo decisionsSnapshot]]
+        set none [list [ot_opened $other] [$::_client.omemo.decisions decisionsSnapshot]]
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted -blind 1
         ot_settle
         list $usable $taken $none [ot_opened_blind $other]
@@ -1097,11 +1133,11 @@ test omemo-trustsync-blind-entry-and-older-readers {a state this version does no
         ot_fetch 4242; ot_fetch 5151
         set ts [clock microseconds]
         ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] frobbed $ts]]]
-        set unknown [list [lrange [ot_row 4242] 0 1] [lmap e [$::_client omemo decisionsSnapshot] {
+        set unknown [list [lrange [ot_row 4242] 0 1] [lmap e [$::_client.omemo.decisions decisionsSnapshot] {
             if {[dict get $e jid] ne $ROMEO} continue
             set e
         }]]
-        set dropped [$::_client omemo DecisionDroppable $ROMEO 5151 \
+        set dropped [$::_client.omemo.decisions DecisionDroppable $ROMEO 5151 \
             [dict create fp [$h2 fingerprint] state blind ts 1 done 1]]
         list $unknown $dropped
     } -result {{{undecided 0} {}} 0}
@@ -1115,8 +1151,8 @@ test omemo-trustsync-blind-trust-is-no-floor-for-a-trust-message {a trust messag
         set ts [clock microseconds]
         $::_client omemo PutDecision $ROMEO 4242 [dict create fp $fp state blind ts $ts done 1]
         set older [list [expr {$ts - 10000000}] 1]
-        list [$::_client omemo AtmInOrder $ROMEO 4242 $fp trusted $older] \
-            [$::_client omemo AtmInOrder $ROMEO 4242 $fp untrusted $older]
+        list [$::_client.omemo.trustsending AtmInOrder $ROMEO 4242 $fp trusted $older] \
+            [$::_client.omemo.trustsending AtmInOrder $ROMEO 4242 $fp untrusted $older]
     } -result {1 0}
 # -- the store: per device, a full store, compaction as tombstones ------------
 
@@ -1156,7 +1192,7 @@ test omemo-trustsync-a-full-store-leaves-the-decision-in-force {a decision the s
         }
         $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
         list [lrange [ot_row 4242] 0 1] [[ot_tier] own_get [ot_key $ROMEO 4242]] \
-            [llength [$::_client omemo decisionsSnapshot]] \
+            [llength [$::_client.omemo.decisions decisionsSnapshot]] \
             [ot_logged "OMEMO: the trust decision about $ROMEO/4242 stays on this device, not synced: *"]
     } -result {{trusted 1} {} 1 1}
 
@@ -1193,8 +1229,8 @@ test omemo-trustsync-compaction-is-a-tombstone-and-another-device-s-drops-an-acc
 # its start), held before ($held 1) or not.
 proc ot_not_moved {held} {
     $::_client setting set -key sync_moved:omemo-trust -value ""
-    set [$::_client omemo info vars HeldBefore] [dict create omemo-trust $held]
-    $::_client omemo DeclareOld omemo-trust
+    set [$::_client.omemo.migrate info vars HeldBefore] [dict create omemo-trust $held]
+    $::_client.omemo.migrate DeclareOld omemo-trust
 }
 
 proc ot_features {} {
@@ -1467,7 +1503,7 @@ test omemo-trustsync-a-verification-from-before-the-move-keeps-the-devices-in-us
         set h3 [ot_romeo 6161]
         ot_fetch 6161
         list $before [lrange [ot_row 4242] 0 1] [lrange [ot_row 5151] 0 1] [ot_usable 5151] $::ot_events \
-            [ot_entry 5151] [lindex [ot_row 6161] 0] [ot_usable 6161] [$::_client omemo CarryBlind] \
+            [ot_entry 5151] [lindex [ot_row 6161] 0] [ot_usable 6161] [$::_client.omemo.migrate CarryBlind] \
             [ot_logged "*5151: stays trusted blind*"]
     } -result [list {1 1} {trusted 1} {trusted 0} 1 [list [list $ROMEO 5151 trusted] [list $ROMEO 4242 trusted]] \
         {} undecided 0 {} 1]
@@ -1552,7 +1588,7 @@ test omemo-trustsync-a-far-trust-kept-yields-to-a-real-refusal {this device veri
             [::tacky::core::storage::op_module_put_text $accId sync.v b:$bid $b]]
         [ot_tier] OnDown
         [ot_tier] Load
-        set [$::_client omemo info vars DecisionsLoaded] 0
+        set [$::_client.omemo.decisions info vars DecisionsLoaded] 0
         set [$::_client omemo info vars SyncWatched] 0
         $::_client omemo SyncTier
         set before [lrange [ot_row 4242] 0 1]
@@ -1579,7 +1615,7 @@ test omemo-trustsync-a-far-refusal-kept-stands {a refusal of romeo's 4242 kept s
         set d [[$::_client store] module_get_text [$::_client account_id] $m $k]
         [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] $m $k \
             [dict remove [dict replace $d ts 253402300800000000] at]]]
-        set [$::_client omemo info vars DecisionsLoaded] 0
+        set [$::_client.omemo.decisions info vars DecisionsLoaded] 0
         set ts [expr {[clock microseconds] - 1000000}]
         ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts]]]
         ot_settle
@@ -1604,5 +1640,122 @@ test omemo-trustsync-a-far-old-list-stamp-kept-heals {1.3.10's trust list stamp 
         ot_settle
         list $healed [lrange [ot_row 4242] 0 1]
     } -result {1 {trusted 1}}
+
+# -- entries and rows no case held (2026-12-25) --------------------------------------
+
+test omemo-trustsync-an-entry-that-is-no-decision-is-left-out {entries of the verified tier whose JID is unprepared or has a resource, whose device is no device id, whose fingerprint or state is none, or whose value is no object change nothing and are not kept} \
+    {*}$ot_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set romeo [ot_romeo 4242]
+        ot_fetch 4242
+        set fp [$romeo fingerprint]
+        set ts [clock microseconds]
+        set good [ot_json $fp untrusted]
+        foreach {key value} [list \
+            omemo-trust/ROMEO@montague.lit/4242 $good \
+            omemo-trust/romeo@montague.lit/garden/4242 $good \
+            omemo-trust/romeo@montague.lit/0 $good \
+            omemo-trust/romeo@montague.lit/x $good \
+            omemo-trust/4242 $good \
+            omemo-trust/romeo@montague.lit/4242 [ot_json zz untrusted] \
+            omemo-trust/romeo@montague.lit/4242 [ot_json $fp compromised] \
+            omemo-trust/romeo@montague.lit/4242 {[1,2} \
+            omemo-trust/romeo@montague.lit/4242 {"x"}] {
+            $::_client omemo TrustEntryChanged $key [dict create ts [incr ts] del 0 value $value] 1
+        }
+        set bad [list [lindex [ot_row 4242] 0] [llength [$::_client.omemo.decisions decisionsSnapshot]]]
+        # One of our own writes is no news either; the same from another is.
+        $::_client omemo TrustEntryChanged omemo-trust/$ROMEO/4242 [dict create ts [incr ts] del 0 value $good] 0
+        lappend bad [lindex [ot_row 4242] 0]
+        $::_client omemo TrustEntryChanged omemo-trust/$ROMEO/4242 [dict create ts [incr ts] del 0 value $good] 1
+        lappend bad [lindex [ot_row 4242] 0]
+    } -result {undecided 0 undecided untrusted}
+
+test omemo-trustsync-the-old-list-s-bad-entries-are-left-out {1.3.10's list: a <device/> with an unprepared JID, no device id, no fingerprint, an unknown state or no stamp is left out, of two for one device the newer counts, and XML that is no such list is an error} \
+    {*}$ot_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set romeo [ot_romeo 4242]
+        ot_fetch 4242
+        set fp [$romeo fingerprint]
+        set xml [::tacky::core::xml::write [j decisions -ns $NS_OT {
+            j device -jid Romeo@montague.lit -id 4242 -fp $fp -state trusted -ts 900
+            j device -jid $ROMEO -id 0 -fp $fp -state trusted -ts 900
+            j device -jid $ROMEO -id 4242 -fp zz -state trusted -ts 900
+            j device -jid $ROMEO -id 4242 -fp $fp -state compromised -ts 900
+            j device -jid $ROMEO -id 4242 -fp $fp -state trusted -ts 0
+            j device -jid $ROMEO -id 4242 -fp $fp -state untrusted -ts 800
+            j device -jid $ROMEO -id 4242 -fp $fp -state trusted -ts 700
+        }]]
+        $::_client.omemo.migrate ApplyDecisionsItem 1000 $xml $acc
+        set bad [catch {$::_client.omemo.migrate ApplyDecisionsItem 1000 "<other xmlns='$NS_OT'/>" $acc}]
+        list $bad [lindex [ot_row 4242] 0] \
+            [lmap e [$::_client.omemo.decisions decisionsSnapshot] { list [dict get $e device] [dict get $e state] [dict get $e ts] }]
+    } -result {1 untrusted {{4242 untrusted 800}}}
+
+test omemo-trustsync-rows-kept-too-far-ahead-heal-by-their-direction {decisions and stones read back with a stamp past the store's bound: a grant is stamped 1, a refusal and a stone now; a grant only a little ahead keeps its stamp and counts as taken now; a row that is no decision is left out} \
+    {*}$ot_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set st [$::_client store]; set aid [$::_client account_id]
+        set now [clock microseconds]
+        set far [expr {$now + 10 * $::tacky_sync::GC_SKEW_US}]
+        set near [expr {$now + 60000000}]
+        set fp [string repeat ab 32]
+        set ops {}
+        foreach {k d} [list \
+            [list a@x.lit 1] [dict create fp $fp state trusted ts $far done 1] \
+            [list a@x.lit 2] [dict create fp $fp state untrusted ts $far done 1] \
+            [list a@x.lit 3] [dict create fp $fp state trusted ts $near done 1] \
+            [list a@x.lit 4] {no dict} \
+            [list gone b@x.lit 5] $far [list gone b@x.lit 6] 77 [list gone b@x.lit 7] x] {
+            lappend ops [::tacky::core::storage::op_module_put_text $aid omemo_decision $k $d]
+        }
+        $st commit $ops
+        set o [tacky_omemo ::ot_second -client $::_client]
+        try {
+            $o.decisions LoadDecisions
+            set got {}
+            foreach e [$o.decisions decisionsSnapshot] {
+                if {[dict get $e jid] ne "a@x.lit"} continue
+                set ts [dict get $e ts]
+                lappend got [list [dict get $e device] [dict get $e state] \
+                    [expr {$ts == 1 ? "one" : $ts == $near ? "kept" : abs($ts - $now) < 60000000 ? "now" : "far"}]]
+            }
+            # The stones: an entry no newer is not taken back in.
+            foreach {dev ts} [list 5 [expr {$now - 60000000}] 6 77 6 78 5 [expr {$now + 60000000}]] {
+                $o.decisions TakeDecision [dict create jid b@x.lit device $dev fingerprint $fp state trusted ts $ts]
+                lappend got [llength [lsearch -all -inline [$o.decisions decisionsSnapshot] *b@x.lit*]]
+            }
+            set got
+        } finally { $o destroy }
+    } -result {{1 trusted one} {2 untrusted now} {3 trusted kept} 0 0 1 2}
+
+test omemo-trustsync-an-accepted-key-held-already-is-no-change {an `accepted` for the key this device holds already is in force without touching the row, its trust and what it proved} \
+    {*}$ot_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set romeo [ot_romeo 4242]
+        ot_fetch 4242
+        $::_client omemo trust -jid $ROMEO -device 4242 -state trusted
+        set before [$::_client omemo Row $ROMEO 4242]
+        $::_client.omemo.decisions TakeDecision [dict create jid $ROMEO device 4242 fingerprint [$romeo fingerprint] \
+            state accepted ts [expr {[clock microseconds] + 1000000}]]
+        list [expr {[$::_client omemo Row $ROMEO 4242] eq $before}] [lrange [ot_row 4242] 0 1]
+    } -result {1 {trusted 1}}
+
+test omemo-trustsync-the-old-chat-list-is-read-strictly {1.3.10's chat list: a ?join JID, one with an enabled that is no 0 or 1, an unknown mode and a JID named twice are left out, no mode is auto, and XML that is no such list is an error} \
+    {*}$ot_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set ns $::xmpp::client::omemo::NS_CHATS
+        set xml [::tacky::core::xml::write [j chats -ns $ns {
+            j chat -jid lab@chat.lit?join -enabled 0
+            j chat -jid a@x.lit -enabled maybe -mode modern
+            j chat -jid b@x.lit -enabled 0 -mode plain
+            j chat -jid c@x.lit -enabled 0
+            j chat -jid c@x.lit -enabled 1 -mode modern
+            j chat -jid d@x.lit -mode modern
+        }]]
+        $::_client.omemo.migrate ApplyChatsItem 5 $xml $acc
+        list [catch {$::_client.omemo.migrate ApplyChatsItem 5 "<chats xmlns='other'/>" $acc}] \
+            [lindex [$::_client.omemo.migrate chatsSnapshot] 1]
+    } -result {1 {{jid c@x.lit enabled 0 mode auto} {jid d@x.lit enabled {} mode modern}}}
 
 cleanupTests

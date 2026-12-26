@@ -1,4 +1,4 @@
-# OpenPGP for XMPP (XEP-0373 and XEP-0374, tacky/xmpp/modules/ox.tcl) over a
+# OpenPGP for XMPP (XEP-0373 and XEP-0374, tacky/xmpp/encryption/openpgp/openpgp.tcl) over a
 # real server's PEP, carbons and archive: the keys published and read, a
 # message each way, the second device given the key by the backup code and
 # reading what came to the first, and the key gone from the server once

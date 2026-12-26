@@ -1,5 +1,5 @@
 # XEP-0477 (Pubsub Targeted Encryption) on the account's own state nodes
-# (chatsync.tcl, pte_seal.tcl, pte.tcl): items go out as <encrypted
+# (mute.tcl, seal.tcl, pte.tcl): items go out as <encrypted
 # xmlns='urn:xmpp:pte:0' by='<account>' type='https://ns.another.im/sealed/1'>
 # around the drafts' seal, and are read back from another own device; an
 # item naming another account, another mechanism, or sealed for another
@@ -58,7 +58,7 @@ proc pte_open {node itemId payload o} {
 
 proc pte_later {} { expr {([clock seconds] + 60) * 1000000} }
 
-# The move of the old mute list (chatsync.tcl) with $item on its node: this
+# The move of the old mute list (mute.tcl) with $item on its node: this
 # device, up already, as a 1.3.10 one at its first session after the
 # update, holding a list stamped $stamp; then that session.
 proc pte_move {item {stamp 1}} {

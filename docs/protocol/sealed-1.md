@@ -5,8 +5,8 @@
 | **Namespace** | `https://ns.another.im/sealed/1` (a XEP-0477 mechanism); the keys node is [`https://ns.another.im/drafts-keys/0`](drafts-keys-0.md) |
 | **Status** | Implemented, 🔵 MOSTLY in docs/features.md |
 | **Since** | v1.0.0-alpha5 (as `urn:libtacky:sealed:1`); `https://ns.another.im/sealed/1` since v1.3.0-beta4 (its `urn:` name of README.md's rename table from v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/pte_seal.tcl` (the seal, the keys, re-sealing, `tacky_pte_list`), `tacky/xmpp/modules/pte.tcl` (the XEP-0477 wrapper), `tacky/xmpp/modules/pubsub.tcl` (`publishPrivate`, `encryptItem`, `openItem`), `ext/crypto/crypto.c` (`box_seal`) |
-| **Disco feature** | `urn:xmpp:pte:0` and `https://ns.another.im/sealed/1` (`pte_seal.tcl:constructor`) |
+| **Code** | `tacky/xmpp/devices/seal.tcl` (the seal, the keys, re-sealing, `tacky_pte_list`), `tacky/xmpp/devices/pte.tcl` (the XEP-0477 wrapper), `tacky/xmpp/discovery/pubsub.tcl` (`publishPrivate`, `encryptItem`, `openItem`), `ext/crypto/crypto.c` (`box_seal`) |
+| **Disco feature** | `urn:xmpp:pte:0` and `https://ns.another.im/sealed/1` (`seal.tcl:constructor`) |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, XEP-0384 (the OMEMO identity and device list), [drafts-keys-0.md](drafts-keys-0.md) |
 
 ## 1. Purpose and requirements
@@ -42,7 +42,7 @@ So `https://ns.another.im/sealed/1` is a XEP-0477 mechanism of libtacky's own:
 ## 3. Wire format
 
 An item of a sealed node carries, in its payload's place, one XEP-0477
-element (`pte.tcl:wrap`, `pte_seal.tcl:seal`):
+element (`pte.tcl:wrap`, `seal.tcl:seal`):
 
 ```xml
 <item id='current'>
@@ -62,7 +62,7 @@ element (`pte.tcl:wrap`, `pte_seal.tcl:seal`):
   child (`pte.tcl:unwrap`).
 - `ts`: whole seconds, `%Y-%m-%dT%H:%M:%SZ`. `usec`: 0 to 999999, the
   microseconds in that second. Together they are the *stamp*, an integer in
-  microseconds (`pte_seal.tcl:::xmpp::client::pte_seal::stampOf`; a missing
+  microseconds (`seal.tcl:::xmpp::client::pte_seal::stampOf`; a missing
   or malformed `usec` reads as 0, a missing or malformed `ts` as no stamp).
 - `<payload iv>`: base64 of a 12-byte IV; the body is base64 of the
   AES-256-GCM ciphertext with its 16-byte tag appended.
@@ -78,7 +78,7 @@ The plaintext is the UTF-8 XML of the node's real payload (for example
 
 ### 3.1 Cryptography
 
-`pte_seal.tcl:::xmpp::client::pte_seal::seal`:
+`seal.tcl:::xmpp::client::pte_seal::seal`:
 
 1. A fresh 32-byte content key K and a 12-byte IV.
 2. `ct = AES-256-GCM(K, IV, AAD, plaintext)`, with
@@ -111,7 +111,7 @@ or reordered.
 ## 4. Node and configuration
 
 A sealed node is a private PEP node on the account's own service, published
-with these publish-options (`pte_seal.tcl:::xmpp::client::pte_seal::privateOptions`):
+with these publish-options (`seal.tcl:::xmpp::client::pte_seal::privateOptions`):
 
 | field | value |
 |---|---|
@@ -161,7 +161,7 @@ module (no caller today).
 
 ### 5.1 Recipients (writer)
 
-`pte_seal.tcl:SealRecipients`: this device, always, and each own device
+`seal.tcl:SealRecipients`: this device, always, and each own device
 whose key in [drafts-keys-0.md](drafts-keys-0.md) carries a signature that
 verifies under the identity OMEMO holds for that device (`VerifiedKey`) and
 that OMEMO would encrypt to (`OwnDeviceTrusted`): trusted, or undecided
@@ -179,7 +179,7 @@ An item is applied only when all of these hold, in this order:
 1. The PTE element is well formed: one child, `by` a bare JID, a `type`
    (`pte.tcl:unwrap`).
 2. `by` is this account's bare JID, whatever the server put in the event's
-   `from` (`pte_seal.tcl:pteEnvelope`).
+   `from` (`seal.tcl:pteEnvelope`).
 3. `type` is `https://ns.another.im/sealed/1` and the child is `<sealed/>` of it. An
    OMEMO 2 item is refused on these nodes: a device could open it once only.
 4. The signature is well formed (`signature`) and verifies under the
@@ -224,10 +224,8 @@ Failures carry an errorcode and one fixed reason, never the content
 
 ### 5.3 Ordering and replay
 
-The stamp is signed. The synced lists (`tacky_pte_list:Apply`), drafts
-(`chatsync.tcl:ApplyDraftItem`), and since 1.1.0-beta1 the mute list and
-the pins (`chatsync.tcl:StatePayloadIn`, their stamps kept in the account's
-settings `chatsync_mutes_ts` and `chatsync_pins_ts`) apply only an item
+The stamp is signed. The synced lists (`tacky_pte_list:Apply`), and until
+1.3.10 the drafts, the mute list and the pins, apply only an item
 strictly newer than the one held; an equal stamp is the device's own
 publish, or the same item sealed again (§5.4). See their specs for what
 carries no stamp.
@@ -236,7 +234,7 @@ carries no stamp.
 
 An item is sealed to the recipients of the moment. When the recipients grow
 (a key arrives, or a device becomes one OMEMO encrypts to: `omemo
-<TrustList>` for our JID, `<BlindTrust>`), `pte_seal.tcl:CheckRecipients`
+<TrustList>` for our JID, `<BlindTrust>`), `seal.tcl:CheckRecipients`
 compares them with `reseal_covered` in the module store and, if a new one
 is there, waits a random 0.5 to 5 s (`RESEAL_JITTER_MS`) and runs `Reseal`.
 `ResealItem` reads every resealable node and re-publishes each item it can
@@ -252,8 +250,8 @@ current draft here, and a change that crossed the copy is put right after
 it ([drafts-0.md §5](drafts-0.md#5-processing)).
 
 The new device hears of that copy as the node's event. Since an event can
-be missed, a synced list (`tacky_pte_list`), and since 1.3.0 the drafts,
-the mute list and the pins (`chatsync.tcl:Refetch`), whose read found an
+be missed, a synced list (`tacky_pte_list`), and until 1.3.10 the
+drafts, the mute list and the pins, whose read found an
 item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
 10 min later (`REFETCH_MS`, once each a connection), until a read opens it.
 
@@ -263,7 +261,7 @@ item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
   (`keypair.tcl`).
 - A device without an OMEMO identity publishes no sealed item. Drafts, tags,
   pinned chats, auto-fetch hosts and OMEMO choices then stay on the device;
-  the mute list and pins go out in clear (`chatsync.tcl:StatePayloadOut`).
+  until 1.3.10 the mute list and pins went out in clear.
 - No key and no plaintext is ever logged.
 
 ## 7. Security considerations

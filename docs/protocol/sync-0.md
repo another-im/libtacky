@@ -5,7 +5,7 @@
 | **Namespaces** | `https://ns.another.im/sync/0` (the private store: payloads, and the nodes `…/sync/0`, `…/sync/0#verified`, `…/sync/0#secret`), `https://ns.another.im/shared/0` (items shared with contacts: nodes and payloads; the bytes in `…#data`) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | v1.3.0; the verified and secret tiers and libtacky's own entries since 1.4.0 |
-| **Code** | `tacky/xmpp/modules/sync.tcl` (the store), `tacky/xmpp/modules/shared.tcl` (shared items), `tacky/xmpp/modules/cleanup.tcl` (the 1.3 betas' data deleted once), `tacky/xmpp/modules/pte_seal.tcl` (the seal) |
+| **Code** | `tacky/xmpp/devices/sync.tcl` (the store), `tacky/xmpp/people/shareditems.tcl` (shared items), `tacky/xmpp/store/cleanup.tcl` (the 1.3 betas' data deleted once), `tacky/xmpp/devices/seal.tcl` (the seal) |
 | **Disco feature** | `https://ns.another.im/sync/0+notify`, `https://ns.another.im/sync/0#verified+notify`, `https://ns.another.im/sync/0#secret+notify` (since 1.4.0); `https://ns.another.im/shared/0/open+notify`, `…/presence+notify`, `…/roster+notify`, `…/whitelist+notify` |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md), [drafts-keys-0.md](drafts-keys-0.md) |
 

@@ -209,7 +209,7 @@ namespace eval ::test::omemo_atm_int {
     # The trust messages bob holds from devices not authenticated yet, as
     # {from dev xml}.
     proc postponed {c} {
-        set kept [$c omemo AtmText postponed]
+        set kept [$c.omemo.trustsending AtmText postponed]
         if {[catch {llength $kept}]} { return {} }
         lmap e $kept { lrange $e 0 2 }
     }

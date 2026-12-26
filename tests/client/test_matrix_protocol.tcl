@@ -1,4 +1,4 @@
-# tacky::xmpp::matrix (tacky/xmpp/matrix.tcl): Matrix's end-to-end
+# tacky::xmpp::matrix (tacky/xmpp/encryption/olm/olm-protocol.tcl): Matrix's end-to-end
 # encryption, the device's side with no XMPP. Canonical JSON against the
 # spec's own examples and a Unicode key order, signing and verifying device
 # keys, one-time keys and cross-signing keys, every refusal of the Olm
@@ -680,6 +680,24 @@ test matrix-protocol-sas-a-mac-that-does-not-verify-cancels \
     set A [dict get $r state]
     list $held [lmap e [dict get $r out] { lindex $e 0 }] [dict get $A stage] [dict get $A code]
 } -result {{keys 0} {m.key.verification.mac m.key.verification.cancel} cancelled m.key_mismatch}
+
+test matrix-protocol-sas-the-list-of-keys-is-whole-and-names-one-we-know \
+    {bob's MACs with one of his two keys left out no longer fit his MAC of the list: cancelled m.key_mismatch, though the one left verifies; as he sent them they do; and MACs of keys none of which we hold for him verify nothing: cancelled too} -body {
+    set out {}
+    foreach how {whole short unknown} {
+        ::t::sasToEmoji to_device
+        set his [dict create ed25519:BOBDEV BBBBBOBKEY ed25519:MASTERB MASTERB]
+        set held [if {$how eq "unknown"} {dict create ed25519:OTHER OTHERKEY} else {set his}]
+        set A [dict get [::t::sas mac $A [dict create ed25519:ANNDEV AAAAANNKEY] $held] state]
+        set m [lindex [dict get [::t::sas mac $B $his [dict create ed25519:ANNDEV AAAAANNKEY]] out] 0 1]
+        if {$how eq "short"} {
+            set m [::t::jput $m mac [::t::jobj ed25519:BOBDEV [::t::jstr [::t::jval $m mac ed25519:BOBDEV]]]]
+        }
+        set A [dict get [::t::sas receive $A m.key.verification.mac $m $::t::NOW] state]
+        lappend out [list [dict get $A stage] [dict get $A code] [dict get $A verified]]
+    }
+    set out
+} -result {{mac {} {ed25519:BOBDEV ed25519:MASTERB}} {cancelled m.key_mismatch {}} {cancelled m.key_mismatch {}}}
 
 test matrix-protocol-sas-out-of-order-unknown-method-and-timeout \
     {a key before any start is m.unexpected_message; a start without curve25519-hkdf-sha256 m.unknown_method; ten minutes m.timeout; a cancel from the peer ends it} -body {

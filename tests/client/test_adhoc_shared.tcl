@@ -1,4 +1,4 @@
-# tacky_adhoc's responder (tacky/xmpp/modules/adhoc.tcl) against a minimal fake
+# tacky_adhoc's responder (tacky/xmpp/discovery/adhoc.tcl) against a minimal fake
 # entity, no stream: the module is sourced on its own over tacky::xmpp, as a
 # component loads it, and talks only to the entity interface of
 # /data/another-im's shared-modules contract (kind, cget -jid, iq
@@ -14,7 +14,7 @@ namespace import ::tcltest::*
 package require tacky::core::type
 package require tacky::xmpp
 
-source [file normalize [file join [file dirname [info script]] .. .. tacky xmpp modules adhoc.tcl]]
+source [file normalize [file join [file dirname [info script]] .. .. tacky xmpp discovery adhoc.tcl]]
 
 set ::NS_COMMANDS http://jabber.org/protocol/commands
 set ::NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas

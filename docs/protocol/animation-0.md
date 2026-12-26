@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/animation/0` (an element in a XEP-0446 `<file/>`) |
 | **Status** | Implemented (read and written; written by libtacky since v1.3.0 and by tackygram) |
 | **Since** | v1.1.15 |
-| **Code** | `tacky/xmpp/modules/message.tcl`: read by `MergeFileMetadata` (which `ExtractSfsAttachments` and `ExtractSimsAttachments` call), written by `SfsNode`, `ShareNodes` and `LegacySimsNode` for `send_file -animation` and `send_album` (`AnimationMime`) |
+| **Code** | `tacky/xmpp/messages/message/content/filemetadata.tcl`: read by `MergeFileMetadata` (for `ExtractSfsAttachments` and `ExtractSimsAttachments`); `tacky/xmpp/messages/message/content/animation.tcl` (`AnimationMime`, `AnimationNode`); written by `tacky/xmpp/messages/message/shares.tcl` (`sfs`, `sims`, `simsBare`) for `send_file -animation` and `send_album` |
 | **Disco feature** | none |
 | **Depends on** | XEP-0446 (the `<file/>` it sits in), XEP-0447 or XEP-0385 (the share) |
 
@@ -100,7 +100,7 @@ Sender:
   medium `animation`: a document with `documentAttributeAnimated` that is
   a video, or an `image/gif`).
 
-Receiver (`message.tcl MergeFileMetadata`):
+Receiver (`filemetadata.tcl MergeFileMetadata`):
 
 - A share whose `<file/>` has the element and whose media type is
   `video/*` or `image/gif` is an attachment of `kind` `animation`

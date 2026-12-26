@@ -489,7 +489,7 @@ namespace eval ::test::message_int {
             # history -before $ts: local is empty older than the anchor
             # and bounded by the hole, so MAM fires. Server has
             # nothing older and returns empty + complete=true, so
-            # OnFetch removes the bounding hole.
+            # pages.tcl (OnPage) removes the bounding hole.
             historyWait -acc $ROMEO -chat $JULIET -before $ts -limit 50
 
             llength [ms $ROMEO hole list $JULIET]

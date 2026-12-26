@@ -1,4 +1,4 @@
-# XEP-0503 Server-side Spaces (since 1.2.0, tacky/xmpp/modules/spaces.tcl):
+# XEP-0503 Server-side Spaces (since 1.2.0, tacky/xmpp/rooms/spaces.tcl):
 # list, create, join, leave, delete, add_room and remove_room against an
 # in-process pubsub service that keeps its nodes in memory (no rig server
 # names its nodes spaces: Prosody 13 has no pubsub service on the rig, and

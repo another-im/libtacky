@@ -1,5 +1,5 @@
 # The per-chat and all-chats counts of unread messages that named us
-# (messagestore mentionCount / mentionCounts), over an ephemeral store as a
+# (messagestore unreadTally / unreadTallies), over an ephemeral store as a
 # client's would be.
 package require tcltest
 namespace import ::tcltest::*
@@ -25,12 +25,12 @@ proc ms_msg {args} {
     } $args
 }
 
-test messagestore-mention-count-counts-unread-mentions {mentionCount is the chat's unread messages that named us, not every unread one} \
+test messagestore-mention-count-counts-unread-mentions {a tally's mentions are the chat's unread messages that named us, not every unread one} \
     {*}$ms_common -body {
         store store [list [ms_msg timestamp 100 body "juliet, look" mentions_me 1] \
                           [ms_msg timestamp 200 body "no one"] \
                           [ms_msg timestamp 300 body "juliet?" mentions_me 1]]
-        list [store mentionCount room@muc.example.com?join] \
+        list [dict get [store unreadTally room@muc.example.com?join] mentions] \
             [store unreadCount room@muc.example.com?join]
     } -result {2 3}
 
@@ -39,15 +39,15 @@ test messagestore-mention-count-past-the-watermark {a mention behind the read wa
         store store [list [ms_msg timestamp 100 body "juliet, one" mentions_me 1] \
                           [ms_msg timestamp 300 body "juliet, two" mentions_me 1]]
         store markOwnRead room@muc.example.com?join 100
-        store mentionCount room@muc.example.com?join
+        dict get [store unreadTally room@muc.example.com?join] mentions
     } -result 1
 
 test messagestore-mention-count-of-a-quiet-chat {a chat with no messages has no mentions} \
     {*}$ms_common -body {
-        store mentionCount nobody@example.com
+        dict get [store unreadTally nobody@example.com] mentions
     } -result 0
 
-test messagestore-mention-counts-lists-only-chats-with-mentions {mentionCounts names every chat with an unread mention, and leaves the others out} \
+test messagestore-mention-counts-lists-only-chats-with-mentions {the tallies of all chats give each its mentions, none to a chat nobody named us in} \
     {*}$ms_common -body {
         store store [list [ms_msg timestamp 100 body "juliet, one" mentions_me 1] \
                           [ms_msg timestamp 200 body "juliet, two" mentions_me 1]]
@@ -55,14 +55,14 @@ test messagestore-mention-counts-lists-only-chats-with-mentions {mentionCounts n
                                from_jid other@muc.example.com/tybalt mentions_me 1]]
         store store [list [ms_msg timestamp 100 chat_jid alice@example.com \
                                from_jid alice@example.com/phone body plain]]
-        set c [store mentionCounts]
-        list [lsort [dict keys $c]] [dict get $c room@muc.example.com?join] \
-            [dict get $c other@muc.example.com?join]
-    } -result {{other@muc.example.com?join room@muc.example.com?join} 2 1}
+        set out {}
+        dict for {chat tally} [store unreadTallies] { dict set out $chat [dict get $tally mentions] }
+        lsort -stride 2 $out
+    } -result {alice@example.com 0 other@muc.example.com?join 1 room@muc.example.com?join 2}
 
-test messagestore-mention-counts-empty-store {with nothing stored mentionCounts is an empty dict} \
+test messagestore-mention-counts-empty-store {with nothing stored there are no tallies} \
     {*}$ms_common -body {
-        dict size [store mentionCounts]
+        dict size [store unreadTallies]
     } -result 0
 
 # unreadTallies walks the chats and counts each from its read mark on: the

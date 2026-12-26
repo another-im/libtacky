@@ -133,7 +133,7 @@ proc mn_bodies {} {
 # Forget what the module holds in memory, as a restart would: the store's
 # rows stay.
 proc mn_restart {} {
-    foreach v [c.muc info vars] {
+    foreach v [c.muc.membership info vars] {
         if {[string match *::MembershipOf $v]} { array unset $v }
         if {[string match *::MembershipRecent $v]} { set $v {} }
     }

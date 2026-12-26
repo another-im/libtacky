@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/pep-expiry/0` (the `<expires/>` element) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY |
 | **Since** | libtacky v1.1.0-beta1 |
-| **Code** | `tacky/xmpp/modules/pepexpiry.tcl`, `tacky/xmpp/modules/mood.tcl`, `tacky/xmpp/modules/activity.tcl` |
+| **Code** | `tacky/xmpp/people/pepexpiry.tcl`, `tacky/xmpp/people/mood.tcl`, `tacky/xmpp/people/activity.tcl` |
 | **Disco feature** | none |
 | **Depends on** | XEP-0082 (DateTime), XEP-0107 User Mood, XEP-0108 User Activity, XEP-0163 PEP |
 
@@ -95,12 +95,12 @@ server's default access model (presence), no publish-options
 ### 5.2 Reader
 
 - A status whose `at` is already past when it arrives is no status
-  (`mood.tcl:Remember`, `Expired`); one kept in the store reads as none once
+  (`pepstatus.tcl:remember`, `Expired`); one kept in the store reads as none once
   past (`mood get`, `list`).
 - A timer per publishing JID fires `<Changed>` with an empty status at the
-  expiry (`pepexpiry.tcl:watch`, `Fire`; `mood.tcl:OnExpired`), only if the
+  expiry (`pepexpiry.tcl:watch`, `Fire`; `pepstatus.tcl:OnExpired`), only if the
   kept status still carries that expiry. Timers are set again from the store
-  when the client is built (`mood.tcl:WatchKept`), so a restart neither loses
+  when the client is built (`pepstatus.tcl:WatchKept`), so a restart neither loses
   nor delays the change; a long wait is cut into 24-hour steps.
 - The `<expires/>` element is never read as the mood's value or its specific
   mood: children of other namespaces are skipped (`pep_own_child`).

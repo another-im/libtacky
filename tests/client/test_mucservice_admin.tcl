@@ -1,4 +1,4 @@
-# tacky::xmpp::mucservice (tacky/xmpp/mucservice/): what a room answers
+# tacky::xmpp::mucservice (tacky/xmpp/services/mucservice/): what a room answers
 # besides presence and groupchat -- disco of the service and of a room (the
 # identity named by muc#roomconfig_roomname, the features, the roominfo
 # form, empty items, x-roomuser-item, public rooms paged), muc#admin lists

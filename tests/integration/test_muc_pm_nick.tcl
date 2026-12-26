@@ -1,5 +1,5 @@
 # A room's private chat follows its occupant to a new nick, against a real
-# server (message.tcl "A room's private chat follows its occupant"; the
+# server (pmchats.tcl; the
 # report of 2026-12-09: a private message after a nick change opened a new
 # chat). juliet owns the room, romeo is in it; juliet writes to romeo in
 # private, takes another nick and writes again: romeo has one chat, under

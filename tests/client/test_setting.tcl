@@ -432,6 +432,32 @@ test setting-autofetch-everyone-rewritten-at-open {a store holding everyone for 
             logged=$first again=[expr {[llength $::informed] - $first}]
     } -result {contacts never everyone contacts logged=2 again=0}
 
+# -- a setting renamed ---------------------------------------------------------
+
+test setting-olm-enabled-was-matrix-e2e-enabled {olm_enabled is what matrix_e2e_enabled was: a store's row of before is read under the new name, a write goes to that row, the older name is still taken by set, get, get_many and pull, and <Changed>, list and the owner's -onchange say the new one} \
+    -setup {
+        set dir [file tempdir tacky-olmname]
+        set s [tacky_store ::olmn_store -path [file join $dir a.aps]]
+        $s commit [list [::tacky::core::storage::op_app_put setting matrix_e2e_enabled [encoding convertto utf-8 0]]]
+        set ::olmn {}
+        proc ::olmn_owner {emit module event args} { lappend ::olmn [dict get $args -key] [dict get $args -value] }
+        proc ::olmn_change {key value} { lappend ::olmn change $key }
+    } -cleanup {
+        foreach o {::olmn_i ::olmn_store} { catch {$o destroy} }
+        rename ::olmn_owner {}; rename ::olmn_change {}; unset -nocomplain ::olmn
+        file delete -force $dir
+    } -body {
+        tacky_setting ::olmn_i -store $s -owner ::olmn_owner -onchange ::olmn_change
+        set row {{} { ::olmn_store app_get_bytes setting matrix_e2e_enabled }}
+        set out [list [olmn_i Get olm_enabled] [olmn_i list]]
+        olmn_i set -key olm_enabled -value 1
+        lappend out [apply $row] [olmn_i Get olm_enabled]
+        olmn_i set -key matrix_e2e_enabled -value 0
+        lappend out [apply $row] [olmn_i get_many -keys {olm_enabled matrix_e2e_enabled}] [olmn_i list]
+        olmn_i pull -event <Changed> -key matrix_e2e_enabled
+        lappend out $::olmn [catch {olmn_i set -key matrix_e2e_enabled -value sometimes}]
+    } -result {0 olm_enabled 1 1 0 {olm_enabled 0 matrix_e2e_enabled 0} olm_enabled {olm_enabled 1 change olm_enabled olm_enabled 0 change olm_enabled olm_enabled 0} 1}
+
 # -- the schema's bounds (setting set, since 1.3.x) ----------------------------
 
 test setting-check-bounds {set refuses a value outside the schema's type, bounds or values with a clear error and writes nothing; in-bounds values, a clear and an untyped key pass} \
@@ -470,3 +496,23 @@ test setting-check-table {every typed setting's default passes its own check} \
         }
         list [expr {[dict size $::tacky::core::wire::settings] > 30}] $bad
     } -result {1 {}}
+
+test setting-of-the-installation-reaches-the-modules-the-core-does-not-name \
+    {an installation setting written is said on each account's bus (installation:<Setting>): otr, mtproto and matrix take their features out of our caps at 0 and put them back; a subscriber that fails stops none of them} \
+    -constraints {otrBuilt mtprotoBuilt olmBuilt} {*}[tacky_env -mock conn -account user@test.example.com -extra-cleanup {
+        foreach key {otr_enabled mtproto_enabled olm_enabled} { catch {tacky setting set -key $key -value ""} }
+    }] -body {
+        $::_client bus subscribe ::bad installation:<Setting> {apply {{args} { error "no" }}}
+        set has {f { expr {$f in [dict get [$::_client caps own] features]} }}
+        set out {}
+        foreach {key feature} [list otr_enabled urn:xmpp:otr:0 mtproto_enabled $::tacky::xmpp::client::mtproto::NS \
+                olm_enabled $::tacky::xmpp::client::matrix::NSM] {
+            lappend out [apply $has $feature]
+            foreach v {0 1} {
+                tacky setting set -key $key -value $v
+                lappend out [apply $has $feature]
+            }
+        }
+        set out
+    } -result {1 0 1 1 0 1 1 0 1}
+

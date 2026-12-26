@@ -1,7 +1,7 @@
 # Tests for tacky_mood (XEP-0107 User Mood over PEP): publishing and
 # clearing our mood, receiving contacts' and our other devices', the store
 # across restarts, the events, and our presence status following the mood
-# (presencemod.tcl, follow_mood).
+# (presence.tcl, follow_mood).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers

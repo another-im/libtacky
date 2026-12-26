@@ -4,7 +4,7 @@ The Tcl 9 binding of `tacky-otr` (`include/tacky_otr.h`): OTR version 3's
 cryptography as the package `tacky::otr`, commands `tacky::otr::*`, every key
 and secret of the protocol behind a handle, public bytes in and out. The
 protocol itself (the messages, the AKE's and SMP's state machines,
-fragments, TLVs, the store) is `tacky/xmpp/otr.tcl`, the package
+fragments, TLVs, the store) is `tacky/xmpp/encryption/otr/otr-protocol.tcl`, the package
 `tacky::xmpp::otr`. Until 1.3 these were the commands `tacky::crypto::otr::*`
 of the package `tacky::crypto`; the names after the namespace, the arguments
 and the results are unchanged.

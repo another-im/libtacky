@@ -5,8 +5,8 @@
 | **Namespace** | `https://ns.another.im/omemo-link/0` (PEP node and `<claim/>` element); the link's `omemo`, `ofp` and `osec` URI parameters |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (not tried on two phones by hand) |
 | **Since** | libtacky v1.0.0-beta7 |
-| **Code** | `tacky/xmpp/modules/omemolink.tcl`, `tacky/xmpp/modules/account.tcl` (`LoginUri`, `LinkToken`, `add_from_uri`) |
-| **Disco feature** | `https://ns.another.im/omemo-link/0+notify` (omemolink.tcl constructor, `caps addFeature`) |
+| **Code** | `tacky/xmpp/devices/link.tcl`, `tacky/xmpp/account/account.tcl` (`LoginUri`, `LinkToken`, `add_from_uri`) |
+| **Disco feature** | `https://ns.another.im/omemo-link/0+notify` (link.tcl constructor, `caps addFeature`) |
 | **Depends on** | RFC 5122 / XEP-0147 URIs, XEP-0163 PEP, XEP-0223 private PEP, XEP-0384 OMEMO, XEP-0484 (FAST, the link's token) |
 
 ## 1. Purpose and requirements
@@ -54,13 +54,13 @@ The three go together: a link with some but not all of them is refused
 ("the link's OMEMO verification is incomplete"); a malformed one is refused
 too (`account.tcl:LoginUri parse`). The showing device includes them only
 when it has an OMEMO identity (`account.tcl:LinkToken`,
-`omemolink.tcl:offer`).
+`link.tcl:offer`).
 
 ### 3.2 The claim
 
 The scanning device publishes one item to its account's own PEP node
 `https://ns.another.im/omemo-link/0`, item id its own device id
-(`omemolink.tcl:SendClaim`):
+(`link.tcl:SendClaim`):
 
 ```xml
 <iq type='set' id='p1'>
@@ -97,10 +97,10 @@ The scanning device publishes one item to its account's own PEP node
 | `mac` | base64 of HMAC-SHA-256(secret, `"https://ns.another.im/omemo-link/0" NUL account NUL D NUL B NUL FB`), 32 bytes |
 
 `account` is the account's bare JID; the integers are written in decimal;
-the message is UTF-8 (`omemolink.tcl:Mac`).
+the message is UTF-8 (`link.tcl:Mac`).
 
 The showing device retracts the item once it has used it
-(`omemolink.tcl:Retract`).
+(`link.tcl:Retract`).
 
 ## 4. Node and configuration
 
@@ -128,7 +128,7 @@ then verifies the showing device on the scanning one only.
   `omemo_link`, key `offer/<hex of the first 8 bytes>`, with the creation
   time in microseconds), so a link used after a restart still verifies. At
   most 8 offers are kept (the oldest dropped), each for 86400 s
-  (`omemolink.tcl:offer`, `Offers`).
+  (`link.tcl:offer`, `Offers`).
 - Reads the node at `<Ready>` and on each event (`OnReady`, `OnItems`,
   `OnEvent`). For each `<claim/>` (`Claim`):
   1. a claim whose `for` is not this device's id is not ours: skipped
@@ -150,9 +150,9 @@ then verifies the showing device on the scanning one only.
 
 - `expect D F S` (called from `account add_from_uri`): keeps
   `{device fingerprint secret created}` in the store under key `expect`
-  (`omemolink.tcl:expect`); it expires after 86400 s (`Expected`).
+  (`link.tcl:expect`); it expires after 86400 s (`Expected`).
 - `Settle`: once OMEMO pinned a key for our device D (under its bundle's
-  signature, `omemo.tcl:SetBundle`), it is compared with F (`Decide`, role
+  signature, `bundles.tcl:SetBundle`), it is compared with F (`Decide`, role
   `scanned`). Different: `<LinkVerifyFailed>` and the expectation is
   dropped; no claim is published. Equal: D is trusted, the expectation is
   marked verified, and only then the claim is published (`SendClaim`).

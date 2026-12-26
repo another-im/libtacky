@@ -300,13 +300,14 @@ proc ::tacky::xmpp::session::stream::Open {S} {
     Set $S opened 1
     console::Header $S out $attrs
     # XEP-0509: the first header of a dial may carry the authentication
-    # behind it, before the features are read (iap.tcl).
+    # behind it, before the features are read (pipelining.tcl).
     if {[iap::Wanted $S]} { iap::Pipeline $S }
 }
 
 # The header this session opens with: to the domain, version 1.0, from the
-# account's bare JID on a client stream (XEP-0388 servers key their offer
-# on it), and the content namespace a component speaks. A component's
+# account's bare JID on an encrypted client stream (XEP-0388 servers key
+# their offer on it; in the clear, -allow-plain, it is told to nobody on the
+# way, RFC 6120 §4.7.1), and the content namespace a component speaks. A component's
 # header carries no version (XEP-0114 3.1: it is not an RFC 6120 stream).
 # ATTRS are merged over it.
 proc ::tacky::xmpp::session::stream::Header {S attrs} {
@@ -316,7 +317,7 @@ proc ::tacky::xmpp::session::stream::Header {S attrs} {
     if {$mode ne "component"} {
         dict set a version 1.0
     }
-    if {$mode eq "client" && [dict get $cfg -username] ne ""} {
+    if {$mode eq "client" && [dict get $cfg -username] ne "" && [Get $S encrypted] eq "1"} {
         dict set a from "[dict get $cfg -username]@[dict get $cfg -domain]"
     }
     dict set a xmlns [expr {$mode eq "component" ? "jabber:component:accept" : "jabber:client"}]

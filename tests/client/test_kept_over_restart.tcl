@@ -42,32 +42,32 @@ test kept-a-reaction-held-back \
     {*}$kept_common -body {
         set held [dict create emojis {👍 1 007 1e3} rid 0x10 sender "ромео" old {❤️ 1.0}]
         $c message HoldReactions [list $PEER 007] $held
-        $c message HoldReactions [list $ROOMCHAT "цель"] [dict merge $held {lobby 1}]
-        set was [kept_memory message HeldReactions]
-        kept_forget message HeldReactions {}
+        $c message HoldReactions [list $ROOMCHAT "цель"] [dict merge $held {rid 0x11 lobby 1}]
+        set was [kept_memory message.changes Kept]
+        kept_forget message.changes Kept {}
         $c message ReadHeldReactions
-        set now [kept_memory message HeldReactions]
+        set now [kept_memory message.changes Kept]
         set out [list [kept_count reactions_held] [expr {[lsort -stride 2 $now] eq [lsort -stride 2 $was]}] [dict size $now]]
-        foreach key [dict keys $was] { $c message HoldReactions $key "" }
-        kept_forget message HeldReactions {}
+        foreach id [dict keys $was] { $c message HoldReactions [list [dict get $was $id chat] [dict get $was $id target]] "" }
+        kept_forget message.changes Kept {}
         $c message ReadHeldReactions
-        lappend out [kept_count reactions_held] [kept_memory message HeldReactions]
+        lappend out [kept_count reactions_held] [kept_memory message.changes Kept]
     } -result {2 1 2 0 {}}
 
 test kept-a-lobbys-mark \
     {message_lobby: from when a room's rows were stamped by a pending mode} \
     {*}$kept_common -body {
-        $c message LobbyMark $ROOMCHAT 1798115712609820
-        $c message LobbyMark 007@muc.example.com?join 12
-        set was [$c message LobbyMarks]
-        kept_forget message LobbyMarksV {}
-        kept_forget message LobbyMarksRead 0
-        set out [list [kept_count message_lobby] [expr {[lsort -stride 2 [$c message LobbyMarks]] eq [lsort -stride 2 $was]}] \
-            [dict get [$c message LobbyMarks] $ROOMCHAT]]
-        foreach chat [dict keys $was] { $c message LobbyMark $chat "" }
-        kept_forget message LobbyMarksV {}
-        kept_forget message LobbyMarksRead 0
-        lappend out [kept_count message_lobby] [$c message LobbyMarks]
+        $c message lobby mark $ROOMCHAT 1798115712609820
+        $c message lobby mark 007@muc.example.com?join 12
+        set was [$c message lobby marks]
+        kept_forget message.lobby Marks {}
+        kept_forget message.lobby MarksRead 0
+        set out [list [kept_count message_lobby] [expr {[lsort -stride 2 [$c message lobby marks]] eq [lsort -stride 2 $was]}] \
+            [dict get [$c message lobby marks] $ROOMCHAT]]
+        foreach chat [dict keys $was] { $c message lobby mark $chat "" }
+        kept_forget message.lobby Marks {}
+        kept_forget message.lobby MarksRead 0
+        lappend out [kept_count message_lobby] [$c message lobby marks]
     } -result {2 1 1798115712609820 0 {}}
 
 test kept-a-timer-not-told-yet \
@@ -104,20 +104,20 @@ test kept-an-opened-message-by-its-keys \
         set room $::xmpp::client::omemo::SIGNAL_ROOM_MAX
         try {
             $c omemo NoteOpened [list [list s 007] [list o $PEER "id é 1" 1111] [list r "комната@muc.example.com" 1e3 27]]
-            set was [kept_memory omemo SignalsSeen]
-            kept_forget omemo SignalsLoaded 0
-            $c omemo LoadSignals
+            set was [kept_memory omemo.signals SignalsSeen]
+            kept_forget omemo.signals SignalsLoaded 0
+            $c.omemo.signals LoadSignals
             set out [list [kept_count omemo_signal] \
-                [expr {[lsort -stride 2 [kept_memory omemo SignalsSeen]] eq [lsort -stride 2 $was]}]]
+                [expr {[lsort -stride 2 [kept_memory omemo.signals SignalsSeen]] eq [lsort -stride 2 $was]}]]
             set ::xmpp::client::omemo::SIGNAL_MAX 4
             set ::xmpp::client::omemo::SIGNAL_ROOM_MAX 4
             foreach n {1 2 3 4 5 6} { after 1; $c omemo NoteOpened [list [list s new-$n]] }
-            set held [lsort [dict keys [kept_memory omemo SignalsSeen]]]
-            kept_forget omemo SignalsLoaded 0
-            $c omemo LoadSignals
-            lappend out [expr {[kept_count omemo_signal] <= 5}] [dict exists [kept_memory omemo SignalsSeen] {s 007}] \
-                [dict exists [kept_memory omemo SignalsSeen] {s new-6}] \
-                [expr {[lsort [dict keys [kept_memory omemo SignalsSeen]]] eq $held}]
+            set held [lsort [dict keys [kept_memory omemo.signals SignalsSeen]]]
+            kept_forget omemo.signals SignalsLoaded 0
+            $c.omemo.signals LoadSignals
+            lappend out [expr {[kept_count omemo_signal] <= 5}] [dict exists [kept_memory omemo.signals SignalsSeen] {s 007}] \
+                [dict exists [kept_memory omemo.signals SignalsSeen] {s new-6}] \
+                [expr {[lsort [dict keys [kept_memory omemo.signals SignalsSeen]]] eq $held}]
         } finally {
             set ::xmpp::client::omemo::SIGNAL_MAX $max
             set ::xmpp::client::omemo::SIGNAL_ROOM_MAX $room
@@ -129,8 +129,8 @@ test kept-who-holds-an-occupant-id-now \
     {*}$kept_common -body {
         $c muc NoteTaken "комната@muc.example.com" 007 "ромео@montague.lit" $PEER
         set was [$c muc TakenOccupant "комната@muc.example.com" 007]
-        array unset [$c.muc info vars TakenOccupants]
-        kept_forget muc TakenRead 0
+        array unset [$c.muc.occids info vars TakenOccupants]
+        kept_forget muc.occids TakenRead 0
         list [kept_count muc_occupant_taken] [expr {[$c muc TakenOccupant "комната@muc.example.com" 007] eq $was}] \
             [lindex $was 1 1]
     } -result {1 1 jürgen@bücher.example}

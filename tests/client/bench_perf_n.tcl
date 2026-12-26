@@ -3,7 +3,7 @@
 # OMEMO session record kept after every unwrap (N01) and the hashcash
 # solver (N08). The Rust-level ones (N02 SRV lookups, N04 the TLS input
 # queue, N07 the MatrixRTC frame cryptor) are tacky-core/tests/bench_perf_n.rs
-# and tacky-matrixrtc/tests/bench_perf_n.rs. Run directly, from tests/client:
+# and tacky-livekit/tests/bench_perf_n.rs. Run directly, from tests/client:
 #
 #   PERF_SIZE=small tclsh9.0 bench_perf_n.tcl
 #

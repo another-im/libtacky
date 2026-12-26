@@ -1,4 +1,4 @@
-# The account's own mail gateway (chatmail.tcl Home): the one its own server
+# The account's own mail gateway (deltachat.tcl Home): the one its own server
 # lists with the mail feature. It alone is the home of the account's rooms,
 # joins, invites and hints; any other domain that says the feature (a
 # second name under the server's domain that a chat names, a second one the

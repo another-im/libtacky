@@ -1,5 +1,5 @@
 # A device of the account that joins later gets the account's synced state
-# (pte_seal.tcl, sealing again for a new recipient) against a real server.
+# (seal.tcl, sealing again for a new recipient) against a real server.
 # Device A (a store on disk, so it outlives its process as a phone does)
 # pins a chat and writes two entries of the sync store (a draft and a
 # message pin, as a host keeps them); device B, a fresh store of

@@ -1,6 +1,6 @@
 # One live backend per profile directory, enforced across processes. Run from
 # anywhere:
-#   tclsh9.0 another-tacky/tests/tcl/test_profile_lock.tcl
+#   tclsh9.0 tests/tcl/test_profile_lock.tcl
 #
 # What is being defended is in ext/core/keyring.c: a profile holds
 # the account's XMPP resource, so two hosts on one directory bind the same full

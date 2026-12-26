@@ -1,4 +1,4 @@
-# A 1:1 chat's history from the contact's own archive (gwhistory.tcl): a
+# A 1:1 chat's history from the contact's own archive (contactarchive.tcl): a
 # gateway's user whose JID answers XEP-0313 is paged back past what our own
 # archive holds, and filled forwards when the chat is opened; its copies of
 # messages we hold already are deduplicated by id and sender, and its result
@@ -230,7 +230,7 @@ test gwhistory-fill-on-open-brackets-and-runs-once \
     } -result [list {2024-01-01T10:09:59Z none} 3 [lrepeat 2 [list -acc $acc -jid $peer]] \
         [list [list -acc $acc -jid $peer -count 2]] 0 2024-01-01T10:11:59Z 12]
 
-# One clock (message.tcl LiveStamp's header): a stored row's stamp is on our
+# One clock (message/stamps.tcl): a stored row's stamp is on our
 # clock, the contact archive's bound on the server's; with ours two minutes
 # fast the fill starts two minutes earlier by the archive's reading, and does
 # not skip what came in those two minutes.

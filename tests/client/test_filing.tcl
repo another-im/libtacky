@@ -2,7 +2,7 @@
 # back into, and in a search's answer. What each does with it: what the host is
 # told, whether it alerts, the rows it leaves. message.tcl switches over
 # Classify's verdict in three places (DispatchLive, CatchupPage, IngestMamBatch,
-# which SearchIngest goes through too); this is their table, held cell by cell.
+# which searches ingest goes through too); this is their table, held cell by cell.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
@@ -69,7 +69,7 @@ proc ::fil::comes {way sid msg} {
             lassign [$m message IngestMamBatch $BOB $page] - rows
             if {[llength $rows]} { $m message messagestore store $rows }
         }
-        search { $m message SearchIngest $BOB $page }
+        search { $m message searches ingest $BOB $page }
     }
     update
     return [lsort $Said]
@@ -108,8 +108,8 @@ proc ::fil::arm {arm} {
         moved {
             # Stamped at a wake, ten minutes after the server's stamp.
             store {timestamp 1709295000000000 server_id A1 body hello}
-            set [$::_client.message info vars SuspectFromUs] 1709294990000000
-            set [$::_client.message info vars SuspectUntilUs] 1709295010000000
+            set [$::_client.message walkstarts info vars SuspectFromUs] 1709294990000000
+            set [$::_client.message walkstarts info vars SuspectUntilUs] 1709295010000000
             j message -from $BOB/phone -to $::acc -type chat -id w1 { j body -body hello }
         }
         unreadable { sealed crypto }

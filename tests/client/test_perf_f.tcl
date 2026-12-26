@@ -322,7 +322,7 @@ test perf-f02-a-walk-restarted-by-a-seal-keeps-one-step-chain \
             if {$n > $::pf_chains} { set ::pf_chains $n }
         }}}
         mock_trace add ::tacky_file Seal leave $restart
-        mock_trace add ::tacky_file SweepStep leave $count
+        mock_trace add ::tacky_file_sweep SweepStep leave $count
         try {
             set seals [pf_calls {::tacky_file Seal} {
                 keep_decrypted 0
@@ -330,7 +330,7 @@ test perf-f02-a-walk-restarted-by-a-seal-keeps-one-step-chain \
             }]
         } finally {
             mock_trace remove ::tacky_file Seal leave $restart
-            mock_trace remove ::tacky_file SweepStep leave $count
+            mock_trace remove ::tacky_file_sweep SweepStep leave $count
         }
         set keyed 0
         foreach url $urls {

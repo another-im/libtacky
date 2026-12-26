@@ -765,6 +765,21 @@ test omemo-muc-mux-guest-device-is-encrypted-to-unasked {blind trust off, a chan
             [expr {$G in $newDev}] [c muc IsGuest $::t::ROOM $G]
     } -result [list 31 $::t::MERC [list 1 7777777777777777@guest.capulet.lit] 0 0]
 
+test omemo-muc-mux-a-verified-guest-is-weighed-as-anyone {a guest of a channel one of whose devices the user verified is a guest no more: another device of theirs is not encrypted to unasked} \
+    {*}$::t::common -body {
+        set G 7777777777777777@guest.capulet.lit
+        ::t::up
+        ::t::device $G 31; ::t::device $G 32; ::t::device $::t::MERC 21
+        ::t::publish $G v2 {31 32}; ::t::publish $::t::MERC v2 {21}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::MERC member $G member]
+        set ::t::GUESTS [list $G]
+        ::t::joinChannel $::t::PRIVATE {}
+        ::t::settle
+        set out [list [::t::keyed [::t::say "hello guest"]]]
+        c omemo trust -jid $G -device 31 -state trusted
+        list {*}$out [::t::keyed [::t::say "hello you"]] [c omemo IsGuestIn $::t::ROOM $G]
+    } -result {{21 31 32} {21 31} 0}
+
 test omemo-muc-guest-mark-of-a-plain-room-makes-no-guest {blind trust off, a room that is no MUX channel marking a member a guest (its member list's <guest/>) makes no guest: their undecided device is left out, asked about, still an untrusted sender's, and they are named no guest} \
     {*}$::t::common -body {
         ::t::up
@@ -998,12 +1013,12 @@ test omemo-muc-left-room-forgets-occupant-ids {leaving an eligible room on purpo
 
 test omemo-muc-occupant-ids-are-capped {a room's occupant-ids are kept up to MAX_ROOM_OCCUPANT_IDS} \
     {*}$::t::common -body {
-        set ::tacky_omemo::MAX_ROOM_OCCUPANT_IDS 2
+        set ::tacky_omemo_roomsender::MAX_ROOM_OCCUPANT_IDS 2
         try {
             ::t::privateRoom v2
             c conn feed [::t::presence mal $::t::MAL/x member occ-mal]
             ::t::occRows
-        } finally { set ::tacky_omemo::MAX_ROOM_OCCUPANT_IDS 2000 }
+        } finally { set ::tacky_omemo_roomsender::MAX_ROOM_OCCUPANT_IDS 2000 }
     } -result [list occ/$::t::ROOM/occ-juliet occ/$::t::ROOM/occ-romeo]
 
 test omemo-muc-switched-off-and-on {a private room can be switched off, and back on} \
@@ -1865,6 +1880,9 @@ proc ::t::reactionNode {id args} {
 # Romeo's "mango" in the room, stored; its stanza-id. The peers read :2.
 proc ::t::mango {} {
     variable H; variable ROMEO; variable MERC
+    # Its stanza-id is looked for in what goes out: one as short as `rs1`
+    # comes up in some base64 by chance, once in some fifty runs.
+    set ::t::seq 9900000000
     learnJuliet $H($ROMEO,11) v2
     learnJuliet $H($MERC,21) v2
     set s [groupchat $H($ROMEO,11) $ROMEO romeo occ-romeo "mango" v2]
@@ -2095,7 +2113,7 @@ test omemo-muc-a-sealed-reaction-from-the-archive {a room's sealed reaction read
             lappend out [dict get $v verdict]
             c message ApplyPatchVerdict $::t::ROOM?join $v 1
         }
-        list $out [dict size [set [c.omemo info vars PostponedHeals]]] [::t::onMango] \
+        list $out [dict size [set [c.omemo.spent info vars PostponedHeals]]] [::t::onMango] \
             [expr {[llength [::t::rows]] - $rows}]
     } -result {{0 0 drop reaction} 0 {🎉 romeo} 0}
 
@@ -2409,14 +2427,14 @@ proc ::t::openerFails {} {
     published
     c conn feed [groupchat $h $::t::ROMEO romeo occ-romeo "first" $::t::P]
     settle
-    mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
-    mock_proc ::tacky_omemo DoDecrypt {args} { error "a fault of ours" }
+    mock_rename ::tacky_omemo_read DoDecrypt DoDecrypt.real
+    mock_proc ::tacky_omemo_read DoDecrypt {args} { error "a fault of ours" }
     catch {c conn feed [groupchat $h $::t::ROMEO romeo occ-romeo "second" $::t::P]}
     settle
 }
 proc ::t::openerWorks {} {
-    mock_rename ::tacky_omemo DoDecrypt {}
-    mock_rename ::tacky_omemo DoDecrypt.real DoDecrypt
+    mock_rename ::tacky_omemo_read DoDecrypt {}
+    mock_rename ::tacky_omemo_read DoDecrypt.real DoDecrypt
 }
 
 test omemo-muc-a-message-whose-opener-fails-is-filed-and-opened-later \
@@ -2921,7 +2939,7 @@ test omemo-muc-private-message-from-an-unnamed-occupant {a private message from 
 # Device $dev of $jid proven to speak :2 in Juliet's stored rows.
 proc ::t::provenV2 {jid dev} {
     variable H
-    c omemo SetBundle $jid $dev [$H($jid,$dev) bundle legacy]
+    c.omemo.bundling SetBundle $jid $dev [$H($jid,$dev) bundle legacy]
     c omemo PutRow $jid $dev [dict replace [c omemo Row $jid $dev] proven {v2 legacy}]
 }
 
@@ -3704,7 +3722,7 @@ test omemo-muc-album-sealed-read-from-the-archive {romeo's sealed album in the r
         # The archive's ids are its result ids (arch1 the announcement).
         set msgs [list [::t::groupchatInner $h $::t::ROMEO romeo occ-romeo "" $shares]]
         foreach f $files i {1 2 3} {
-            set enc [c message EsfsSource [dict get $f url]]
+            set enc [c message shares esfs [dict get $f url]]
             lappend msgs [::t::groupchatInner $h $::t::ROMEO romeo occ-romeo [dict get $f url] \
                 [list [j attach-to -ns urn:xmpp:message-attaching:1 -id arch1] \
                       [j sources -ns urn:xmpp:sfs:0 -id s$i { j #as-is $enc }] \
@@ -3820,7 +3838,7 @@ test omemo-muc-the-room-s-moderation-retracts-a-sealed-message {the room's moder
 # -- Answers to a sealed call invite (since 1.4.0, issue #96) -----------------
 # In a room an answer reaches an invite by the invite's own id, inside the
 # envelope when the invite is sealed, or by the stanza-id the room gave
-# the invite's message (message.tcl CallInvitesByRef), which the room's
+# the invite's message (message.tcl callanswers.tcl Named), which the room's
 # service chose and shows. An invite read under OMEMO 2 takes only an
 # answer opened under OMEMO 2 (ApplyCallVerdict), and the room's archive's
 # sealed answer is read as it opens (Open).
@@ -4185,7 +4203,7 @@ test omemo-muc-encrypted-room-whose-service-turns-gateway-fails-closed {a room i
     {*}$::t::common -body {
         ::t::privateRoom v2
         set first [::t::sayTaken "under the padlock"]
-        c omemo OnRoomGateway $::t::ROOM 1
+        c.omemo.roomrule OnRoomGateway $::t::ROOM 1
         ::t::settle
         set held [::t::heldTo "after the word"]
         c omemo set_enabled -jid $::t::ROOM -value 0
@@ -4348,7 +4366,7 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
                 c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "answer $n" $::p]
                 ::t::settle
             }
-            set [c.omemo info vars SignalsLoaded] 0
+            set [c.omemo.signals info vars SignalsLoaded] 0
             dict unset m attrs to
             # A page of the room's archive, as one paged back into is read.
             set rn [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
@@ -4364,14 +4382,220 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
 }
 unset ::p
 
+# -- whose word is taken, where no case held it (2026-12-25) --------------------------
+
+test omemo-muc-an-occupant-id-keeps-its-first-jid {a room that pairs an occupant-id with another real JID than before is not believed: the first stays, here and in the store; an id past 128 characters is not kept} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        c.omemo.roomsender LearnOccupant $::t::ROOM occ-x $::t::MERC
+        c.omemo.roomsender LearnOccupant $::t::ROOM occ-x $::t::MAL
+        set long [string repeat o 129]
+        c.omemo.roomsender LearnOccupant $::t::ROOM $long $::t::MAL
+        list [c omemo OccupantJid $::t::ROOM occ-x] [c omemo OccupantJid $::t::ROOM $long] \
+            [[c store] module_get_text [c account_id] omemo_muc occ/$::t::ROOM/occ-x]
+    } -result [list $::t::MERC {} $::t::MERC]
+
+test omemo-muc-our-own-other-device-is-named-by-our-occupant-id {an archived room message under our own occupant-id is ours (another device's), whatever its nick says} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        # Known by the room's word on our own id, not by a pairing kept.
+        c omemo ForgetOccupants $::t::ROOM
+        set m [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id x1 {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet
+            j body -body x
+        }]
+        set none [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id x2 { j body -body x }]
+        list [c omemo RoomSender $::t::ROOM $m 1] [c omemo RoomSender $::t::ROOM $none 1] \
+            [c omemo RoomSender $::t::ROOM $none 0]
+    } -result [list $::t::JBARE {} $::t::ROMEO]
+
+test omemo-muc-an-occupant-id-counts-where-the-room-vouches {in a room that does not say it stamps occupant-ids, one in a message is anybody's word: it names nobody in the archive, and live the presence under the nick is asked alone} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member $::t::MERC admin]
+        ::t::join [lsearch -all -inline -not -exact $::t::PRIVATE urn:xmpp:occupant-id:0] \
+            [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        c.omemo.roomsender LearnOccupant $::t::ROOM occ-x $::t::MERC
+        set m [j message -from $::t::ROOM/romeo -to $::t::JFULL -type groupchat -id x1 {
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-x
+            j body -body x
+        }]
+        list [c muc TrustsOccupantId $::t::ROOM] [c omemo RoomSender $::t::ROOM $m 1] [c omemo RoomSender $::t::ROOM $m 0]
+    } -result [list 0 {} $::t::ROMEO]
+
+test omemo-muc-an-item-beside-a-message-counts-in-a-channel-alone {the real JID in a muc#user item beside an archived message names its sender in a MUX channel, and nobody in any other room, where whoever wrote may have put it there} \
+    {*}$::t::common -body {
+        set m [j message -from $::t::ROOM/tybalt -to $::t::JFULL -type groupchat -id x1 {
+            j x -ns http://jabber.org/protocol/muc#user { j item -jid $::t::MERC/x -affiliation member }
+            j body -body x
+        }]
+        ::t::channelRoom
+        set r [list [c omemo RoomSender $::t::ROOM $m 1]]
+        mock_rename ::tacky_mux SealedByOmemo SealedByOmemo.real
+        mock_proc ::tacky_mux SealedByOmemo {args} { return 0 }
+        try {
+            lappend r [c omemo RoomSender $::t::ROOM $m 1]
+        } finally {
+            mock_rename ::tacky_mux SealedByOmemo {}
+            mock_rename ::tacky_mux SealedByOmemo.real SealedByOmemo
+        }
+    } -result [list $::t::MERC {}]
+
+test omemo-muc-a-store-that-cannot-say-holds-the-room {a room whose history cannot be read is taken as encrypted before: it is not written to in the clear} \
+    {*}$::t::common -body {
+        ::t::up
+        set before [c omemo WasEncrypted never@chat.capulet.lit]
+        mock_rename ::tacky_messagestore wasEncrypted wasEncrypted.real
+        mock_proc ::tacky_messagestore wasEncrypted {args} { error "disk I/O error" }
+        try {
+            list $before [c omemo WasEncrypted other@chat.capulet.lit]
+        } finally {
+            mock_rename ::tacky_messagestore wasEncrypted {}
+            mock_rename ::tacky_messagestore wasEncrypted.real wasEncrypted
+        }
+    } -result {0 1}
+
+test omemo-muc-an-archived-private-message-of-nobody-known {an archived private message of an occupant whose real JID the room never gave is the unknown_sender placeholder, never the room's own; one with no usable sid shows nothing} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set out {}
+        foreach sid {4242 x} {
+            set n [c omemo decryptForwarded [j message -from $::t::ROOM/tybalt -to $::t::JFULL -type chat -id pm$sid {
+                j encrypted -ns eu.siacs.conversations.axolotl {
+                    j header -sid $sid { j key -rid [c omemo device_id] -body AAAA; j iv -body AAAAAAAAAAAAAAAA }
+                    j payload -body AAAA
+                }
+                j body -body fallback
+            }]]
+            lappend out [xsearch $n body -get body] [dict getdef $n omemo_unreadable ""]
+        }
+        set out
+    } -result [list {[OMEMO] Could not decrypt message: the room did not say who sent it} unknown_sender {} {}]
+
+# -- what a room is, with nobody to ask and with one who fails -----------------------
+#
+# omemo asks mux what it may not know itself. Without mux in the client its
+# answers are those of a client that has no channels, whatever a mux would
+# say; from a mux that raises an error each question has its own answer.
+
+# {name script} evaluated with the client without mux (HOW none) or with
+# mux's METHOD raising (HOW failed); mux's METHOD says YES otherwise.
+proc ::t::muxSays {how method yes script} {
+    mock_rename ::tacky_mux $method $method.real
+    mock_proc ::tacky_mux $method {args} [expr {$how eq "failed" ? {error "mux broke"} : [list return $yes]}]
+    if {$how eq "none"} {
+        mock_rename ::tacky_client has has.real
+        mock_proc ::tacky_client has {mod} { if {$mod eq "mux"} { return 0 }; $self has.real $mod }
+        c ask forget mux
+    }
+    try {
+        catch $script r o
+        list $r [lrange [dict getdef $o -errorcode ""] 0 1]
+    } finally {
+        if {$how eq "none"} {
+            mock_rename ::tacky_client has {}
+            mock_rename ::tacky_client has.real has
+        }
+        mock_rename ::tacky_mux $method {}
+        mock_rename ::tacky_mux $method.real $method
+    }
+}
+
+foreach {name method yes script results} {
+    seals-as-a-channel       SealedByOmemo  1        { c omemo IsChannel $::t::ROOM }    {{0 {}} {0 {}} {1 {}}}
+    vouches-for-a-sender     SealedByOmemo  1        { c omemo KnownChannel $::t::ROOM } {{0 {}} {0 {}} {1 {}}}
+    was-made-in-the-clear    IsClearChannel 1        { c omemo IsClear $::t::ROOM }      {{0 {}} {0 {}} {1 {}}}
+    has-only-not-been-heard  OnlyUnheard    1        { c omemo OnlyUnheard $::t::ROOM }  {{0 {}} {0 {}} {1 {}}}
+    waits-to-say-its-mode    ModePending    1        { c omemo ModePending $::t::ROOM }  {{0 {}} {0 {}} {1 {}}}
+    is-sealed-unreadably     Unwritable     1        { c omemo ModeWait $::t::ROOM }     {{{} {}} {{} {}} {{not sent to lab@chat.capulet.lit: it is encrypted in a way this version does not know} {TACKY_OMEMO_TERMINAL ROOM}}}
+    waits-for-the-user       LobbyChoice    required { c omemo ModeWait $::t::ROOM }     {{{} {}} {{whether to go on encrypting in lab@chat.capulet.lit is the user's to choose first} TACKY_OMEMO_NOT_READY} {{whether to go on encrypting in lab@chat.capulet.lit is the user's to choose first} TACKY_OMEMO_NOT_READY}}
+} {
+    foreach how {none failed yes} result $results {
+        test omemo-muc-room-question-$name-$how \
+            [list whether a room $name, [dict get {none {with no mux in the client} failed {from a mux that raises an error} yes {from one that says so}} $how]] \
+            {*}$::t::common -body [string map [list @H@ $how @M@ $method @Y@ $yes @S@ [list $script]] {
+                ::t::privateRoom v2
+                ::t::muxSays @H@ @M@ @Y@ @S@
+            }] -result $result
+    }
+}
+
+# Whether a room has yet to say its mode is answered by one who fails, for
+# every room: {pending chat_state's-reason lines-written} of a line there.
+proc ::t::modeBroken {} {
+    c ask answer modeUnsaid broken {error "nobody knows"}
+    set n [llength [sent]]
+    c message send -chat $::t::ROOM?join -body "is it private?"
+    settle
+    set out [list [c omemo ModePending $::t::ROOM] [dict get [c omemo chat_state -jid $::t::ROOM?join] reason] \
+        [expr {[llength [sent]] - $n}]]
+    c ask forget broken
+    return $out
+}
+
+test omemo-muc-an-ordinary-room-hangs-on-nobody-s-word {whether a room has yet to say its mode cannot be told: a line into a room that said on this connection that it is an ordinary one goes, in the clear into an open one, sealed into a private one; into a private one that named something of ours, and into one that has said nothing, it waits} \
+    {*}$::t::common -body {
+        set open {http://jabber.org/protocol/muc muc_open muc_semianonymous urn:xmpp:sid:0}
+        ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        ::t::join $open {}
+        set out [list open [::t::modeBroken]]
+        ::t::leave
+        ::t::join $::t::PRIVATE {}
+        lappend out private [::t::modeBroken]
+        ::t::leave
+        ::t::join [linsert $::t::PRIVATE end https://ns.another.im/unknown/9] {}
+        lappend out ours [::t::modeBroken]
+        ::t::leave
+        lappend out left [::t::modeBroken]
+    } -result {open {0 room_not_eligible 1} private {0 default 1} ours {1 mode_pending 0} left {1 mode_pending 0}}
+
+test omemo-muc-an-ordinary-room-is-no-channel-for-want-of-a-word {whether a room is an encrypted channel cannot be told: one that said on this connection that it is an ordinary one keeps its own rule and the user's switch, an open one in the clear, a private one sealed, its switch at hand; one that named something of ours, and one left, is taken for a channel, encrypted and with no switch} \
+    {*}$::t::common -body {
+        set how {{} {
+            list [c omemo IsChannel $::t::ROOM] [c omemo is_enabled -jid $::t::ROOM?join] \
+                [catch {c omemo set_enabled -jid $::t::ROOM?join -value 0}]
+        }}
+        set clear {{} { set s [::t::say "hello"]; expr {$s eq "" ? "waits" : [llength [xsearch $s encrypted]] ? "sealed" : "clear"} }}
+        ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        c ask answer sealsAsChannel broken {error "nobody knows"}
+        ::t::join {http://jabber.org/protocol/muc muc_open muc_semianonymous urn:xmpp:sid:0} {}
+        set out [list open [apply $clear] [apply $how]]
+        ::t::leave
+        c setting set -key omemo.enabled.$::t::ROOM -value ""
+        ::t::join $::t::PRIVATE {}
+        lappend out private [apply $clear] [apply $how]
+        c setting set -key omemo.enabled.$::t::ROOM -value ""
+        ::t::leave
+        lappend out left [apply $how]
+        ::t::join [linsert $::t::PRIVATE end https://ns.another.im/unknown/9] {}
+        lappend out ours [apply $how]
+    } -result {open clear {0 0 0} private sealed {0 1 0} left {1 1 1} ours {1 1 1}}
+
+test omemo-muc-a-channel-waits-while-nobody-can-say-its-mode {the same for a channel that said it is one: its line waits, and goes sealed once it can be told} \
+    {*}$::t::common -body {
+        ::t::channelRoom
+        set out [::t::modeBroken]
+        set s [::t::say "after"]
+        list $out [llength [xsearch $s encrypted]]
+    } -result {{1 mode_pending 0} 1}
+
+test omemo-muc-a-choice-nobody-can-name-is-waited-for {whether to go on encrypting a lobby is answered by a word that is none of the three: a line there waits, as when the choice is required; with `ask` it goes on} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        list [::t::muxSays yes LobbyChoice perhaps { c omemo ModeWait $::t::ROOM }] \
+            [::t::muxSays yes LobbyChoice ask { c omemo ModeWait $::t::ROOM }]
+    } -result {{{whether to go on encrypting in lab@chat.capulet.lit is the user's to choose first} TACKY_OMEMO_NOT_READY} {{} {}}}
+
 # -- the status made anew only when something behind it changed --------------------
 
 # What the host was last told of the room against what is so now, after a send:
 # {status-as-now versions-as-now told?}, told whether the send told a status.
 proc ::t::toldIsSo {} {
     variable ROOM
-    upvar #0 [info object namespace ::c.omemo]::Rooms Rooms
-    upvar #0 [info object namespace ::c.omemo]::ProfilesOf ProfilesOf
+    upvar #0 [info object namespace ::c.omemo.roomplan]::Rooms Rooms
+    upvar #0 [info object namespace ::c.omemo.host]::ProfilesOf ProfilesOf
     set n [llength [events <RoomStatus>]]
     say "line [incr ::t::seq]"
     set told [expr {[llength [events <RoomStatus>]] > $n}]
@@ -4415,15 +4639,15 @@ test omemo-muc-each-writer-counts-its-change {whatever a room's status or a chat
     {*}$::t::common -body {
         ::t::privateRoom v2
         ::t::say first
-        upvar #0 [info object namespace ::c.omemo]::Facts Facts
+        upvar #0 [info object namespace ::c.omemo.telling]::Facts Facts
         set R $::t::ROMEO
         set out {}
         foreach {name script} {
-            wrap     { c omemo Wrap [list [list $R 11 v2 [c omemo Session $R 11 v2]]] v2 [string repeat k 48] }
+            wrap     { c.omemo.sealer Wrap [list [list $R 11 v2 [c omemo Session $R 11 v2]]] v2 [string repeat k 48] }
             row      { c omemo PutRow $R 11 [c omemo Row $R 11] }
             list     { c omemo ApplyDevicelist $R v2 {11 12} }
-            bundle   { c omemo SetBundle $R 11 [$::t::H($R,11) bundle v2] }
-            timeout  { c omemo OnBundleFetchTimeout $R 77 v2 }
+            bundle   { c.omemo.bundling SetBundle $R 11 [$::t::H($R,11) bundle v2] }
+            timeout  { c.omemo.bundling OnBundleFetchTimeout $R 77 v2 }
             gone     { c omemo SetSession $R 11 "" v2 }
             made     { c omemo StartSession $R 11 [$::t::H($R,11) bundle v2] }
             forgot   { c omemo ForgetDevice $R 12 v2 }
@@ -4481,15 +4705,15 @@ test omemo-muc-what-is-held-is-told-after-the-bound {a list held because more is
         set ::xmpp::client::omemo::TRUST_TELL_MS 200
         try {
             c omemo FetchBundle $j 3 v2
-            c omemo TakeBundle $j 1 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,1) bundle v2]]
+            c.omemo.bundling TakeBundle $j 1 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,1) bundle v2]]
             update idletasks; update
             set first [::t::lastTold $j]
-            c omemo TakeBundle $j 2 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,2) bundle v2]]
+            c.omemo.bundling TakeBundle $j 2 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,2) bundle v2]]
             update
             set held [::t::lastTold $j]
             after 300 {set ::t::tick 1}; vwait ::t::tick
             set after [::t::lastTold $j]
-            c omemo TakeBundle $j 4 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,4) bundle v2]]
+            c.omemo.bundling TakeBundle $j 4 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,4) bundle v2]]
             update
             set again [::t::lastTold $j]
             c omemo OnDisconnect
@@ -4669,8 +4893,8 @@ test omemo-muc-a-subscriber-s-message-whose-opener-failed-is-opened-later \
     {the same room, the opener of his next line raising: its row is kept with no name of its sender, whom no occupant list knows; read again once the opener works, he is found by the room's list as ever and it opens in place} \
     {*}$::t::frozen -body {
         set h [::t::followsAndReads]
-        mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
-        mock_proc ::tacky_omemo DoDecrypt {args} { error "a fault of ours" }
+        mock_rename ::tacky_omemo_read DoDecrypt DoDecrypt.real
+        mock_proc ::tacky_omemo_read DoDecrypt {args} { error "a fault of ours" }
         try { ::t::fromOutside $h "and again" } finally { ::t::openerWorks }
         set out [list [lindex [::t::states] end] [lmap w [dict values [c message KeyWaitTable]] { dict get $w jid }]]
         c message ReadKeyWaits
@@ -4740,3 +4964,107 @@ test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-not-for-this-device 
         list [::t::subscribersAre {}] [::t::roomState]
     } -result {0 {run:1 1}}
 
+# A line of mercutio's to juliet alone, whose envelope names no one it is for.
+proc ::t::toJulietAlone {h text} {
+    variable JBARE; variable JFULL; variable MERC
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { j body -ns jabber:client -body $text }
+        j rpad -body abc
+        j from -jid $MERC
+    }]]
+    set r [$h encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    j message -from $MERC/phone -to $JFULL -type chat -id toher {
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j body -body sealed
+    }
+}
+
+# $m with the last byte of its payload another.
+proc ::t::payloadAltered {m} {
+    dict set m children [lmap c [dict get $m children] {
+        if {[dict get $c tag] eq "encrypted"} {
+            dict set c children [lmap k [dict get $c children] {
+                if {[dict get $k tag] eq "payload"} {
+                    set b [binary decode base64 [dict get $k body]]
+                    binary scan [string index $b end] cu n
+                    dict set k body [binary encode base64 [string range $b 0 end-1][binary format c [expr {$n ^ 1}]]]
+                }
+                set k
+            }]
+        }
+        set c
+    }]
+    return $m
+}
+
+# A line not said now is named by the room alone, and an OMEMO 2 line is read
+# in the room it was written for: the first room's line, met in another.
+proc ::t::notOfNow {p how} {
+    variable ROOM; variable MERC; variable MAL; variable ROMEO; variable JBARE; variable PRIVATE; variable MEMBERS
+    set h [subscriberWrites $p 1]
+    c conn feed [presence merc $MERC member occ-merc]
+    settle
+    set first [groupchat $h $MERC merc occ-merc "for the first room" $p]
+    if {$how eq "no-to"} { set first [toJulietAlone $h "for the first room"] }
+    set was $ROOM
+    set ROOM other@chat.capulet.lit
+    try {
+        set MEMBERS [list $JBARE owner $ROMEO member $MERC member $MAL member]
+        set ids [expr {$how in {archive history present}}]
+        set f [concat $PRIVATE urn:xmpp:mucsub:0]
+        if {!$ids} { set f [lsearch -all -inline -not -exact $f urn:xmpp:occupant-id:0] }
+        join $f {}
+        subscribersAre {}
+        set m $first
+        dict set m attrs type groupchat
+        dict set m attrs from $ROOM/[if {$how eq "archive"} {string cat mal} else {string cat merc}]
+        dict set m children [lmap c [dict get $m children] {
+            switch [dict get $c tag] {
+                occupant-id { if {!$ids} continue; j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-mal }
+                stanza-id { j stanza-id -ns urn:xmpp:sid:0 -id again -by $ROOM }
+                default { set c }
+            }
+        }]
+        if {$how eq "no-to"} { dict lappend m children [j stanza-id -ns urn:xmpp:sid:0 -id again -by $ROOM] }
+        if {$how eq "altered"} { set m [payloadAltered $m] }
+        if {$how eq "archive"} {
+            dict lappend m children [itemOf $MERC]
+            fromArchive $m
+            subscribersAre [list mal $MAL merc $MERC]
+        } else {
+            # Written before mercutio had the nick.
+            dict lappend m children [j delay -ns urn:xmpp:delay -from $ROOM -stamp [awayStamp]]
+            if {$how ni {history history-no-ids}} { c conn feed [presence merc $MERC member occ-merc] }
+            # Past the key exchanges one may have read (KEX_BUDGET).
+            for {set i 0} {$i < ($how eq "often" ? 12 : 1)} {incr i} {
+                c conn feed [string map [list "id again" "id again$i"] $m]
+                settle
+            }
+            subscribersAre [list merc $MERC]
+        }
+        set there [lindex [states] end]
+    } finally { set ROOM $was }
+    c conn feed $first
+    settle
+    if {$how eq "no-to"} {
+        return [list [expr {[lindex $there 0] eq "for the first room" ? "opened" : "sealed"}] \
+            [lmap r [c message messagestore rows $MERC] { if {[dict get $r notice] ne ""} continue; dict get $r body }]]
+    }
+    list [expr {[lindex $there 0] eq "for the first room" ? "opened" : "sealed"}] [bodies]
+}
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    foreach ::how {archive history history-no-ids present} {
+        test omemo-muc-a-line-not-of-now-is-named-by-the-room-alone-$::how-$::p \
+            "a line ($::p) from the archive or the history of a room ($::how) whose nick is another's now: nobody's, and his own line elsewhere is read" \
+            {*}$::t::frozen -body [string map [list %P $::p %H $::how] { ::t::notOfNow %P %H }] \
+            -result {sealed {{for the first room}}}
+    }
+}
+
+foreach ::how {present-no-ids altered no-to often} {
+    test omemo-muc-a-line-of-another-place-moves-nothing-$::how \
+        "an OMEMO 2 line that came in a room it was not written for ($::how) is not shown there, and is read where it was" \
+        {*}$::t::frozen -body [string map [list %H $::how] { ::t::notOfNow v2 %H }] \
+        -result {sealed {{for the first room}}}
+}

@@ -463,7 +463,7 @@ listen:
       /upload: mod_http_upload
       /ws: ejabberd_http_ws
   -
-    # XEP-0114 external components (tacky/xmpp/component's integration suite),
+    # XEP-0114 external components (tacky/xmpp/services/component's integration suite),
     # on the loopback only: the one component the rig accepts, with the
     # secret _lib.sh exports.
     port: ${COMPONENT_PORT_HOST}

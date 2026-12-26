@@ -1,5 +1,5 @@
-# tacky-media's patches/libdatachannel-dtls-bio-lock.patch, through the real datachannel
-# backend: pairs of data pcs in this process, connected over the loopback
+# libdatachannel's lock of the DTLS input BIO (a patch of tacky-media's until
+# upstream's 0.24.4 had it), through the real datachannel backend: pairs of data pcs in this process, connected over the loopback
 # at once, so each side's DTLS start() and the peer's first flight meet as
 # they do in a group call's mesh. Unpatched, libdatachannel wrote the peer's
 # record into the SSL's input BIO while start() was reading it, and about one

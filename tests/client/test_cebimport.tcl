@@ -1,4 +1,4 @@
-# A Conversations backup (.ceb) imported (cebimport.tcl, account
+# A Conversations backup (.ceb) imported (conversations-import.tcl, account
 # import_conversations_backup): the file read in both versions Conversations
 # has written, every refusal of a file that is not one, and the OMEMO device
 # it carries made this account's -- proved end to end, a peer whose session
@@ -8,7 +8,7 @@
 #
 # The fixtures are written here, as Conversations writes them
 # (ExportBackupWorker.java, ExportBackupService.java of 2.12.0; see
-# cebimport.tcl's header): the DataOutputStream header, PBKDF2-HMAC-SHA1 of
+# conversations-import.tcl's header): the DataOutputStream header, PBKDF2-HMAC-SHA1 of
 # the password (1024 iterations, 16 bytes), AES-128-GCM with the tag after
 # the ciphertext, gzip, and inside either Gson's JSON rows (version 2) or
 # the INSERT statements (version 1). The OMEMO rows are libsignal-protocol-

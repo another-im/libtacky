@@ -1,4 +1,4 @@
-# MUX's client module (since 1.3.0, tacky/xmpp/modules/mux.tcl): services,
+# MUX's client module (since 1.3.0, tacky/xmpp/mux/mux.tcl): services,
 # rooms and channels discovered; rooms and channels created, changed and
 # removed; the native join and leave, subscriptions, members, the summary,
 # the nick; permissions, the catalogue, overwrites, hats; invites; the
@@ -710,7 +710,7 @@ test mux-join-reads-the-room's-channels-for-the-voice-route \
             }]
         }}}
         set V proj.voice@mux.test.example.com
-        set route {{jid} { list [c mux Unlisted $jid] [c muxvoice Handles $jid] [c groupcall Route $jid] }}
+        set route {{jid} { list [c mux Unlisted $jid] [c muxvoice Handles $jid] [lindex [c groupcall Way $jid] end] }}
         set r {}
         lappend r [apply $route $V]
         # The join answered alone: the list is still out.
@@ -1925,12 +1925,12 @@ test mux-an-invite's-join-answered-after-the-leave-bookmarks-nothing \
     {the native join of an accepted invite (to the room, to its channel) answered once the room was left again: no bookmark with autojoin and no presence behind the <leave/>} \
     {*}$m2_env -body {
         set out {}
-        foreach accept {{AcceptMuxRoom $ROOM $ROOM tok} {AcceptChannelInvite $DEV $DEV tok $ROOM {}}} {
+        foreach accept {{AcceptRoom $ROOM $ROOM tok list} {AcceptChannel $DEV tok $ROOM list {}}} {
             end_setup
             on leave {apply {{iq p} { ok }}}
             foreach jid [list $ROOM $DEV] { c bookmarks remove -jid $jid -leave 0 }
             set n [llength [c.conn get_written]]
-            c muc {*}[subst $accept]
+            c.mux.roomway {*}[subst $accept]
             c mux leave -room $ROOM
             run_but {leave}
             lappend out [leave_wire $n] [end_marks]
@@ -3779,7 +3779,7 @@ test mux-our-own-mention's-copy-does-not-name-us \
 # files it; FIRST 1: a new device's first reading.
 proc mention_page {first args} { mention_page_at $first [expr {[clock microseconds] - 60000000}] {*}$args }
 proc mention_page_at {first us args} {
-    set var [lindex [c message info vars FirstWalkRun] 0]
+    set var [lindex [c message accountwalk info vars FirstWalkRun] 0]
     set was [set $var]
     set $var [expr {$first ? "run" : ""}]
     set n 0

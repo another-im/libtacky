@@ -12,8 +12,8 @@
 | **Namespace** | `https://ns.another.im/chatstyle/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | libtacky v1.3.0 |
-| **Code** | `tacky/xmpp/modules/chatsync.tcl` (`set_style`, `clear_style`, `style`, `styles`, `StylesItem`, `ApplyStylesItem`, `StartImage`, `FetchImage`), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`), `tacky/xmpp/modules/file.tcl` (`upload -encrypt 1`, `download`) |
-| **Disco feature** | `https://ns.another.im/chatstyle/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Code** | Until 1.3.0: `tacky/xmpp/notify/mute.tcl` (`set_style`, `clear_style`, `style`, `styles`, `StylesItem`, `ApplyStylesItem`, `StartImage`, `FetchImage`), `tacky/xmpp/devices/seal.tcl` (`tacky_pte_list`), `tacky/xmpp/files/file.tcl` (`upload -encrypt 1`, `download`) |
+| **Disco feature** | `https://ns.another.im/chatstyle/0+notify` (XEP-0163 notification filter; `tacky/xmpp/devices/seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, XEP-0363, XEP-0454 (aesgcm URLs), [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -55,7 +55,7 @@ is a flag of its own, [style-publish-0.md](style-publish-0.md).
 ## 3. Wire format
 
 The plaintext (the payload sealed into the item), built by
-`tacky/xmpp/modules/chatsync.tcl:StylesXml`:
+`tacky/xmpp/notify/mute.tcl:StylesXml`:
 
 ```xml
 <styles xmlns='https://ns.another.im/chatstyle/0'>
@@ -129,7 +129,7 @@ On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, 
 
 - Node `https://ns.another.im/chatstyle/0` on the account's own PEP service, one item,
   id `current`.
-- Publish-options as every synced list's (`pte_seal.tcl:privateOptions`
+- Publish-options as every synced list's (`seal.tcl:privateOptions`
   with 1): `pubsub#persist_items` true, `pubsub#max_items` 1,
   `pubsub#send_last_published_item` never, `pubsub#access_model`
   whitelist. Published only through `pubsub.tcl:publishPrivate`.
@@ -140,7 +140,7 @@ On the node the item is a XEP-0477 item under `https://ns.another.im/sealed/1`, 
 
 ## 5. Processing
 
-Declared by `chatsync.tcl` (constructor) as `pte_seal sync chatstyle` with
+Declared by `mute.tcl` (constructor) as `pte_seal sync chatstyle` with
 `-signer verified`, `-stamp stylesTs`, `-snapshot StylesItem`, `-apply
 ApplyStylesItem`.
 
@@ -162,8 +162,8 @@ Writer:
   the call; the rest of the style stands. A wallpaper change for the chat while the picture goes up wins:
   the upload's end puts nothing on the style.
 
-Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
-`chatsync.tcl:ApplyStylesItem`):
+Reader (`seal.tcl:tacky_pte_list Apply`, then
+`mute.tcl:ApplyStylesItem`):
 
 1. The item must be a PTE element under `https://ns.another.im/sealed/1`, `by` this
    account, stamped, verifying and opening as [sealed-1.md](sealed-1.md)

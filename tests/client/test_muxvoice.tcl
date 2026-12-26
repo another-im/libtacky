@@ -1,5 +1,5 @@
 # MUX voice channels, the client side (since 1.3.0,
-# tacky/xmpp/modules/muxvoice.tcl, the MUX service's
+# tacky/xmpp/mux/muxvoice.tcl, the MUX service's
 # docs/protocol/mux-voice-0.md): groupcall's verbs on a voice channel
 # routed here, the <join/> IQ and its token, the occupancy node as the
 # subscription gate, <state/>, <moderate/>, <leave/>, <moved/>, XEP-0482
@@ -343,7 +343,7 @@ test muxvoice-groupcall-routes-a-voice-channel-of-the-rooms-list-here \
         c mux channels -room $ROOM -command [list apply {{r} {}}] -onerror [list apply {{e} {}}]
         pump
         set s [c groupcall status -jid $VC]
-        list [c groupcall Route $VC] [c groupcall Route dev@mux.test.example.com] \
+        list [lindex [c groupcall Way $VC] end] [lindex [c groupcall Way dev@mux.test.example.com] end] \
             [dict get $s kind] [dict get $s mode] [c mux ChannelOf $VC]
     } -result {muxvoice {} muxvoice sfu {room proj@mux.test.example.com kind voice}}
 
@@ -852,7 +852,7 @@ proc ring_in {sid} {
     pump
     # Our device is on its list, as a session that is up has it (calls
     # SendOpening waits for that).
-    foreach v [c omemo info vars] {
+    foreach v [c.omemo.listing info vars] {
         if {[string match *::Lists $v]} { dict set $v [list [c bare] legacy] [c omemo device_id] }
     }
 }
@@ -1594,7 +1594,7 @@ test muxvoice-a-private-channel-names-each-participants-omemo-binding \
         c muxvoice TakeBinding $VC occ-bob [lindex $::pk(bob) 1] \
             [::tacky::muxvoice::binding_encode bob@test.example.com 77 $sig]
         set unpaired [dict get [lindex [dict get [dict get [lindex [c groupcall get -jid $VC] 0] keys] omemo] 0] verify]
-        c omemo LearnOccupant $TXT occ-bob bob@test.example.com
+        c.omemo.roomsender LearnOccupant $TXT occ-bob bob@test.example.com
         set k1 [dict get [lindex [c groupcall get -jid $VC] 0] keys]
         set row [lindex [dict get $k1 omemo] 0]
         c muxvoice TakeBinding $VC occ-bob [lindex $::pk(bob) 1] \
@@ -1983,6 +1983,8 @@ test muxvoice-a-beta-mls-pin-reads-as-pairwise \
         set mv [tacky_muxvoice %AUTO% -client c]
         set r [list [$mv PinOf $VC] [dict get [pin_row $VC] mode]]
         $mv destroy
+        # A client has one of them: the second took the first's answers along.
+        c ask answer groupWay muxvoice {::c.muxvoice AskGroupWay}
         c muxvoice Pin $VC pairwise
         pk_setup
         c groupcall join -jid $VC

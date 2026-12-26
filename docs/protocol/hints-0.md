@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/hints/0` (the `<silent/>`, `<no-push/>` and `<mention/>` elements on a `<message/>`; the disco features `https://ns.another.im/hints/0` and `https://ns.another.im/hints/0#sealed-signals`) |
 | **Status** | Implemented (written and read by libtacky; read and named by anotherim-server's `mod_apush`) |
 | **Since** | v1.4.0 (replaces [silent-0.md](silent-0.md), [push-hint-0.md](push-hint-0.md) and [push-sealed-signals-0.md](push-sealed-signals-0.md)) |
-| **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `IsSilent`, `OLD_HINTS`, `SEALED_SIGNALS_FEATURE`, `OnSealedSignalsInfo`, the album sources' `<no-push/>`), `tacky/xmpp/modules/content.tcl` (`content::no_push_node`, `content::mention_sign`), `tacky/xmpp/modules/otr.tcl` (`Wire`), `tacky/xmpp/modules/omemo.tcl` (`SERVER_SIDE`), `tacky/xmpp/modules/callinbox.tcl` (`<Sealed>`'s `silent`) |
+| **Code** | `tacky/xmpp/messages/message/content/silent.tcl` (`SilentEl`, `IsSilent`), `tacky/xmpp/messages/message.tcl` (`OLD_HINTS`), `tacky/xmpp/messages/message/sealedsignals.tcl` (`OnServerInfo`), the album sources' `<no-push/>`), `tacky/xmpp/messages/content.tcl` (`content::no_push_node`, `content::mention_sign`), `tacky/xmpp/encryption/otr/otr.tcl` (`Wire`), `tacky/xmpp/encryption/omemo/outside.tcl` (`SERVER_SIDE`), `tacky/xmpp/notify/lockedinbox.tcl` (`<Sealed>`'s `silent`) |
 | **Disco feature** | `https://ns.another.im/hints/0`: a client or gateway that reads `<silent/>` (`message.tcl` constructor). `https://ns.another.im/hints/0#sealed-signals`: a server whose push service tells a sealed signal from a message (§4.3) |
 | **Depends on** | XEP-0334 (the hints it extends), XEP-0357 (the push), XEP-0384 and XEP-0420 (the sealed signals) |
 

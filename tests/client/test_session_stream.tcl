@@ -164,6 +164,14 @@ test stream-r21-our-header {a client's header names the domain, version 1.0, the
     lindex [mockstream::headers [rig::h]] 0
 } -result {to example.test version 1.0 from me@example.test xmlns jabber:client}
 
+test stream-r21-no-from-in-the-clear {over ws:// in the clear (-allow-plain) the header does not say who dials; over wss:// it does} -body {
+    lmap {url encrypted} {ws://example.test/x 0 wss://example.test/x 1} {
+        rig::new -allow-plain 1 -url $url
+        rig::open [list transport websocket encrypted $encrypted]
+        dict getdef [lindex [mockstream::headers [rig::h]] 0] from none
+    }
+} -result {none me@example.test}
+
 test stream-r21-from-any-case {a header from the domain in any case is the domain; no from is accepted} -body {
     set S [header {from EXAMPLE.Test}]
     set out [::tacky::xmpp::session::Get $S phase]

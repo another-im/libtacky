@@ -1,4 +1,4 @@
-# The account's sync store and shared items (sync.tcl, shared.tcl,
+# The account's sync store and shared items (sync.tcl, shareditems.tcl,
 # cleanup.tcl; docs/protocol/sync-0.md) through a real server: an entry
 # written on device A reaches device B live and after B was away, a delete
 # too; an item shared with contacts (and its bytes) reaches a contact, in

@@ -354,7 +354,7 @@ test omemo-bundle-skips-one-unusable-prekey {an unusable id loses its own key, n
             [::xmpp::client::omemo::bundleToNode $b] legacy skipped]
         # 99 keys left, and the bundle is still taken.
         list [llength [dict get $back prekeys]] $skipped \
-             [catch {c omemo SetBundle stranger@example.com 7 $back}]
+             [catch {c.omemo.bundling SetBundle stranger@example.com 7 $back}]
     } -result {99 0 0}
 
 test omemo-bundle-empty-field-is-named {a device that published nothing gets its own code} \
@@ -1123,7 +1123,7 @@ proc ::test::omemo::spendFresh {text {peer ""}} {
 
 # The ids of the spent pre-keys our store holds.
 proc ::test::omemo::heldIds {} {
-    tacky::omemo::ratchet store spent_prekeys [set [lindex [c omemo info vars Keys] 0]]
+    tacky::omemo::ratchet store spent_prekeys [set [lindex [c.omemo.identity info vars Keys] 0]]
 }
 
 test omemo-spent-cap-keeps-what-our-bundle-offers {at the store's cap a live key exchange first makes room by wiping a held pre-key no published bundle offers any longer; with every held one still on our bundle it is undone (unreadable, nothing spent) rather than push one out, so another sender's exchange on a pre-key it drew from that bundle still opens} \
@@ -1186,7 +1186,7 @@ test omemo-spent-near-the-cap-republishes-now {once SPENT_FULL_UNPUB of the held
             ::test::omemo::spendFresh "more $i"
             lappend counts [llength [lsearch -all -glob [srv publishes] "* [::xmpp::client::omemo::bundlesNode legacy $dev] *"]]
         }
-        list $counts [dict size [set [lindex [c omemo info vars Unpub] 0]]]
+        list $counts [dict size [set [lindex [c.omemo.spent info vars Unpub] 0]]]
     } -result {{0 0 0 1} 0}
 
 test omemo-kex-past-the-budget-spends-nothing {a key exchange past its JID's budget is unreadable, spends no pre-key and keeps the session there is: the next message on it reads} \
@@ -1238,10 +1238,10 @@ test omemo-heal-per-jid-cap {no more than HEAL_JID_MAX devices of one JID are he
         c omemo FetchDevicelist $::test::omemo::ROMEO legacy [list apply {args {}}]
         ::test::omemo::settle
         foreach d {4242 4243 4244 4245} { c omemo Heal $::test::omemo::ROMEO $d legacy }
-        set n [llength [dict keys [set [c omemo info vars HealAt]]]]
+        set n [llength [dict keys [set [c.omemo.healing info vars HealAt]]]]
         # A reset goes past it.
         c omemo Heal $::test::omemo::ROMEO 4245 legacy 1
-        list $n [llength [dict keys [set [c omemo info vars HealAt]]]]
+        list $n [llength [dict keys [set [c.omemo.healing info vars HealAt]]]]
     } -result {2 3}
 
 test omemo-unlisted-list-read-once-per-interval {messages from a device romeo's list does not name have the list read once in LIST_REFETCH_MS, not once per message} \
@@ -1281,7 +1281,7 @@ test omemo-eme-hint-on-a-chat-state-is-ignored {a hint on a message with no body
         }]
     } -result 0
 
-test omemo-eme-archived-openpgp-is-a-notice {an archived OpenPGP message is the same notice, its stanza-id kept, and its <openpgp/>, to be opened once the key is here (ox.tcl OpenOld)} \
+test omemo-eme-archived-openpgp-is-a-notice {an archived OpenPGP message is the same notice, its stanza-id kept, and its <openpgp/>, to be opened once the key is here (openpgp.tcl OpenOld)} \
     {*}$common -body {
         ::test::omemo::up
         set n [c omemo decryptForwarded [j message -from $::test::omemo::ROMEO/garden -to $::test::omemo::JULIET -type chat {
@@ -1425,7 +1425,7 @@ test omemo-synthesise-plain-without-body {SynthesiseBodyless carries no <body>, 
                 j header -sid 42 { j key -rid 99 -body Zm9v; j iv -body AAAA }
             }
         }]
-        set none [c omemo SynthesiseBodyless $msg legacy]
+        set none [c.omemo.reader SynthesiseBodyless $msg legacy]
         set empty [c omemo SynthesisePlain $msg "" "" legacy]
         list [llength [xsearch $none body]] [llength [xsearch $empty body]] \
             [xsearch $empty body -get body]
@@ -3508,7 +3508,7 @@ test omemo-heal-only-a-listed-device {a broken message from a device the sender'
         ::test::omemo::settle
         list [::test::omemo::bodies] \
             [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 5151]] \
-            [dict keys [set [c omemo info vars HealAt]]]
+            [dict keys [set [c.omemo.healing info vars HealAt]]]
     } -result {{{[OMEMO] Message from a device the sender does not list}} 0 {}}
 
 test omemo-heal-deadlines-that-passed-are-forgotten {the heal deadlines kept across reconnects do not pile up: one whose window has passed is forgotten at the next heal} \
@@ -3522,7 +3522,7 @@ test omemo-heal-deadlines-that-passed-are-forgotten {the heal deadlines kept acr
         c omemo Heal $::test::omemo::ROMEO 4242 legacy
         ::test::omemo::pause 40
         c omemo Heal $::test::omemo::ROMEO 4243 legacy
-        dict keys [set [c omemo info vars HealAt]]
+        dict keys [set [c.omemo.healing info vars HealAt]]
     } -result {{romeo@montague.lit 4243 legacy}}
 
 test omemo-heal-not-held-by-a-clock-set-back {a heal deadline further ahead than the window, which only a clock set back since can have made, does not hold the device's next heal for the whole step} \
@@ -3535,7 +3535,7 @@ test omemo-heal-not-held-by-a-clock-set-back {a heal deadline further ahead than
         c omemo Heal $::test::omemo::ROMEO 4242 legacy
         ::test::omemo::settle
         # The clock set back a day since: the deadline is a day and a window away.
-        dict set [c omemo info vars HealAt] [list $::test::omemo::ROMEO 4242 legacy] \
+        dict set [c.omemo.healing info vars HealAt] [list $::test::omemo::ROMEO 4242 legacy] \
             [expr {[clock milliseconds] + 86400000}]
         c omemo Heal $::test::omemo::ROMEO 4242 legacy
         ::test::omemo::settle
@@ -3580,13 +3580,13 @@ test omemo-spk-previous-forgotten-after-the-grace {the signed pre-key a rotation
         ::test::omemo::pause 60
         set rotated [omemo_saved_has_previous_spk c2]
         # A day after the rotation: still kept.
-        set [c2 omemo info vars Rotated] [expr {[clock seconds] - 86400}]
+        set [c2.omemo.identity info vars Rotated] [expr {[clock seconds] - 86400}]
         c2 omemo Maintain
         ::test::omemo::pause 60
         set early [omemo_saved_has_previous_spk c2]
         # Past the grace, the connection dropped before the delay: kept.
         set ::xmpp::client::omemo::SPK_FORGET_DELAY_MS 200
-        set [c2 omemo info vars Rotated] [expr {[clock seconds] - $::xmpp::client::omemo::SPK_FORGET_SECONDS - 60}]
+        set [c2.omemo.identity info vars Rotated] [expr {[clock seconds] - $::xmpp::client::omemo::SPK_FORGET_SECONDS - 60}]
         c2 omemo Maintain
         c2 omemo OnDisconnect
         ::test::omemo::pause 300
@@ -3858,7 +3858,7 @@ test omemo-disabled-without-the-extension {a stub build reports OMEMO off} \
 # on the path put beside an authentic ciphertext must not reach it (it did),
 # while the routing children still do.
 # The legacy profile keeps an outer <replace/> and <reply/>, having nowhere
-# else for them; see LEGACY_OUTSIDE in omemo.tcl.
+# else for them; see LEGACY_OUTSIDE in outside.tcl.
 
 proc ::test::omemo::childTags {s} {
     lsort [lmap ch [dict get $s children] { dict get $ch tag }]
@@ -4008,7 +4008,7 @@ test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertex
 set legacy_sims_url "aesgcm://dl.example/GET/v.ogg#[string repeat 0a 12][string repeat 1b 32]"
 
 # An uploaded share's metadata beside a legacy ciphertext is SIMS
-# (message.tcl LegacySimsNode): kept, and stripped of any <sources/> a server
+# (shares.tcl simsBare): kept, and stripped of any <sources/> a server
 # may have written into it -- the file is the body's.
 test omemo-outer-legacy-sims-kept-without-its-source {beside a legacy ciphertext a SIMS reference stands without its sources, and the reader takes the body as the note's source} \
     {*}$common -body {
@@ -4253,13 +4253,13 @@ test omemo-rx-find-encrypted-still-answers-for-a-lone-element {FindEncrypted ret
 # and running $script, the real method reachable as `$self $method.real`;
 # the real one is back afterwards whatever the body did.
 proc ::test::omemo::withStub {method params script body} {
-    mock_rename ::tacky_omemo $method $method.real
-    mock_proc ::tacky_omemo $method $params $script
+    mock_rename ::tacky_omemo_unwrap $method $method.real
+    mock_proc ::tacky_omemo_unwrap $method $params $script
     try {
         uplevel 1 $body
     } finally {
-        mock_rename ::tacky_omemo $method {}
-        mock_rename ::tacky_omemo $method.real $method
+        mock_rename ::tacky_omemo_unwrap $method {}
+        mock_rename ::tacky_omemo_unwrap $method.real $method
     }
 }
 
@@ -4383,10 +4383,10 @@ test omemo-rx-plain-message-under-another-identity-is-untrusted \
         c feed [::test::omemo::romeoSends "hello" legacy]
         ::test::omemo::romeoReadsEmpty
         set m [::test::omemo::romeoSends "again" legacy]
-        set devs [lindex [c omemo info vars Devs] 0]
         # Verified, so blind trust does not take the other key on its own.
         c omemo trust -jid $::test::omemo::ROMEO -device $::test::omemo::RDEV -state trusted
-        dict set $devs $::test::omemo::ROMEO $::test::omemo::RDEV key [string repeat ab 32]
+        c omemo SetRow $::test::omemo::ROMEO $::test::omemo::RDEV \
+            [dict replace [c omemo Row $::test::omemo::ROMEO $::test::omemo::RDEV] key [string repeat ab 32]]
         set ::dl1 {}
         ::test::omemo::withStub Unwrap args {
             if {[catch {$self Unwrap.real {*}$args} d opts]} {
@@ -4442,7 +4442,7 @@ proc ::test::omemo::v2Traffic {} {
 proc ::test::omemo::romeoProvenV2 {} {
     variable ROMEO; variable RDEV
     romeoOffers legacy
-    c omemo SetBundle $ROMEO $RDEV [$::R bundle legacy]
+    c.omemo.bundling SetBundle $ROMEO $RDEV [$::R bundle legacy]
     c omemo PutRow $ROMEO $RDEV [dict replace [c omemo Row $ROMEO $RDEV] proven {v2 legacy}]
 }
 
@@ -4692,7 +4692,7 @@ test omemo-own-bundles-verify-as-published {our own bundle under either profile,
                 [expr {$p eq "v2" ? $dev : "current"}]]
             set back [::tacky::core::xml::parse [::tacky::core::xml::write $node]]
             set b [::xmpp::client::omemo::bundleFromNode $back $p]
-            lappend out $p [catch {c omemo SetBundle $::test::omemo::JBARE $other $b} err] $err \
+            lappend out $p [catch {c.omemo.bundling SetBundle $::test::omemo::JBARE $other $b} err] $err \
                 [expr {[c omemo Fingerprint $::test::omemo::JBARE $other] eq [c omemo own_fingerprint]}]
         }
         set out
@@ -5574,7 +5574,7 @@ proc ::test::omemo::pinIs {jid dev peer} {
 # Mallory's device 666 pinned here under her own key, no session with it.
 proc ::test::omemo::malloryPinned {} {
     set ::R3 [omemo_peer mallory@evil.lit 666]
-    c omemo SetBundle mallory@evil.lit 666 [$::R3 bundle legacy]
+    c.omemo.bundling SetBundle mallory@evil.lit 666 [$::R3 bundle legacy]
 }
 
 # $enc (encFromNode's dict) said to be from device $dev.
@@ -5693,7 +5693,7 @@ test omemo-compromised-device-gives-no-bundle {a bundle under the pinned key of 
         ::test::omemo::malloryPinned
         c omemo set_blind_trust -value 0
         c omemo KeyChanged mallory@evil.lit 666 [string repeat ab 32]
-        list [::test::omemo::errcode {c omemo SetBundle mallory@evil.lit 666 [$::R3 bundle legacy]}] \
+        list [::test::omemo::errcode {c.omemo.bundling SetBundle mallory@evil.lit 666 [$::R3 bundle legacy]}] \
             [::test::omemo::pinIs mallory@evil.lit 666 $::R3]
     } -result {{TACKY_OMEMO UNTRUSTED} {compromised 1 1}}
 
@@ -5962,7 +5962,7 @@ test omemo-a-stale-bundle-is-kept-when-the-fetch-fails {a bundle past its age wh
         catch {c omemo encrypt $::test::omemo::ROMEO first}
         ::test::omemo::settle
         c omemo ForgetDevice $::test::omemo::ROMEO 4242 legacy
-        c omemo SetBundle $::test::omemo::ROMEO 4242 [$::R bundle legacy]
+        c.omemo.bundling SetBundle $::test::omemo::ROMEO 4242 [$::R bundle legacy]
         set ::xmpp::client::omemo::BUNDLE_MAX_AGE_MS -1
         set node [::xmpp::client::omemo::bundlesNode legacy 4242]
         srv fail_read $node resource-constraint
@@ -5971,7 +5971,7 @@ test omemo-a-stale-bundle-is-kept-when-the-fetch-fails {a bundle past its age wh
         ::test::omemo::settle
         set kept [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO x}]
         c omemo ForgetDevice $::test::omemo::ROMEO 4242 legacy
-        c omemo SetBundle $::test::omemo::ROMEO 4242 [$::R bundle legacy]
+        c.omemo.bundling SetBundle $::test::omemo::ROMEO 4242 [$::R bundle legacy]
         srv mend_read $node
         srv drop $::test::omemo::ROMEO $node
         set ::xmpp::client::omemo::BUNDLE_MAX_AGE_MS -1
@@ -6009,7 +6009,7 @@ test omemo-urgent-bundle-asks-stay-first-and-bounded {asked again and again urge
                 c omemo FetchBundle $::test::omemo::ROMEO 4 legacy "" 1
             }
             set order {}
-            while {[set k [c omemo PopBundle]] ne ""} { lappend order [lindex $k 1] }
+            while {[set k [c.omemo.bundling PopBundle]] ne ""} { lappend order [lindex $k 1] }
         } finally { set ::xmpp::client::omemo::MAX_BUNDLE_FETCHES $max }
         set order
     } -result {4 3 1 2}
@@ -6113,7 +6113,340 @@ test omemo-a-renewed-identity-starts-its-spent-prekeys-anew {a pre-key of a rene
         $::R2 set_device_list $::test::omemo::ROMEO legacy 5151
         c feed [::test::omemo::romeoSends second legacy $::R2]
         unset ::omemo_test_peer_prekey
-        c omemo NoteSpent
-        set ns [info object namespace ::c.omemo]
-        list [::test::omemo::bodies] [dict keys [set ${ns}::Unpub]]
+        c.omemo.spent NoteSpent
+        list [::test::omemo::bodies] [dict keys [set [c.omemo.spent info vars Unpub]]]
     } -result {{first second} 5}
+
+# ---- held by no case before the code was cut into parts ----------------------------
+
+test omemo-outer-marks-beside-0.3-words {beside a 0.3 ciphertext whose words are no file's address no share stands, whatever it says; a fallback for anything but a file, a reply or a retraction is dropped and one kept is marked as from outside; a spoiler veils, its hint not read} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet legacy
+        c clear
+        c feed [::test::omemo::romeoSends "just words" legacy "" [list \
+            [j file-sharing -ns urn:xmpp:sfs:0 { j file -ns urn:xmpp:file:metadata:0 { j name -body evil.exe; j size -body 5 } }] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:example:other:0 { j body }] \
+            [j fallback -ns urn:xmpp:fallback:0 -for urn:xmpp:reply:0 { j body -start 0 -end 4 }] \
+            [j spoiler -ns urn:xmpp:spoiler:0 -body "words nobody sealed"]]]
+        set s [lindex [c delivered] 0]
+        set url aesgcm://x.lit/f#[string repeat a 88]
+        set share [j file-sharing -ns urn:xmpp:sfs:0 { j file -ns urn:xmpp:file:metadata:0 { j name -body a.jpg } }]
+        c feed [::test::omemo::romeoSends $url legacy "" [list $share $share]]
+        list [xsearch $s body -get body] [llength [xsearch $s file-sharing]] \
+            [lmap fb [xsearch $s fallback] { list [xsearch $fb -get @for] [dict getdef $fb outside 0] }] \
+            [lmap sp [xsearch $s spoiler] { dict get $sp body }] \
+            [llength [xsearch [lindex [c delivered] 1] file-sharing]]
+    } -result {{just words} 0 {{urn:xmpp:reply:0 1}} {{}} 1}
+
+test omemo-an-answer-of-the-connection-before-is-none {a device list, and a bundle, asked for on one connection and answered after the next is up change nothing: what the server says now is asked again} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        c omemo FetchDevicelist $::test::omemo::ROMEO legacy
+        c omemo FetchBundle $::test::omemo::ROMEO 4242 legacy
+        set old {}
+        foreach s [c written] {
+            if {[xsearch $s -get @to] eq $::test::omemo::ROMEO} { lappend old [srv Reply $s $::test::omemo::ROMEO] }
+        }
+        srv swallow c
+        set gen [set [info object namespace ::c.omemo]::Generation]
+        c omemo OnDisconnect
+        ::test::omemo::up
+        c.omemo.listing OnFetchedDevicelist $gen $::test::omemo::ROMEO legacy [lindex $old 0]
+        c.omemo.bundling OnFetchedBundle $gen $::test::omemo::ROMEO 4242 legacy [lindex $old 1]
+        list [llength $old] [c omemo device_list -jid $::test::omemo::ROMEO] [c omemo Row $::test::omemo::ROMEO 4242]
+    } -result {2 {} {}}
+
+test omemo-a-list-is-taken-up-to-its-bound {a list of more ids than MAX_LIST_DEVICES is the first so many, their labels with them} \
+    {*}$common -body {
+        ::test::omemo::up
+        set ids {}
+        for {set i 1} {$i <= $::xmpp::client::omemo::MAX_LIST_DEVICES + 20} {incr i} { lappend ids $i }
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 $ids [dict create 1 {label a labelsig AAAA} 140 {label b labelsig AAAA}]]
+        c omemo FetchDevicelist $::test::omemo::ROMEO v2
+        srv answer c $::test::omemo::JBARE
+        set l [c omemo device_list -jid $::test::omemo::ROMEO]
+        list [expr {[llength $l] == $::xmpp::client::omemo::MAX_LIST_DEVICES}] [lindex $l end] \
+            [dict keys [dict get [set [info object namespace ::c.omemo.listing]::Labels] $::test::omemo::ROMEO]]
+    } -result [list 1 $::xmpp::client::omemo::MAX_LIST_DEVICES 1]
+
+test omemo-our-own-list-refused-is-not-an-empty-one {our own list the server will not let us read (a settled refusal, not item-not-found) stays unknown and is asked for again: taken as empty it would be published over with this device alone} \
+    {*}$common -body {
+        ::test::omemo::up
+        set node [::xmpp::client::omemo::devicesNode legacy]
+        srv put $::test::omemo::JBARE $node current [::xmpp::client::omemo::deviceListToNode legacy [list [c omemo device_id] 999]]
+        srv refuse_read $node forbidden
+        srv clear_publishes
+        c disconnect
+        ::test::omemo::up
+        list [dict exists [set [info object namespace ::c.omemo.listing]::Lists] [list $::test::omemo::JBARE legacy]] \
+            [lsearch -all -inline -glob [srv publishes] "*$node*"] \
+            [expr {999 in [::xmpp::client::omemo::deviceListFromNode [srv item $::test::omemo::JBARE $node current]]}]
+    } -result {0 {} 1}
+
+test omemo-our-publish-crossed-by-another-list-is-read-again {the answer to our list's publish records what we sent only when no other list of ours came since: else the list is read, and the other device's is kept} \
+    {*}$common -body {
+        ::test::omemo::up
+        set own [c omemo device_id]
+        set node [::xmpp::client::omemo::devicesNode legacy]
+        srv hold $node
+        c omemo PublishDevicelist legacy [list $own 111]
+        # Another device's list comes, and is what the server holds.
+        srv put $::test::omemo::JBARE $node current [::xmpp::client::omemo::deviceListToNode legacy [list $own 222]]
+        c feed [j message -from $::test::omemo::JBARE { j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node $node { j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode legacy [list $own 222]] } } } }]
+        set iq [lindex [lmap s [c written] { if {[xsearch $s pubsub publish -get @node] ne $node} continue; set s }] end]
+        srv swallow c
+        srv unhold $node
+        c clear
+        c feed [j iq -type result -id [xsearch $iq -get @id]]
+        set asked [::test::omemo::fetchesOf $::test::omemo::JBARE $node]
+        ::test::omemo::settle
+        list $asked [expr {[lsort -integer [c omemo device_list -jid $::test::omemo::JBARE]] eq [lsort -integer [list $own 222]]}]
+    } -result {1 1}
+
+test omemo-another-device-s-item-is-not-the-bundle-asked-for {on OMEMO 2's one node of bundles only the item of the device asked for is its bundle: a server that answers with another's leaves the device without a key} \
+    {*}$common -body {
+        ::test::omemo::up
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 5151]
+        set iq [j iq -type result -from $::test::omemo::ROMEO -id x { j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node [::xmpp::client::omemo::bundlesNode v2] {
+                j item -id 5151 { j #as-is [::xmpp::client::omemo::bundleToNode [$::R2 bundle v2]] } } } }]
+        list [c omemo FindBundle $iq v2 4242] [expr {[c omemo FindBundle $iq v2 5151] ne ""}]
+    } -result {{} 1}
+
+test omemo-what-is-ours-under-our-own-id-is-not-read {an element under our own JID and device id is not for us, whatever key it carries: no session, no row, no pre-key spent, no heal} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        c clear
+        set enc [dict get [$::R encrypt legacy [list $::test::omemo::JBARE] mirror] enc]
+        set own [c omemo device_id]
+        set d [c omemo Unwrap $::test::omemo::JBARE [dict replace $enc sender_device $own] 0 0 0 1]
+        ::test::omemo::settle
+        list [dict get $d status] [c omemo Session $::test::omemo::JBARE $own legacy] \
+            [c omemo Row $::test::omemo::JBARE $own] [llength [c written]]
+    } -result {not_for_us {} {} 0}
+
+test omemo-a-spent-pre-key-our-bundle-offers-is-not-wiped {a one-time pre-key a key exchange spent is held past its deadline for as long as a bundle of ours on the server still offers it, and wiped once both are up without it} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        set ::xmpp::client::omemo::SPENT_GRACE_MS 1
+        c feed [::test::omemo::romeoSends hello]
+        c.omemo.spent NoteSpent
+        set ids [::test::omemo::heldIds]
+        after 20
+        c omemo ExpireSpent
+        set offered [expr {[::test::omemo::heldIds] eq $ids}]
+        c omemo SpentPublished legacy $ids
+        after 20
+        c omemo ExpireSpent
+        set one [expr {[::test::omemo::heldIds] eq $ids}]
+        c omemo SpentPublished v2 $ids
+        after 20
+        c omemo ExpireSpent
+        list [llength $ids] $offered $one [::test::omemo::heldIds]
+    } -result {1 1 1 {}}
+
+test omemo-a-later-message-that-names-nobody-under-a-shared-key-is-refused {under a session of paris's whose identity key is pinned for romeo too (one install with two accounts), an OMEMO 2 message without <from/> is refused and moves nothing: the one after it that names paris is read} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet v2
+        c feed [::test::omemo::romeoSends "romeo's own" v2]
+        $::R heal $::test::omemo::JBARE [c omemo device_id] v2
+        c clear
+        set says {{text named} {
+            set bytes [expr {$named ? [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap \
+                [list [j body -ns jabber:client -body $text]] -to $::test::omemo::JBARE -from paris@verona.lit]]
+                : [::test::omemo::fromless $text]}]
+            ::test::omemo::sendsAs paris@verona.lit/x [dict get [$::R encrypt v2 [list $::test::omemo::JBARE] $bytes] enc]
+        }}
+        c feed [apply $says first 1]
+        c feed [apply $says nobody 0]
+        c feed [apply $says third 1]
+        ::test::omemo::bodies
+    } -result {first {[OMEMO] Message refused: written for another conversation} third}
+
+test omemo-our-key-is-the-one-in-our-own-group {under OMEMO 2 a key is ours by our device's id in our own JID's group, however that JID is spelled: another account's device may have the same id} \
+    {*}$common -body {
+        ::test::omemo::up
+        set me [c omemo device_id]
+        set other [list jid $::test::omemo::ROMEO device $me data theirs]
+        set out {}
+        foreach keys [list [list $other] \
+                [list $other [list jid [string toupper $::test::omemo::JBARE] device $me data ours]]] {
+            set enc [dict create profile v2 keys $keys]
+            lappend out [c.omemo.finder KeyedForUs $enc] [dict getdef [c omemo OurKey $enc] data ""]
+        }
+        set out
+    } -result {0 {} 1 ours}
+
+test omemo-a-refused-device-is-not-keyed-anew {a heal asked for a device the user refused, or whose key changed, sends nothing; allowed again, it does} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        set jid $::test::omemo::ROMEO; set D $::test::omemo::RDEV
+        c.omemo.bundling SetBundle $jid $D [$::R bundle legacy]
+        set row [c omemo Row $jid $D]
+        lmap state {untrusted compromised undecided} {
+            c omemo PutRow $jid $D [dict replace $row trust $state]
+            dict get [c omemo Rekey $jid $D legacy] status
+        }
+    } -result {untrusted untrusted ok}
+
+test omemo-the-pins-are-found-as-a-walk-of-the-rows-finds-them {the rows by their key are the rows: after devices made, given another key, given none, forgotten and read again from the store, whose key it is answers as a look at every row would} \
+    {*}$common -body {
+        ::test::omemo::up
+        set k1 [string repeat a1 32]; set k2 [string repeat b2 32]
+        set row [dict create key $k1 trust undecided new_key "" proven legacy first_seen 5 last_active 5]
+        set walk {k {
+            set out {}
+            dict for {j rows} [c omemo AllRows] {
+                dict for {d r} $rows { if {[dict getdef $r key ""] eq $k && $j ni $out} { lappend out $j } }
+            }
+            set out
+        }}
+        set say {{} {upvar 1 walk walk k1 k1 k2 k2
+            lmap k [list $k1 $k2] {
+                set j [c omemo JidsOfKey $k]
+                if {$j ne [apply $walk $k]} { error "$j, but [apply $walk $k] by the rows" }
+                lmap x $j { string index $x 0 }
+            }
+        }}
+        set out {}
+        foreach script {
+            { c omemo PutRow x@example.net 1 $row; c omemo PutRow y@example.net 1 $row; c omemo PutRow x@example.net 2 $row }
+            { c omemo PutRow x@example.net 1 [dict replace $row key $k2] }
+            { c omemo PutRow x@example.net 2 "" }
+            { c omemo PutRow x@example.net 2 $row }
+            { c omemo LoadDevices }
+            { c omemo PutRow y@example.net 1 [dict remove $row key]; c omemo PutRow z@example.net 9 "" }
+        } { eval $script; lappend out [apply $say] }
+        lappend out [c omemo KeyPinnedElsewhere x@example.net $k1] [c omemo KeyPinnedElsewhere y@example.net $k1]
+    } -result {{{x y} {}} {{x y} x} {y x} {{x y} x} {{x y} x} {x x} 0 1}
+
+test omemo-an-element-from-a-case-changed-jid-meets-the-same-pin {what is no message (a call's fingerprint, a file's content), sealed under another key and given with the peer's JID spelled in another case, meets the peer's pin: not opened, and no row under the spelling} \
+    {*}$common -body {
+        ::test::omemo::up
+        foreach p {legacy v2} {
+            ::test::omemo::romeoLearnsJuliet $p
+            ::test::omemo::romeoOffers $p
+            c feed [::test::omemo::romeoSends first $p]
+        }
+        ::test::omemo::settle
+        c omemo trust -jid $::test::omemo::ROMEO -device 4242 -state trusted
+        set ::R2 [omemo_peer $::test::omemo::ROMEO 4242]
+        set out {}
+        foreach {m p} {decryptElement legacy decrypt_content v2} {
+            ::test::omemo::romeoLearnsJuliet $p $::R2
+            set enc [::test::omemo::encOf [::test::omemo::romeoSends sealed $p $::R2]]
+            set read [expr {[dict get [c omemo $m $enc Romeo@Montague.lit] status] eq "ok"}]
+            lappend out $read [c omemo Row Romeo@Montague.lit 4242]
+        }
+        set out
+    } -result {0 {} 0 {}}
+
+test omemo-a-0.3-exchange-under-a-shared-key-moves-nothing {a 0.3 key exchange under a key pinned for romeo, from another JID's device that has a session under its own key, is refused before the ratchet starts one over: nothing to undo, the pin and the session as they were} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        c feed [::test::omemo::romeoSends "romeo's own"]
+        $::R heal $::test::omemo::JBARE [c omemo device_id] legacy
+        c clear
+        set ::undone 0
+        set as {{text peer} {
+            set enc [::test::omemo::encOf [::test::omemo::romeoSends $text legacy $peer]]
+            ::test::omemo::sendsAs paris@verona.lit/x [::xmpp::client::omemo::encFromNode $enc]
+        }}
+        set ::R2 [omemo_peer paris@verona.lit 4242]
+        ::test::omemo::romeoLearnsJuliet legacy $::R2
+        c feed [apply $as "paris's own" $::R2]
+        set key [dict get [c omemo Row paris@verona.lit 4242] key]
+        ::test::omemo::withStub UndoMove args { incr ::undone; $self UndoMove.real {*}$args } {
+            c feed [apply $as "whose?" $::R]
+        }
+        c feed [apply $as "paris again" $::R2]
+        list $::undone [expr {[dict get [c omemo Row paris@verona.lit 4242] key] eq $key}] [::test::omemo::bodies]
+    } -result {0 1 {{paris's own} {[OMEMO] Message refused: written for another conversation} {paris again}}}
+
+test omemo-nothing-is-sealed-while-our-list-waits-to-name-us {while a list of ours that does not name this device waits for its bundle nothing is encrypted from it; once the list names it the send goes} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::sendToRomeo first
+        set ns [info object namespace ::c.omemo.listing]
+        set key [list $::test::omemo::JBARE legacy]
+        set ours [dict get [set ${ns}::Lists] $key]
+        set send {c omemo encrypt_message $::test::omemo::ROMEO again}
+        dict set [c.omemo.publishing info vars ListHeld] legacy 1
+        dict set ${ns}::Lists $key {}
+        set out [list [::test::omemo::errcode $send]]
+        dict set ${ns}::Lists $key $ours
+        lappend out [::test::omemo::errcode $send]
+        set out
+    } -result {TACKY_OMEMO_NOT_READY OK}
+
+test omemo-the-profile-a-send-takes-is-the-one-told {for every way a device can stand (on which lists, which of its bundles could not be had, with which sessions, proven or not), of a peer's and of our own: the profile a send plans it under is the one the chat's versions are made of, and it is left out of both or of neither} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::sendToRomeo first
+        set dev 5151
+        foreach p {legacy v2} {
+            foreach jid [list $::test::omemo::ROMEO $::test::omemo::JBARE] { c omemo ApplyDevicelist $jid $p {} }
+        }
+        mock_rename ::tacky_omemo_devices Session Session.real
+        mock_proc ::tacky_omemo_devices Session {jid dev {p legacy}} {
+            if {$dev != 5151} { return [$self Session.real $jid $dev $p] }
+            if {$p in $::with} { return sess-$p }
+            return ""
+        }
+        set differ {}
+        set seen {}
+        try {
+            foreach jid [list $::test::omemo::ROMEO $::test::omemo::JBARE] {
+                foreach lists {v2 legacy {v2 legacy}} { foreach failed {{} v2 legacy {v2 legacy}} {
+                    foreach ::with {{} v2 legacy {v2 legacy}} { foreach proven {legacy {v2 legacy}} { foreach ps {{v2 legacy} v2 legacy} {
+                        foreach p {v2 legacy} {
+                            dict set [c.omemo.listing info vars Lists] [list $jid $p] [expr {$p in $lists ? $dev : ""}]
+                            dict set [c.omemo.bundling info vars Bundles] [list $jid $dev $p] \
+                                [dict create bundle "" failed [expr {$p in $failed}] used 0 at 0]
+                        }
+                        c omemo SetRow $jid $dev [dict create key ab trust trusted new_key "" proven $proven first_seen 1 last_active 1]
+                        set told [c omemo DeviceProfile $jid $dev $ps]
+                        set r [c omemo Plan [list $jid] $ps]
+                        set sent ""
+                        foreach t [concat [dict getdef $r targets {}] [dict getdef $r missing_bundles {}]] {
+                            if {[lindex $t 0] eq $jid && [lindex $t 1] == $dev} { set sent [lindex $t 2] }
+                        }
+                        dict incr seen "$told"
+                        if {$sent ne $told} { lappend differ [list $jid $lists $failed $::with $proven $ps told $told sent $sent] }
+                    }}}
+                }}
+                c omemo SetRow $jid $dev ""
+                foreach p {legacy v2} { dict set [c.omemo.listing info vars Lists] [list $jid $p] {} }
+            }
+        } finally {
+            mock_rename ::tacky_omemo_devices Session {}
+            mock_rename ::tacky_omemo_devices Session.real Session
+            unset -nocomplain ::with
+        }
+        list $differ [lsort [dict keys $seen]] [tcl::mathop::+ {*}[dict values $seen]]
+    } -result {{} {{} legacy v2} 576}
+
+test omemo-a-held-message-s-timer-goes-with-the-client {a client destroyed while a message is held for its sender's list leaves no timer behind that would read it again} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoLearnsJuliet
+        set m [::test::omemo::romeoSends held]
+        c.omemo.incoming HoldUnlisted $m [::test::omemo::encOf $m] $::test::omemo::ROMEO 0 \
+            {kind decrypt_error reason unlisted p legacy dev 4242}
+        set tokens [dict values [set [c.omemo.incoming info vars HeldUnlistedTimer]]]
+        set live {{ids} { lmap id $ids { expr {![catch {after info $id}]} } }}
+        set out [list [apply $live $tokens]]
+        c destroy
+        lappend out [apply $live $tokens]
+    } -result {1 0}

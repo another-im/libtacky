@@ -178,8 +178,8 @@ proc oc_verify_other {} {
 # before ($held 1) or not.
 proc oc_not_moved {held} {
     $::_client setting set -key sync_moved:omemo-chats -value ""
-    set [$::_client omemo info vars HeldBefore] [dict create omemo-chats $held]
-    $::_client omemo DeclareOld omemo-chats
+    set [$::_client.omemo.migrate info vars HeldBefore] [dict create omemo-chats $held]
+    $::_client.omemo.migrate DeclareOld omemo-chats
 }
 
 # -- this device's choices ----------------------------------------------------
@@ -293,7 +293,7 @@ test omemo-chatsync-junk-entries-are-left-out {from another device: an entry who
             [list cy@example.com {{"mode":"fancy"}} $ts] \
             [list dee@example.com {not json} $ts] \
             [list eve@example.com {["mode"]} $ts]]
-        lindex [$::_client omemo chatsSnapshot] 1
+        lindex [$::_client.omemo.migrate chatsSnapshot] 1
     } -result {{jid alice@example.com enabled 0 mode legacy}}
 
 # -- the move of 1.3.10's list ---------------------------------------------------
@@ -407,11 +407,11 @@ test omemo-chatsync-without-an-identity-the-list-here-moves-alone {with no OMEMO
     {*}$oc_env -body {
         $::_client setting set -key omemo.enabled.alice@example.com -value 0
         $::_client setting set -key omemo.chats_ts -value 1000
-        set [$::_client omemo info vars HeldBefore] [dict create omemo-chats 1]
+        set [$::_client.omemo.migrate info vars HeldBefore] [dict create omemo-chats 1]
         $::_client bus publish sync:<Settled> -tier verified -state local
         set held [list [oc_entry alice@example.com] [$::_client sync moved omemo-chats] [oc_old_reads]]
         $::_client setting set -key sync_moved:omemo-chats -value ""
-        set [$::_client omemo info vars HeldBefore] [dict create omemo-chats 0]
+        set [$::_client.omemo.migrate info vars HeldBefore] [dict create omemo-chats 0]
         $::_client bus publish sync:<Settled> -tier verified -state local
         list $held [$::_client sync moved omemo-chats]
     } -result {{{{"enabled":false,"mode":"auto"}} 1 0} 0}

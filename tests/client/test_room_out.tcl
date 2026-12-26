@@ -1129,7 +1129,7 @@ test room-out-reaction-of-a-session-that-never-joined \
         ro::enter
         ro::say a
         c.conn fire_disconnect gone
-        array unset [c muc info vars PastStay] *
+        array unset [c.muc.stay info vars PastStay] *
         set ::ro::st(svc) away
         ro::signIn
         c message react -chat $::ro::CHAT -id [ro::rowId a] -emoji "\U1F44D"
@@ -1277,17 +1277,25 @@ foreach {name from} {the-room {} the-occupant room@muc.example.com/other} {
     }
 }
 
+# The changes the server has not got: the reactions ($reactions 1) or the rest.
+proc ro::kept {reactions} {
+    dict filter [set [c message changes info vars Kept]] script {id change} {
+        expr {([dict get $change kind] eq "react") == $reactions}
+    }
+}
 # The client started again: another process on the same store.
 proc ro::newProcess {} {
     c.conn fire_disconnect gone
     variable st
     set st(in) 0
     c message DropRoomWaits
-    foreach v {RoomCopies RoomMarks RoomHas WiredNow PmWaiting Held Ops OpWired OpState HeldReactions EditSends RetractSends ReactionSends} {
+    foreach v {RoomCopies RoomMarks RoomHas WiredNow PmWaiting Held} {
         set [c message info vars $v] {}
     }
+    foreach v {Kept Wired Keys Doubt Words Sent} {
+        set [c message changes info vars $v] {}
+    }
     c message ReadHeldReactions
-    c message ReadOps
     c.conn clear
     set st(at) 0
 }
@@ -1315,7 +1323,7 @@ test room-out-changes-made-off-line-over-a-restart-of-the-client \
         ro::newProcess
         ro::signIn
         ro::pass 60000
-        list $first [llength [ro::took]] [set [c message info vars Ops]] [set [c message info vars HeldReactions]] \
+        list $first [llength [ro::took]] [ro::kept 0] [ro::kept 1] \
             [lmap r [ro::rows] { lindex $r 0 }]
     } -result {{{ (reactions)} {b2 (replace)} between {This message was retracted. (retract)}} 7 {} {} {a b2 {} between}}
 

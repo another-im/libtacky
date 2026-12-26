@@ -1,4 +1,4 @@
-# The XEP-0114 component host (tacky/xmpp/component, tacky::xmpp::component)
+# The XEP-0114 component host (tacky/xmpp/services/component, tacky::xmpp::component)
 # against a real server: the rig's external component listener
 # (tests/servers/_lib.sh: component.example.local on XMPP_COMPONENT_PORT with
 # XMPP_COMPONENT_SECRET; helpers.tcl: server_component) takes the component,

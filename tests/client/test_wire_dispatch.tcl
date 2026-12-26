@@ -204,7 +204,7 @@ test dispatch-a-schema-method-reaches-backend-with-dashed-args-and-the-token-wir
     } -result {{account user_agent_id -acc a@b} 1 {{["result",9,"ok"]}}}
 
 test dispatch-storage-info-and-destroy-stay-reachable \
-    {the schema's own storage info and storage destroy (snit names tacky/xmpp/client/client.tcl routes) are admitted} \
+    {the schema's own storage info and storage destroy (snit names tacky/xmpp/client/installation.tcl routes) are admitted} \
     {*}$dw -body {
         ::tacky::core::wire::dispatch {["storage","info",{},1]}
         ::tacky::core::wire::dispatch {["storage","destroy",{},2]}

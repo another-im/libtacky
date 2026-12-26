@@ -397,7 +397,7 @@ proc ::mf::makeEnv {{setup {}} {backend {-transfer host}}} {
 }
 
 # A first word from FROM's address to client TO as an ordinary mailer would
-# send it, which no device of ours composes any more (chatmail.tcl rule 2):
+# send it, which no device of ours composes any more (deltachat.tcl rule 2):
 # the gateway hands TO the cleartext mail with the sender's Autocrypt header,
 # and FROM's device hears of it as a message its user wrote elsewhere (a sent
 # carbon). TO then knows FROM's key, and FROM has written to TO.

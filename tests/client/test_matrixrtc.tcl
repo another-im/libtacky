@@ -1,4 +1,4 @@
-# MatrixRTC calls (tacky/xmpp/modules/matrixrtc.tcl, https://ns.another.im/matrix-rtc/0,
+# MatrixRTC calls (tacky/xmpp/networks/matrix/matrixrtc.tcl, https://ns.another.im/matrix-rtc/0,
 # docs/protocol/matrix-rtc-0.md): the membership model of both
 # generations, the focus, the token, the ring, the keys and the groupcall
 # verbs on a Matrix chat. On matrix_fixture.tcl's fake gateway (here also
@@ -410,7 +410,7 @@ namespace eval ::mxr {
         ::tacky::media open mock
         set ::mxg::ExtraFeatures [list $::mxr::NS]
         ::mxr::reset
-        c matrixrtc OnSetting matrix_e2e_enabled 1
+        c matrixrtc OnSetting olm_enabled 1
     }]
 }
 
@@ -572,13 +572,13 @@ test matrixrtc-a-focus-url-is-https-public-and-without-credentials \
 # ---- the wire ----------------------------------------------------------------------
 
 test matrixrtc-the-feature-is-advertised-while-matrix-is-on \
-    {https://ns.another.im/matrix-rtc/0 is in our caps while matrix_e2e_enabled is 1 and a Matrix gateway is found (none before, since 1.3.0), and withdrawn at 0} \
+    {https://ns.another.im/matrix-rtc/0 is in our caps while olm_enabled is 1 and a Matrix gateway is found (none before, since 1.3.0), and withdrawn at 0} \
     {*}$::mxr::env -body {
         set before [expr {$::mxr::NS in [dict get [c caps own] features]}]
         ::mxg::up c
         set on [expr {$::mxr::NS in [dict get [c caps own] features]}]
-        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
-        c matrixrtc OnSetting matrix_e2e_enabled 0
+        [c cget -owner] setting set -key olm_enabled -value 0
+        c matrixrtc OnSetting olm_enabled 0
         set off [expr {$::mxr::NS in [dict get [c caps own] features]}]
         list $before $on $off
     } -result {0 1 0}
@@ -600,8 +600,8 @@ test matrixrtc-a-state-right-after-a-start-is-taken \
     {the account's gateway sends bob's membership before its disco#info of this session has answered (its features not known yet): the call is counted} \
     {*}$::mxr::env -body {
         ::mxr::up
-        set known [set [info object namespace ::c.matrix]::GwFeat]
-        set [info object namespace ::c.matrix]::GwFeat {}
+        set known [set [info object namespace ::c.matrixgateway]::Feats]
+        set [info object namespace ::c.matrixgateway]::Feats {}
         ::mxr::bobJoins $::mxg::BOBJID
         set n [dict get [c groupcall status -jid $::mxg::BOBJID] count]
         list [expr {$known ne ""}] $n
@@ -763,6 +763,52 @@ test matrixrtc-our-membership-ended-by-the-room-is-sent-again \
         set mem [::mxr::sends $::mxr::A]
         list $n [llength $mem] [::mxg::M jval [lindex $mem end 4] application]
     } -result {2 3 m.call}
+
+foreach {how cmd} {
+    throws {apply {{args} { error "store is locked" }}}
+    is-gone {::mxr_gone way}
+} {
+    test groupcall-a-way-that-$how-is-no-muji-call \
+        "an owner of calls that $how when asked whether a chat's group call goes its way (client/ask.tcl groupWay): start, join and decline fail and nothing is written, neither a Muji call's room nor another way's; `list` and the ways that answer stand" \
+        {*}$::mxr::env -body [string map [list @CMD@ [list $cmd]] {
+            ::mxr::up
+            c ask answer groupWay other @CMD@
+            c conn clear
+            set out {}
+            foreach verb {{start -chat carol@example.org} {join -jid room@muc.example.org} {in_call -jid carol@example.org}} {
+                lappend out [catch {c groupcall {*}$verb} err opts] [lrange [dict get $opts -errorcode] 0 2]
+            }
+            ::mxg::pump
+            lappend out [llength [c conn get_written]] [c groupcall list] [llength [c groupcall get]]
+        }] -result {1 {ASK CLOSED groupWay} 1 {ASK CLOSED groupWay} 1 {ASK CLOSED groupWay} 0 {} 0}
+}
+
+test groupcall-of-a-matrix-chat-in-a-build-without-matrixrtc \
+    {in a build without MatrixRTC the verbs that make a call in a Matrix chat are refused {TACKY NOT_BUILT matrixrtc}, nothing is written, and there is no call to tell of; a chat of XMPP's own goes the Muji way} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        c ask forget matrixrtc
+        set mods [set [info object namespace ::c]::_modules]
+        set [info object namespace ::c]::_modules [lsearch -all -inline -not -exact $mods matrixrtc]
+        rename ::tacky::core::build::has ::mxr::has
+        proc ::tacky::core::build::has {p} { expr {$p ne "matrixrtc" && [::mxr::has $p]} }
+        set out {}
+        try {
+            c conn clear
+            foreach verb {{start -chat %} {join -jid %} {set_screen_share -jid % -enabled 1}} {
+                catch {c groupcall {*}[string map [list % $::mxg::BOBJID] $verb]} err opts
+                lappend out [dict getdef $opts -errorcode ""]
+            }
+            ::mxg::pump
+            lappend out [llength [c conn get_written]] [c groupcall in_call -jid $::mxg::BOBJID] \
+                [c groupcall get -jid $::mxg::BOBJID] [c groupcall Way carol@example.org]
+        } finally {
+            rename ::tacky::core::build::has {}
+            rename ::mxr::has ::tacky::core::build::has
+            set [info object namespace ::c]::_modules $mods
+        }
+        set out
+    } -result {{TACKY NOT_BUILT matrixrtc} {TACKY NOT_BUILT matrixrtc} {TACKY NOT_BUILT matrixrtc} 0 0 {} {}}
 
 test matrixrtc-starting-a-call-rings-the-peer \
     {start in a DM with nobody in the call takes the gateway's focus, says <Started>, and after our membership sends one ring: notification_type ring, lifetime 30000, the peer in m.mentions, related to our membership's event} \

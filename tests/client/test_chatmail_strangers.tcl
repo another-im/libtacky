@@ -193,6 +193,15 @@ test chatmail-a-plain-message-with-the-mark-stays-plain {
         [c chatmail KeptOut carol@example.com]
 } -result {{} {} {} 1 {} hello 2 0}
 
+test chatmail-a-domain-we-write-mails-through-is-a-mail-gateway {
+    a gateway that chatmail knows for one is a mail gateway to the stranger rule though neither a contact request nor our server's list said so; another domain is not
+} {*}$::mf::common -body {
+    ::st::up
+    array unset [c roster info vars MailSaid]
+    set [c search info vars Services] {}
+    lmap d {delta.example.net tg.example.net} { c message MailGateway x@$d }
+} -result {1 0}
+
 test chatmail-other-gateways-vouch-as-before {
     a gateway that is none of mail's (a Telegram one), before and after it said what it is, vouches for its users; so does one with a Matrix user's escaped address
 } {*}$::mf::common -body {
@@ -267,6 +276,28 @@ foreach {how yes} {
     }
 }
 
+test chatmail-one-verified-meanwhile-is-asked-for-at-the-walk-s-end {
+    a stranger whose mails were dropped, whose key is verified then without a word of the roster's or the gateway's: the end of the account's next walk asks for all of them
+} {*}$::mf::common -body {
+    ::st::up
+    set arch {}
+    foreach t {one two} {
+        set us [tacky::clock microseconds]
+        set m [::st::mail $t {}]
+        lappend arch a$t $us $m
+        ::st::feed [dict replace $m children [concat [dict get $m children] \
+            [list [j stanza-id -ns urn:xmpp:sid:0 -id a$t -by ann@example.net]]]]
+        after 2
+    }
+    set out [list [::st::bodies] [llength [c message StrangerDropped list]]]
+    c chatmail Put peer/carol@example.com [dict replace [c chatmail Get peer/carol@example.com] verified_key ABCD]
+    c conn clear
+    c message AskAdmitted
+    tacky_mam_serve $arch 100 c
+    ::mf::pump
+    lappend out [llength [::st::bodies]] [c message StrangerDropped list]
+} -result {{} 1 2 {}}
+
 test chatmail-a-kept-out-stranger-gets-nothing-and-a-contact-does {
     who is kept out is told nothing of us (KeptOut); one the gateway calls a contact is no stranger to a receipt or a call either
 } {*}$::mf::common -body {
@@ -332,6 +363,30 @@ test chatmail-a-stranger-s-first-mail-asks-once {
     ::mf::pump
     lappend out [::st::asked] [::st::bodies] [expr {[llength [::mf::mails c]] - $mails}]
 } -result {{{{{carol\40example.com@delta.example.net} 0 Carol}} 1} {} 0 1 0 1 1 0 1 {{} 1} {} 0}
+
+test chatmail-a-refused-stranger-is-not-asked-about-again {
+    the user says no to the question of a stranger's first mail: their next mails ask nothing, a day later and at a sign-in neither
+} {*}$::mf::common -body {
+    ::st::up
+    array unset ::tacky::xmpp::client::chatmail::AskTold
+    set ::_emitted {}
+    ::st::feed [::st::mail one {}]
+    set out [llength [lindex [::st::asked] 0]]
+    c roster deny -jid [::st::carol]
+    set told ::tacky::xmpp::client::chatmail::AskTold
+    set was $::tacky_roster::SubscribeRepeatMs
+    set ::tacky_roster::SubscribeRepeatMs 0
+    try {
+        foreach how {mail ready} {
+            foreach k [array names $told] { incr ${told}($k) -86401 }
+            set ::_emitted {}
+            if {$how eq "ready"} { c conn fire_ready 0 } else { ::st::feed [::st::mail two {}] }
+            ::mf::pump
+            lappend out [llength [lindex [::st::asked] 0]]
+        }
+    } finally { set ::tacky_roster::SubscribeRepeatMs $was }
+    set out
+} -result {1 0 0}
 
 test chatmail-a-flood-of-strangers-is-a-handful-of-questions {
     forty strangers in one day are twenty questions; a day later one of those left out asks with their next mail; of those asked about no more than ASKED_MAX are remembered, the oldest forgotten first, and a full list keeps nobody new out

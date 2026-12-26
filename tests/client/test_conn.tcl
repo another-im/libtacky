@@ -1024,6 +1024,16 @@ test conn-auth-error-says-relink {an auth error the session marks relink emits <
         list [emitted <AuthError> -relink] [c cget -fast-token]
     } -result {{1 0 0} only}
 
+test conn-auth-error-says-token-unusable {the session's token-unusable (a linked device's token this server cannot take) is <AuthError> -code TOKEN_UNUSABLE, which no wrong password is} \
+    {*}$common \
+    -body {
+        c configure -fast-token only -fast-token-mechanism HT-SHA-256-NONE -password ""
+        c connect
+        mocksession::event [h] {type auth_error reason {authentication failed: the server offers none} condition token-unusable relink 0}
+        mocksession::event [h] {type auth_error reason {authentication failed: not-authorized} condition not-authorized}
+        list [emitted <AuthError> -code] [c cget -fast-token]
+    } -result {{TOKEN_UNUSABLE {}} only}
+
 test conn-auth-error-says-replaced {an auth error the session marks replaced (given up after streams that took this one's place) emits <AuthError> -replaced 1, any other -replaced 0 (RV26 H1)} \
     {*}$common \
     -body {

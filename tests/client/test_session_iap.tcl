@@ -1,4 +1,4 @@
-# tacky/xmpp/session/iap.tcl: XEP-0509 Initial Authentication Pipelining,
+# tacky/xmpp/session/pipelining.tcl: XEP-0509 Initial Authentication Pipelining,
 # spoken since 1.2.0 under -iap 1. A first stream's features with a
 # <config-version/> are kept; the next dial writes its SASL2 <authenticate/>
 # with the stream open, the version in it, before the server's header and

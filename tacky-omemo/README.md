@@ -7,7 +7,7 @@ XEP-0384 0.8 and later), under one identity. It was written from scratch after
 mierenhoop's picomemo, keeping libsignal's wire behaviour, and replaced
 libomemo-c and the C of `native/tacky-omemo` on 2026-10-07. The only C left
 is the Tcl glue over `include/tacky_omemo.h`, `ext/omemo`; the rest
-of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
+of OMEMO is `tacky/xmpp/encryption/omemo/omemo.tcl`.
 
 It covers what a device needs to take part in OMEMO and nothing of XMPP. The
 host (Tcl, as the first Tacky's `omemo.tcl` over picomemo) publishes the

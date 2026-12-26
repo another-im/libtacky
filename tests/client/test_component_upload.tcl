@@ -1,4 +1,4 @@
-# `tacky::xmpp::component upload` (tacky/xmpp/component/upload.tcl): XEP-0363
+# `tacky::xmpp::component upload` (tacky/xmpp/services/component/upload.tcl): XEP-0363
 # slots for a component against fakepeer.tcl's listener: the service found
 # among its addresses, slots waiting for it and for the stream, asked for again
 # when the stream took them, and a service whose answers are not to be trusted.

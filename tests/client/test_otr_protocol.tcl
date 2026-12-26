@@ -1,4 +1,4 @@
-# ::tacky::xmpp::otr (tacky/xmpp/otr.tcl): OTR version 3, the protocol alone,
+# ::tacky::xmpp::otr (tacky/xmpp/encryption/otr/otr-protocol.tcl): OTR version 3, the protocol alone,
 # two engines in one interpreter talking through a loop that hands each
 # side's bodies to the other: the AKE every way it can go, data both ways
 # with the keys rotating and old MAC keys revealed, fragments, SMP to every

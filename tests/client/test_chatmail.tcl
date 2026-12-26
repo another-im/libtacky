@@ -1,4 +1,4 @@
-# tacky_chatmail (tacky/xmpp/modules/chatmail.tcl): Delta Chat
+# tacky_chatmail (tacky/xmpp/networks/deltachat/deltachat.tcl): Delta Chat
 # through a mail gateway (https://ns.another.im/mail/0, docs/protocol/mail-0.md), on the
 # fixture of chatmail_fixture.tcl: ann@example.net (c) and bob@example.org (e),
 # two scripted servers and gateways relaying each other's mail. The first
@@ -411,7 +411,7 @@ test chatmail-untrusted-sender-until-securejoin {
         [dict getdef $ownRow untrusted_sender 0] [dict get $after body] [dict getdef $after untrusted_sender 0]
 } -result {1 unsigned 1 0 {verified now} 0}
 
-# ---- a malicious gateway (REVIEW-libtacky.md C1-M2) ---------------------------
+# ---- a malicious gateway ------------------------------------------------------
 
 test chatmail-spoof-c1-forged-contact-confirm {
     C1: the joiner waits at auth-sent; the gateway forges a contact-confirm "from ann" signed by its own key, with that key in the outer and inner Autocrypt: nothing is verified and the join still waits; ann's genuine signed confirm then verifies her key, the code's

@@ -15,7 +15,7 @@ set dc_common [tacky_env -mock conn -backend-client {
 set ROOM room@muc.example.com
 
 # The variable NAME of module MOD's instance, fully qualified.
-proc dc_var {mod name} { lindex [c $mod info vars $name] 0 }
+proc dc_var {mod name} { lindex [c {*}$mod info vars $name] 0 }
 
 # Joined to $ROOM as me (no bookmark), with an occupant x present.
 proc dc_joined {} {
@@ -48,11 +48,11 @@ test muc-destroyed-cleanup-joined-state-in-the-modules \
     {*}$dc_common \
     -body {
         dc_joined
-        set om [dc_var omemo Rooms]
+        set om [lindex [c.omemo.roomplan info vars Rooms] 0]
         dict set $om $ROOM {}
-        set jh [dc_var message JoinHistory]
+        set jh [lindex [c message stamps info vars JoinHistory] 0]
         dict set $jh $ROOM 1
-        set wq [dc_var message RoomWalkQueue]
+        set wq [dc_var {message roomwalks} RoomWalkQueue]
         dict set $wq $ROOM?join 1
         set pv [dc_var avatar PendingVCardHash]
         dict set $pv $ROOM/x h1

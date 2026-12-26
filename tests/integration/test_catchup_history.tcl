@@ -8,9 +8,6 @@
 # The catch-up is "peek, then walk": the newest page of the account archive
 # first (one round trip, so the newest messages draw), then the forward
 # walk from the stored anchor to the archive's end (message.tcl DoCatchup).
-# The cases that prove the peek's own behaviour wait for the lane that
-# builds it (`lane_*` constraints below); every case that holds an
-# invariant the walk alone keeps today runs on every build.
 #
 # ejabberd answers 250 a page, Prosody 50 (its max_archive_query_results),
 # so a "page" here is the server's (pageSize). The recipient, catchupa, is
@@ -61,27 +58,6 @@ namespace eval ::test::catchup_hist {
     proc store {args} {
         variable ME
         [tacky client $ME] message messagestore {*}$args
-    }
-
-    # The lanes this suite waits for (briefs/CONTRACT.md): a case marked
-    # lane_X runs once lane X's behaviour is in the build, or when
-    # CATCHUP_LANES names it (or "all"), which is how a case is seen to fail
-    # on a build without it.
-    proc landed {lane} {
-        if {[info exists ::env(CATCHUP_LANES)]} {
-            set want [split $::env(CATCHUP_LANES) ", "]
-            if {"all" in $want || $lane in $want} { return 1 }
-        }
-        switch -- $lane {
-            F1 { return [info exists ::tacky_message::PeekPageMax] }
-            F2 { return [expr {[info exists ::tacky_message::PeekPageMax]
-                        && "PeekRefuses" in [info class methods ::tacky_omemo -private]}] }
-            O3 { return [expr {"HoldsForArchived" in [info class methods ::tacky_message -private]}] }
-        }
-        return 0
-    }
-    foreach lane {F1 F2 O3} {
-        ::tcltest::testConstraint lane_$lane [landed $lane]
     }
 
     # The server's page: what one archive query brings at most.
@@ -634,7 +610,9 @@ namespace eval ::test::catchup_hist {
         variable HOST
         variable ME
         variable Sent
-        set problems {}
+        variable KickRefused
+        set problems [expr {$KickRefused eq "" ? {} : [list $KickRefused]}]
+        set KickRefused ""
         foreach chat [lsort [array names Sent]] {
             set rows [tagged $chat]
             set want $Sent($chat)
@@ -701,41 +679,26 @@ namespace eval ::test::catchup_hist {
 
     # -- drops ---------------------------------------------------------------
 
-    # The recipient's link cut as a network would (the proxy's kill), and on
-    # ejabberd and MongooseIM its session ended on the server as well
-    # (ejabberd's mod_http_api kick_session, from the loopback the rig lets
-    # run every command; MongooseIM's GraphQL admin kickUserSession), so
-    # the stream that follows is a fresh one, not a resumption.
+    # The recipient's link cut as a network would (the proxy's kill), and its
+    # session ended on the server as well, so the stream that follows is a
+    # fresh one, not a resumption. A server that did not end it is one of
+    # verify's problems.
+    variable KickRefused ""
     proc drop {{fresh 1}} {
         variable ME
         variable HOST
         variable Proxy
         set resource [jid resource [[tacky client $ME] cget -jid]]
         $Proxy kill
-        if {$fresh && $::env(TACKY_SERVER) in {ejabberd mongoose}} {
+        if {$fresh} {
             after 0 [list ::test::catchup_hist::kick $resource]
         }
     }
 
     proc kick {resource} {
         variable HOST
-        set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
-            ? $::env(XMPP_HTTP_PORT) : 5280}]
-        if {$::env(TACKY_SERVER) eq "mongoose"} {
-            # MongooseIM has no mod_http_api: its GraphQL admin API, which the
-            # rig serves unprotected on the loopback (with_mongooseim.sh).
-            set q [format {mutation { session { kickUserSession(user: "%s@%s/%s", reason: "test") { kicked } } }} \
-                catchupa $HOST $resource]
-            set body [format {{"query":"%s"}} [string map {\" \\\"} $q]]
-            set tok [::http::geturl http://127.0.0.1:$port/api/graphql \
-                -type application/json -query $body -timeout 10000]
-        } else {
-            set body [format {{"user":"catchupa","host":"%s","resource":"%s","reason":"test"}} $HOST $resource]
-            set tok [::http::geturl http://127.0.0.1:$port/api/kick_session \
-                -type application/json -query $body -timeout 10000]
-        }
-        set ::test::catchup_hist::kicked [::http::ncode $tok]
-        ::http::cleanup $tok
+        variable KickRefused
+        set KickRefused [server_end_session catchupa $HOST $resource]
     }
 
     set common {
@@ -753,7 +716,7 @@ namespace eval ::test::catchup_hist {
     # total; no message alerts twice.
     test catchup-hist-first-draw-after-one-page \
         {after an absence with 600 messages in 10 chats, the first <Tail> and a chat's <CatchupDone> come after one archive page, before the walk's first query, with that chat's newest message stored; the run ends pages later with the archive whole and nothing alerted twice} \
-        {*}$common -constraints {withServer lane_F1 walkBringsAll} -body {
+        {*}$common -constraints {withServer walkBringsAll} -body {
             set senders [start 10]
             fill [concat {*}[lmap u $senders { list $u 60 plain }]]
             arm
@@ -785,7 +748,7 @@ namespace eval ::test::catchup_hist {
     # The time the read took goes to stderr; nothing is asserted about it.
     test catchup-hist-open-chat-draws-its-stored-rows-under-the-run \
         {at the first chat's <CatchupDone> of a 600-message absence, the chat's newest page is answered at once, without an archive query, with the anchor stored before the absence beside the page's rows; the run then ends whole} \
-        {*}$common -constraints {withServer lane_F1 walkBringsAll} -body {
+        {*}$common -constraints {withServer walkBringsAll} -body {
             set senders [start 10]
             # Round by round: catchup0's newest line is then among the
             # account archive's newest page, the peek's, whatever the
@@ -833,11 +796,11 @@ namespace eval ::test::catchup_hist {
     # brought a message the store already had and the run counted 31 rows
     # for 30; the store stayed whole (verify), but this case counts.
     # The one query after the peek is the gap's, once the server has our
-    # initial presence (message.tcl AskGap): after the page's newest id,
+    # initial presence (accountwalk.tcl AskGap): after the page's newest id,
     # not the anchor's.
     test catchup-hist-peek-closes-the-gap \
         {an absence of fewer messages than the peek's page takes the peek and the gap query after its newest row once our presence is back, no walk from the anchor, and the store ends whole} \
-        {*}$common -constraints {withServer lane_F1 notOpenfire walkBringsAll} -body {
+        {*}$common -constraints {withServer notOpenfire walkBringsAll} -body {
             set senders [start 3]
             fill [concat {*}[lmap u $senders { list $u 10 plain }]]
             arm
@@ -860,7 +823,7 @@ namespace eval ::test::catchup_hist {
     # in order rather than left to paging.
     test catchup-hist-drop-after-peek-walks-from-the-frontier \
         {after a drop right after the peek, the next stream's first walk query continues after the anchor stored before the peek, and the store ends whole} \
-        {*}$common -constraints {withServer lane_F1} -body {
+        {*}$common -constraints {withServer} -body {
             start 4 {} 1
             fill [concat {*}[lmap u {catchup0 catchup1 catchup2 catchup3} { list $u [expr {[pageSize] * 2}] plain }]]
             set anchorSid ""
@@ -1058,7 +1021,7 @@ namespace eval ::test::catchup_hist {
     # so the gap is one chain of a session it holds (a key exchange from a
     # device with no session the peek takes whatever its cost: there is
     # nothing to lose). Past the ratchet's bound (the keys a decrypt would keep for the
-    # messages before it must fit MAX_SKIPPED_KEYS, 1000: omemo.tcl
+    # messages before it must fit MAX_SKIPPED_KEYS, 1000: unwrap.tcl
     # PeekRefuses), the peek does not open the newest messages: they show
     # as sealed placeholders at the first draw, and the walk, opening the
     # chain in order, gives them their text -- never an unreadable run.
@@ -1069,7 +1032,7 @@ namespace eval ::test::catchup_hist {
         : $::tacky_message::PeekPageMax + 1100}]
     test catchup-hist-omemo-gap-beyond-the-skip-bound \
         {an OMEMO gap from one device past the skip bound: the first draw shows the newest as sealed placeholders, and after the walk every message has its text, none unreadable} \
-        {*}$common -constraints {withServer lane_F2 walkBringsAll} -body {
+        {*}$common -constraints {withServer walkBringsAll} -body {
             variable BEYOND
             start 1 {catchup0} 0 {} 1
             fill [list catchup0 $BEYOND omemo]
@@ -1124,7 +1087,7 @@ namespace eval ::test::catchup_hist {
 
     test catchup-hist-cut-walk-pages-back-whole \
         {a run cut short after one walk page: paging back from the tail brings every message of the gap, newest first, and the next connect leaves the store whole} \
-        {*}$common -constraints {withServer lane_F1} -setup {
+        {*}$common -constraints {withServer} -setup {
             set ::tacky_message::MaxForwardPages 1
         } -cleanup {
             set ::tacky_message::MaxForwardPages 400
@@ -1149,7 +1112,7 @@ namespace eval ::test::catchup_hist {
     # newest, below that anchor, stays where history is known.
     test catchup-hist-cut-walk-next-connect-sweeps \
         {a run cut short by the page cap leaves holes; the next connect, uncut, leaves the store whole with no hole in known history} \
-        {*}$common -constraints {withServer lane_F1} -setup {
+        {*}$common -constraints {withServer} -setup {
             set ::tacky_message::MaxForwardPages 1
         } -cleanup {
             set ::tacky_message::MaxForwardPages 400

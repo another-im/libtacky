@@ -111,7 +111,7 @@ NextAddress); `status`'s `address` is the one in use or dialled next,
 `{host H port P}`, "" for an SRV or WebSocket dial. `-sm 0` (default
 1) asks for no XEP-0198 even when the server offers it: no `<enable/>` and
 no `<resume/>`, on either path. `-iap` (XEP-0509 Initial Authentication
-Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
+Pipelining, pipelining.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are
 booleans, 0 by default: `-happy-eyeballs 1` has the core race each SRV
 priority's targets, and `-iap 1` sends a redial's SASL2 `<authenticate/>`
 with the stream open where an earlier stream advertised a config version
@@ -145,17 +145,19 @@ or bind, and at the `<success/>` it emits `authenticated` and closes.
 | sasl.tcl | RFC 6120 SASL and XEP-0388 SASL2: mechanism policy (R2), XEP-0440 types, XEP-0474 (R4), XEP-0515's TLS version, PLAIN only under TLS, the exception rule (R3), OAUTHBEARER and X-OAUTH2 with discovery (R8), XEP-0480 tasks (R9), `<user-agent/>`, the one-round-trip `<authenticate/>` carrying Bind 2 and the SM request (R1) |
 | scram.tcl | SCRAM-SHA-1 and SCRAM-SHA-256 with -PLUS (R5): pure procedures over tacky::crypto |
 | fast.tcl | XEP-0484: HT-SHA-256-{EXPR,ENDP,NONE} proofs (R6), which token to ask for, the stored and issued lifecycle (R7) |
-| bind.tcl | RFC 6120 bind and the Bind 2 request (tag, inline `<enable/>`, carbons, `<inactive/>`), the bound-JID check and `<conflict/>` (R10), the inline features and their provisional status (R16) |
+| bind.tcl | RFC 6120 bind and the Bind 2 request (XEP-0386: tag, inline `<enable/>`, carbons, `<inactive/>`), the bound-JID check and `<conflict/>` (R10), the inline features and their provisional status (R16) |
 | sm.tcl | XEP-0198: counters, the unacked queue with op ids, `handled`, `durable` and `base_h` (R11), `<r/>` coalescing (R12), the window (R13), resume and replay (R14), h sanity (R15); without it, a client stream's sends confirmed by the answer to an XEP-0199 ping on the same schedule (RFC 6120 §10.1), the same `acked` event, nothing kept past the connection |
 | csi.tcl | XEP-0352: the active word, said inline, after Ready, again on resume, held while features are provisional (R16) unless the server's own said earlier in the session |
 | liveness.tcl | the watchdog, backoff, offline hold and hedges, the fast-failure cap, probes with SRTT grace, idle keepalive, the wake check (5 s in front, 30 s away, none in the offline hold; the wall clock ahead of the monotonic one by over 10 s: the process slept, a stalled loop is none), when the link was last heard and whether the process slept since (`status`: last_heard_ms, slept), redial at once, `network_changed`, `online` (R17, R18) |
-| iap.tcl | XEP-0509, a skeleton since 1.1.6: the `<config-version/>` feature and element, the mismatch failure, empty hooks; called from no dial |
+| pipelining.tcl | XEP-0509, a skeleton since 1.1.6: the `<config-version/>` feature and element, the mismatch failure, empty hooks; called from no dial |
 | eyeballs.tcl | XEP-0495, a skeleton since 1.1.6: SRV priority groups and RFC 8305's family interleave as pure procs, an identity hook; called from no dial (the dial is the stream core's) |
+| proxy.tcl | not in the package, the client loads it: the account's SOCKS5 proxy, for its stream and its HTTP transfers |
 | console.tcl | redaction on nodes, the 64 KiB cut, the ring by count and bytes (R23); nothing is kept or emitted while off; no credential ever in a log (R24) |
 
-The directory is the package `tacky::xmpp::session` (session_pkg.tcl sources
-its files in lsort order; tacky/xmpp/pkgIndex.tcl points at it), which
-tacky/xmpp/client/client.tcl requires before modules/ and a component host requires alone. Every file is one
+The directory is the package `tacky::xmpp::session` (session_pkg.tcl names
+its files; tacky/xmpp/pkgIndex.tcl points at it), which
+tacky/xmpp/client/installation.tcl requires before the client's modules and a
+component host requires alone. Every file is one
 `namespace eval ::tacky::xmpp::session::<file>` of procs taking the session handle
 `S` first; none keeps global state outside `::tacky::xmpp::session::State(S)`.
 

@@ -1,4 +1,4 @@
-# tacky::xmpp::mucservice (tacky/xmpp/mucservice/): a component on fakepeer
+# tacky::xmpp::mucservice (tacky/xmpp/services/mucservice/): a component on fakepeer
 # made a MUC service over the memory backend -- the join and its order
 # (occupants, self 110, history, subject), every join error with its type
 # and the id echoed, the nick the backend reserves (210), several sessions

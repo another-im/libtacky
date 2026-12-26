@@ -1,4 +1,4 @@
-# Tests for items shared with contacts (shared.tcl, docs/protocol/sync-0.md
+# Tests for items shared with contacts (shareditems.tcl, docs/protocol/sync-0.md
 # section 5): our item published in its audience's node with the access
 # model in publish-options, bytes first in the data node under their
 # SHA-256; a key moved to another audience retracted from the old one; a

@@ -5,7 +5,7 @@
 | **Namespace** | `https://ns.another.im/room/1` (the FORM_TYPE of a XEP-0128 form in a room's disco#info) |
 | **Status** | Implemented (read only; tackygram writes it) |
 | **Since** | v1.2.0-beta5 (under the `urn:tacky:` prefix until v1.3.0-beta4) |
-| **Code** | `tacky/xmpp/modules/muc.tcl` (`NS_ROOM_KIND`, `ParseRoomInfo`, `LearnKind`, `KindOf`, `MembershipNotices`), `tacky/xmpp/modules/chatlist.tcl` (`ChatEntry.channel`, the `channel` tag rule) |
+| **Code** | `tacky/xmpp/rooms/muc/roominfo.tcl` (`NS_ROOM_KIND`, `ParseRoomInfo`, `LearnKind`, `KindOf`), `tacky/xmpp/rooms/muc/membership.tcl` (`MembershipNotices`), `tacky/xmpp/messages/chatlist.tcl` (`ChatEntry.channel`, the `channel` tag rule) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0045, XEP-0030, XEP-0128 |
 

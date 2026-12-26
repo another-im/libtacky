@@ -5,8 +5,8 @@
 | **Namespace** | `https://ns.another.im/history/0` (the `<info/>`, `<query/>`, `<page/>`, `<ask/>`, `<msg/>`, `<chats/>`, `<told/>`, `<gz/>`, `<answer/>`, `<chat/>` and `<missing/>` elements; `<pending/>` and `<ready/>` until 1.4) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and the two-device rig on ejabberd and Prosody; not tried between two real devices) |
 | **Since** | libtacky v1.3.0 |
-| **Code** | `tacky/xmpp/modules/history.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferQuery`, `transferChats`, `transferLookup`, `unreadableList`, `adoptTransferred`) |
-| **Disco feature** | `https://ns.another.im/history/0` (history.tcl constructor, `caps addFeature`) |
+| **Code** | `tacky/xmpp/devices/devicehistory.tcl`, `tacky/xmpp/messages/store/handover.tcl` (`transferQuery`, `transferChats`, `transferLookup`, `adoptTransferred`), `tacky/xmpp/messages/store/runs.tcl` (`unreadableList`) |
+| **Disco feature** | `https://ns.another.im/history/0` (devicehistory.tcl constructor, `caps addFeature`) |
 | **Depends on** | XEP-0384 OMEMO (the identity keys and the user's verification of an own device), XEP-0313 and XEP-0059 (the query, its form and its paging), `https://ns.another.im/sealed/1` and `https://ns.another.im/drafts-keys/0` (the envelopes and the keys they are sealed to), XEP-0420 (its `<rpad/>` element), XEP-0227 and `https://ns.another.im/pie/0` (a message's elements) |
 | **Replaces** | `https://ns.another.im/history-transfer/0` and `https://ns.another.im/history-relay/0` (section 6) |
 
@@ -24,7 +24,7 @@ Requirements:
 
 - The gate is the trust of an own device, needed on both sides. In this
   document a *verified* own device is one whose OMEMO row is `trusted`,
-  under the key it holds now (`pte_seal.tcl:OwnDeviceVerified`): for the
+  under the key it holds now (`seal.tcl:OwnDeviceVerified`): for the
   account's own devices "trusted" and "verified" are one thing (the
   owner's ruling of 2026-12-12). From 1.4.0 only a comparison makes an
   own device trusted: the interactive verification (verify-0.md: the

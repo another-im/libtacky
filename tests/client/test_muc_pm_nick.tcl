@@ -1,5 +1,5 @@
-# A room's private chat follows its occupant (message.tcl "A room's private
-# chat follows its occupant", since 1.3.9): a 303 nick change moves the
+# A room's private chat follows its occupant (pmchats.tcl,
+# since 1.3.9): a 303 nick change moves the
 # chat room/old to room/new; a private message whose XEP-0421 occupant-id
 # (or, where the room shows it, real JID) is the other side of another
 # chat of the room joins that chat; a nick alone joins nothing; our own
@@ -287,6 +287,181 @@ test muc-pm-303-moves-what-waits \
         set out
     } -result [list {robert {see https://ex.example/p} {}} [list robert {} "\U1F44D"]]
 
+# What the section above keeps in memory, forgotten as by a restart: what is
+# read next is the store's word.
+proc pmn_forget {} {
+    foreach v {Aliases Peers Seen} { set [lindex [c message pmchats info vars $v] 0] {} }
+}
+# A copy of a message under the nick it came from, with the ids $args alone
+# (id, sid, origin).
+proc pmn_copy {nick body args} {
+    set a [list -type chat -from $::ROOM/$nick]
+    if {[dict exists $args id]} { lappend a -id [dict get $args id] }
+    j message {*}$a {
+        j x -ns http://jabber.org/protocol/muc#user
+        j body -body $body
+        if {[dict exists $args sid]} {
+            j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com -id [dict get $args sid]
+        }
+        if {[dict exists $args origin]} { j origin-id -ns urn:xmpp:sid:0 -id [dict get $args origin] }
+    }
+}
+# A message of $nick's in its chat, stored; and the alias the store keeps.
+proc pmn_row {nick id occ at} {
+    c message messagestore store [list [dict create timestamp $at chat_jid $::ROOM/$nick \
+        from_jid $::ROOM/$nick body $id server_id "" own_id "" origin_id $id occupant_id $occ]]
+}
+proc pmn_alias {nick} {
+    set to ""
+    catch {set to [[c store] module_get_text [c account_id] pm_alias $::ROOM/$nick]}
+    lindex [split $to /] 1
+}
+
+test muc-pm-a-copy-under-an-old-nick-goes-to-the-moved-chat \
+    {the 303s alone, twice; a copy that names the first nick is the moved chat's by its stanza-id, its origin-id or its id, after a restart too; one with another id is a chat of its own} \
+    {*}$pmn_env -body {
+        pmn_join {http://jabber.org/protocol/muc}
+        c.conn feed [pmn_presence bob]
+        c.conn feed [pmn_pm bob m1 "" hi]
+        pmn_rename bob robert ""
+        pmn_rename robert rob ""
+        c message messagestore store [list [dict create timestamp 1000 chat_jid $ROOM/rob \
+            from_jid $ROOM/bob body two server_id s2 own_id "" origin_id o2]]
+        set out {}
+        foreach forget {0 1} {
+            foreach ids {{id m1} {sid s2} {origin o2} {id other}} {
+                if {$forget} pmn_forget
+                lappend out [jid resource [c message pmchats chatOf $ROOM bob [pmn_copy bob x {*}$ids]]]
+            }
+        }
+        set out
+    } -result {rob rob rob bob rob rob rob bob}
+
+test muc-pm-back-under-an-old-nick-the-chat-has-no-alias \
+    {bob is robert and bob again: the chat is no alias of robert's, kept so in the store} \
+    {*}$pmn_env -body {
+        pmn_join {http://jabber.org/protocol/muc}
+        c.conn feed [pmn_presence bob]
+        c.conn feed [pmn_pm bob m1 "" hi]
+        pmn_rename bob robert ""
+        pmn_rename robert bob ""
+        list [pmn_alias bob] [pmn_alias robert]
+    } -result {{} bob}
+
+test muc-pm-a-nick-another-person-wrote-under-keeps-its-chat \
+    {robert's chat is occ-eve's; bob comes back as robert, no 303 seen: his message goes on in his own chat, hers holds hers alone} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence robert -occ occ-eve]
+        c.conn feed [pmn_pm robert e1 occ-eve eve]
+        c.conn feed [pmn_presence robert -type unavailable -occ occ-eve]
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob hi]
+        c.conn feed [pmn_presence bob -type unavailable -occ occ-bob]
+        c.conn feed [pmn_presence robert -occ occ-bob]
+        c.conn feed [pmn_pm robert m2 occ-bob again]
+        list [pmn_chat robert] [pmn_chat bob]
+    } -result {{{eve robert}} {{again robert} {hi bob}}}
+
+test muc-pm-back-under-the-first-nick-with-no-303 \
+    {bob is robert by a 303, then out and in again as bob: the chat comes back with him} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob hi]
+        pmn_rename bob robert occ-bob
+        c.conn feed [pmn_presence robert -type unavailable -occ occ-bob]
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m2 occ-bob again]
+        list [pmn_chat robert] [pmn_chat bob]
+    } -result {{} {{again bob} {hi bob}}}
+
+test muc-pm-two-chats-of-one-person-become-one \
+    {two chats of one occupant from before nicks were followed, who is here under a third: both go there} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        pmn_row bob b1 occ-bob 1000
+        pmn_row robert r1 occ-bob 2000
+        c.conn feed [pmn_presence rob -occ occ-bob]
+        set to [c message pmchats chatOf $ROOM robert [pmn_pm robert m3 occ-bob x]]
+        list [jid resource $to] [pmn_chat bob] [pmn_chat robert] [pmn_chat rob]
+    } -result {rob {} {} {{b1 bob} {r1 robert}}}
+
+test muc-pm-what-another-device-of-ours-sent-moves-nothing \
+    {the carbon of our own message to a nick files there: who is under it is asked of what they write} \
+    {*}$pmn_env -body {
+        pmn_join $NONANON
+        c.conn feed [pmn_presence bob -jid bob@example.com/a]
+        c.conn feed [pmn_pm bob m1 "" hi]
+        c.conn feed [pmn_presence bob -type unavailable -jid bob@example.com/a]
+        c.conn feed [pmn_presence robert -jid bob@example.com/a]
+        set stanza [j message -type chat -id o1 -from user@test.example.com/phone -to $ROOM/robert {
+            j x -ns http://jabber.org/protocol/muc#user
+            j body -body "from the phone"
+        }]
+        list [jid resource [c message PeerChat $ROOM/robert $stanza]] [pmn_chat bob]
+    } -result {robert {{hi bob}}}
+
+test muc-pm-a-real-jid-s-chat-is-remembered-over-a-restart \
+    {the real JID's chat is read from the store; one that holds nothing any more is not gone back to} \
+    {*}$pmn_env -body {
+        pmn_join $NONANON
+        c.conn feed [pmn_presence bob -jid bob@example.com/a]
+        c.conn feed [pmn_pm bob m1 "" hi]
+        c.conn feed [pmn_presence bob -type unavailable -jid bob@example.com/a]
+        c.conn feed [pmn_presence robert -jid bob@example.com/a]
+        pmn_forget
+        c.conn feed [pmn_pm robert m2 "" again]
+        set out [list [pmn_chat bob] [pmn_chat robert]]
+        c message messagestore moveChat $ROOM/robert $ROOM/gone
+        c.conn feed [pmn_presence robert -type unavailable -jid bob@example.com/a]
+        c.conn feed [pmn_presence rob -jid bob@example.com/a]
+        c.conn feed [pmn_pm rob m3 "" third]
+        lappend out [pmn_chat robert] [pmn_chat rob]
+    } -result {{} {{again robert} {hi bob}} {} {{third rob}}}
+
+test muc-pm-a-real-jid-with-another-occupant-id-joins-nothing \
+    {the remembered chat's other side wrote under another occupant id than this message: two chats} \
+    {*}$pmn_env -body {
+        pmn_join [list {*}$WITH_IDS muc_nonanonymous]
+        c.conn feed [pmn_presence bob -occ occ-old -jid bob@example.com/a]
+        c.conn feed [pmn_pm bob m1 occ-old hi]
+        c.conn feed [pmn_presence bob -type unavailable -occ occ-old -jid bob@example.com/a]
+        c.conn feed [pmn_presence robert -occ occ-new -jid bob@example.com/a]
+        c.conn feed [pmn_pm robert m2 occ-new again]
+        list [pmn_chat bob] [pmn_chat robert]
+    } -result {{{hi bob}} {{again robert}}}
+
+test muc-pm-a-303-that-moves-nothing \
+    {our own from a nick whose chat is there, an occupant's with no chat, and one onto another's chat where nobody is vouched for: no chat moves and no alias is kept} \
+    {*}$pmn_env -body {
+        pmn_join {http://jabber.org/protocol/muc}
+        pmn_moved
+        pmn_row me x1 "" 1000
+        c.conn feed [pmn_presence me -type unavailable -self 1 -codes 303 -nick me2]
+        c.conn feed [pmn_presence me2 -self 1]
+        c.conn feed [pmn_presence ann]
+        pmn_rename ann anna ""
+        pmn_row bob b1 "" 1000
+        pmn_row robert r1 "" 1000
+        c.conn feed [pmn_presence bob]
+        pmn_rename bob robert ""
+        list $::pmn_moves [pmn_chat me] [pmn_chat bob] [pmn_chat robert] \
+            [lmap nick {me ann bob} { pmn_alias $nick }]
+    } -result {{} {{x1 me}} {{b1 bob}} {{r1 robert}} {{} {} {}}}
+
+test muc-pm-303-moves-what-the-account-and-the-host-hold-of-it \
+    {the account's own entry of the chat's mute and the chat's being on the screen go to the new nick} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob hi]
+        c notify set -chat $ROOM/bob -muted 1
+        c chats show -jid $ROOM/bob
+        pmn_rename bob robert occ-bob
+        list [c chatsync policyChats] [dict keys [set [lindex [c chats info vars Shown] 0]]]
+    } -result {room@muc.example.com/robert room@muc.example.com/robert}
+
 test storage-move-chat-merges-by-the-jid-migration-rules \
     {move_chat keeps a message both chats hold once and moves one at the same instant a microsecond on} \
     -setup {
@@ -553,4 +728,41 @@ foreach {how nick} {the-same-nick bob a-303 robert} {
             c message send -chat $ROOM/@NICK@ -body answer
             list $first [pmn_told]
         }] -result {{{bob displayed m1}} {}}
+}
+
+# What a sync's markers moved is held for its end; the chat may have another
+# address by then.
+foreach {how nick} {the-same-nick bob a-303 robert} {
+    test muc-pm-what-a-sync-holds-is-told-after-$how \
+        "their marker and our other device's, read out of the archive while the sync runs, are told at its end where the chat is then, under the nick $nick" \
+        {*}$pmn_env -body [string map [list @NICK@ $nick] {
+            c.conn configure -bound-jid user@test.example.com/res
+            c.conn fire_ready 0
+            pmn_join $WITH_IDS
+            c.conn feed [pmn_presence bob -occ occ-bob]
+            c.conn feed [pmn_pm bob m1 occ-bob hi]
+            pmn_ours own1 [clock microseconds]
+            set ::pmn_ev {}
+            foreach ev {<Status> <OwnRead>} {
+                tacky listen -tag held message $ev [list apply {{name ev} {
+                    if {$name eq "<Status>" && ![dict exists $ev -remote_status]} return
+                    lappend ::pmn_ev [list $name [jid resource [dict get $ev -jid]] [dict get $ev -timestamp]]
+                }} $ev]
+            }
+            foreach {target own} {own1 0 m1 1} {
+                c message ApplyMarkerVerdict $ROOM/bob [dict create verdict marker \
+                    timestamp [clock microseconds] tier read target_id $target own $own] 1
+            }
+            set during $::pmn_ev
+            if {"@NICK@" ne "bob"} { pmn_rename bob @NICK@ occ-bob }
+            foreach st [c.conn get_written] {
+                if {[xsearch $st query -ns urn:xmpp:mam:2] ne ""} { tacky_mam_answer $st {} true c }
+            }
+            tacky unlisten held
+            set rows [dict create]
+            foreach m [c message messagestore rows $ROOM/@NICK@] {
+                dict set rows [dict get $m timestamp] [dict get $m body]
+            }
+            list $during [lmap e $::pmn_ev { lreplace $e 2 2 [dict getdef $rows [lindex $e 2] none] }]
+        }] -result [list {} [list [list <Status> $nick own1] [list <OwnRead> $nick hi]]]
 }

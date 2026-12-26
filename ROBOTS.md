@@ -23,10 +23,10 @@ Dates are when a decision was made; check `git log` for what landed since.
  tacky/core/wire   dispatch: only methods in the schema (tacky/core/methods.tcl,
    │             generated); arguments typed; replies and events jsonified
    ▼
- tacky/xmpp/client the client object, over tacky/xmpp/modules: one module
+ tacky/xmpp/client the client object, over tacky/xmpp: one module
    │             per area (account, connection, roster, message, muc, omemo,
    │             calls, groupcall, file, …), the XEP modules a component
-   │             (tacky/xmpp/component) loads too
+   │             (tacky/xmpp/services/component) loads too
    ├── tacky/xmpp/session: the XMPP session, Tcl
    │     └── tacky::core ─ tacky-core (Rust): the stream core, one connection
    │                      per handle (resolve, connect, TLS, XML)
@@ -41,9 +41,9 @@ Dates are when a decision was made; check `git log` for what landed since.
    ├── tacky::omemo ─ tacky-omemo (Rust): the OMEMO ratchet; device lists,
    │             bundles, trust and the stanzas are omemo.tcl's
    ├── tacky::otr ─ tacky-otr (Rust): OTR version 3's keys, DSA and SMP;
-   │             the protocol is tacky/xmpp/otr.tcl's
+   │             the protocol is tacky/xmpp/encryption/otr/otr-protocol.tcl's
    ├── tacky::mtproto ─ tacky-mtproto (Rust): MTProto 2.0's end-to-end
-   │             encryption; the secret chats' protocol is tacky/xmpp/mtproto.tcl's
+   │             encryption; the secret chats' protocol is tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl's
    ├── tacky::olm ─ tacky-olm (Rust, over vodozemac): Olm, Megolm, the SAS
    │             and Ed25519 for Matrix chats through a gateway
    ├── tacky::livekit ─ tacky-livekit (Rust, sans-I/O): the LiveKit client,
@@ -115,7 +115,7 @@ memory`) and the page keeps its own fetch, under the browser's TLS and
 trust; what Tacky itself must ask over HTTP and keeps in memory (OAuth's
 discovery, registration and token, ejabberd's page) is handed to the page
 as `file <Transfer>`, and a transfer of a file is refused -- except, with
-`-transfer-sealed 1` (since 1.3.0), a sealed one (transfer.tcl `-sealed`):
+`-transfer-sealed 1` (since 1.3.0), a sealed one (httptransfer.tcl `-sealed`):
 the ciphertext of a Megolm or Matrix file that matrix.tcl uploads
 (`file UploadSealed`) or file.tcl fetches for a keyed mxc:// or
 megolm+https:// url, handed over by its path in the worker's file system
@@ -183,8 +183,8 @@ a contact; "0" and unset alike leave only that fallback, "0" besides
 opening no SOCKS5 listener of ours. Since 1.2.9 an upload that fails for
 any reason but a cancel goes direct the same way while `file_direct_fallback`
 is unset or "1"; at "0" the row fails with `<Status>` `-direct` 1/0 and
-`message send_direct` sends it when the host asks (OnUploadDone,
-DirectOffer); a file over the known limit is not tried. A file goes up
+`message send_direct` sends it when the host asks (files/httpupload.tcl `done`,
+files/directs.tcl `fallsBack`); a file over the known limit is not tried. A file goes up
 encrypted (XEP-0454) exactly when its message is (OMEMO; UploadEncrypt):
 since 1.4.0 `file_never_plain` is no longer read, and a chat in the clear
 uploads in the clear. A direct file (jinglefile.tcl) tries the data channel, then
@@ -201,7 +201,7 @@ and the Rust core, statically linked); the browser build is
 (an xcframework). All run in the container image. Every end-to-end
 encryption protocol is a build option (`protocols.mk`: `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`, `WITH_MATRIXRTC`,
-`WITH_OPENPGP`, `WITH_CHATMAIL`; since 1.5.0 only OMEMO and LiveKit on by
+`WITH_OPENPGP`, `WITH_CHATMAIL`; since 1.5.0 only OMEMO on by
 default; "Optional protocols" below); `make config` says what a build
 carries.
 
@@ -215,22 +215,26 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 
 ## Where things are
 
-- `tacky/xmpp/modules/*.tcl`: one module per protocol area. Most features
-  are Tcl.
+- `tacky/xmpp/`: the client's modules and the protocol helpers, in folders by
+  subject (`messages/`, `rooms/`, `calls/`, `encryption/omemo/` ...), each with
+  a README.md that says what every file is and where which XEP lives.
+  `tacky/xmpp/modules.tcl` lists the modules the client loads: a new one has
+  its line there and in its folder's README (`tests/client/test_layout.tcl`
+  holds both, and a file to 10,000 lines of code). Most features are Tcl.
 - `tacky/xmpp/session/*.tcl`: the XMPP session (stream, SASL, bind, FAST, SM,
   CSI, liveness, console); its README is the contract with connection.tcl.
-- `tacky/xmpp/*.tcl`: JIDs (RFC 7622), the stanza node (`j`), `xsearch` and
+- `tacky/xmpp/base/`: JIDs (RFC 7622), the stanza node (`j`), `xsearch` and
   the XEP-0004 data form dict (`::tacky::forms::*`) -- pure protocol
-  helpers with no client, shared by backend and by `tacky/xmpp/component`.
-  `tacky/xmpp/sce.tcl` is the package `tacky::xmpp::sce` beside them (it
+  helpers with no client, shared by backend and by `tacky/xmpp/services/component`.
+  `tacky/xmpp/base/sce.tcl` is the package `tacky::xmpp::sce` beside them (it
   needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
-  `share.tcl` there (since 1.5.0) reads and writes the files a message
-  shares; message.tcl's readers and SfsNode and StickerNodes stand on it.
-  `nicktables.tcl` is generated (`tools/nicktables.py`, from RFC 3454) and
+  `tacky/xmpp/files/share.tcl` (since 1.5.0) reads and writes the files a message
+  shares; message.tcl's readers and message/shares.tcl stand on it.
+  `tacky/xmpp/base/nicktables.tcl` is generated (`tools/nicktables.py`, from RFC 3454) and
   read only when `jid nick-safe` needs it.
-  `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
+  `tacky/xmpp/services/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
 - `protocols.mk`: the end-to-end encryption protocols' build knobs
@@ -241,10 +245,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   store (`storage.tcl`, `tacky::core::storage`, `tacky_store`), the
   keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`), the link to
   a child process in JSON lines (`child.tcl`, `tacky::core::child`, for
-  server-side programs) and the net
-  package (`net/net.tcl`, `tacky::core::net`, over the binding's `socket`
-  and `tls` commands; `net/http.tcl` was the interim HTTP engine and is
-  `tacky/http/`'s history once the library lands).
+  server-side programs). Sockets, TLS and WebSocket are the binding's own
+  (`tacky::core::net::socket`, `tls`, `ws`).
 - `tacky/http/`: the HTTP/1.1 library, package `tacky::http`
   (`::tacky::http::*`), over `tacky::core::net::socket` with TLS plugged
   in (`-tls`, default `tacky::core::net::tls::import`); concurrent
@@ -262,7 +264,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   end-to-end encryption, Telegram's secret chats. Both were tacky-crypto's
   modules (`src/otr/`, `src/mtproto.rs`) until 1.3.
   `tacky-omemo`: OMEMO 0.3's and OMEMO 2's X3DH, Double Ratchet and XEdDSA,
-  with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
+  with a C ABI; everything else of OMEMO is `tacky/xmpp/encryption/omemo/omemo.tcl`.
   `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs of Matrix's
   end-to-end encryption, a C ABI over vodozemac (Apache-2.0, `NOTICE`).
   `tacky-openpgp`: OpenPGP over rPGP for XEP-0373/0374 and Delta Chat's mail,
@@ -380,9 +382,10 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 
 ## Adding a XEP, in short
 
-1. Write a module in `tacky/xmpp/modules/<name>.tcl` (a `tacky::type` like its
-   neighbours), register it in `tacky/xmpp/client/client.tcl`, and add its disco
-   feature to `caps.tcl`.
+1. Write a module in the folder of its subject, `tacky/xmpp/<folder>/<name>.tcl`
+   (a `tacky::type` like its neighbours), give it a line in
+   `tacky/xmpp/modules.tcl` and in the folder's README.md, and add its disco
+   feature (`caps addFeature`, `tacky/xmpp/discovery/caps.tcl`).
 2. Handle stanzas through the client bus (`OnMessage` / IQ handlers). Check
    who sent each one.
 3. Expose methods and events in the schema, run `make gen-api`, and give
@@ -393,7 +396,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 
 XEP-0333 chat markers are a complete worked example: inbound parsing,
 storage, the `message mark_displayed` method and the `<OwnRead>` event are
-all in `tacky/xmpp/modules/message.tcl`, and their tests are in
+in `tacky/xmpp/messages/message.tcl` and its part
+`message/markers.tcl`, and their tests are in
 `tests/client/test_message*.tcl`.
 
 ## Decisions and direction
@@ -486,14 +490,14 @@ embed/tacky.h (`TACKY_PROTOCOL_*` bits) and `tacky::core::build`
 in libtacky.a and asks whether the binding loads anywhere else. At run time
 a protocol left out is as in a client without it: every method of its wire
 module (omemo, otr, mtproto, matrix for olm) answers errorcode `{TACKY
-NOT_BUILT <protocol>}` (client.tcl `_routeToClient`, before any account; a
+NOT_BUILT <protocol>}` (installation.tcl `_routeToClient`, before any account; a
 tokenless notify is dropped by the wire), the omemo, otr and matrix modules
 stay but are inert (nothing advertised, published or subscribed, the
 settings ignored; an OMEMO or OTR message is the foreign-encryption
 notice), the mtproto and matrixrtc modules are not installed (as mtproto in
 the browser worker: no `https://ns.another.im/matrix-rtc/0` in caps, and groupcall's
 `start` and `join` on a Matrix chat answer `{TACKY NOT_BUILT matrixrtc}`,
-groupcall.tcl `RtcNotBuilt`, instead of making a Muji call there;
+groupcall.tcl `Way`, instead of making a Muji call there;
 `test_matrixrtc_off.tcl`). The rig's `device-nortc` profile
 (design §7) is the server lane's.
 The schema is the same in every build. Soft dependency: the sealed PEP
@@ -555,7 +559,7 @@ archive: JSON is read by tacky-core's serde_json through a C view
 in C, the commands `tacky::core::json::parse|string|object|array`
 (`ext/core/json.c`).
 
-**The component host (2026-10-07).** `tacky/xmpp/component` (`tacky::xmpp::component`)
+**The component host (2026-10-07).** `tacky/xmpp/services/component` (`tacky::xmpp::component`)
 is Tcl over the same `tacky::xmpp::session` a client signs in with (`-mode
 component`): the dial, the SHA-1 handshake, the namespace swap, reconnects
 and backoff are the session's; the package adds the handle, the default
@@ -613,15 +617,14 @@ devices, key sharing, trust) is Tcl.
 **OMEMO (2026-10-07).** The ratchet is Rust, `tacky-omemo`: X3DH,
 the Double Ratchet, XEdDSA, OMEMO 0.3's framing and payload cipher, over
 tacky-crypto, with a C ABI bound by `ext/omemo`. Everything else (device
-lists, bundles, trust, stanzas) is `tacky/xmpp/modules/omemo.tcl`.
+lists, bundles, trust, stanzas) is `tacky/xmpp/encryption/omemo/omemo.tcl`.
 libomemo-c and the old C OMEMO glue over it (native/tacky-omemo, a
 different, deleted crate that once held this name) are deleted; upgrading
 from them means a new OMEMO identity. picomemo is not a dependency: it is
 the vendored test oracle under `tacky-omemo/tests/picomemo`, built only by
 `cargo test --features oracle` (ask before removing it). Both profiles
 are spoken (2026-10-10, `omemo.tcl`'s `PROFILES {v2 legacy}`) under one
-identity key: the binding's commands take `-profile v2` (omemo2-spec.md's
-Contract A), a device's row pins the key's 0.3 (X25519) encoding whichever
+identity key: the binding's commands take `-profile v2`, a device's row pins the key's 0.3 (X25519) encoding whichever
 profile brought it (`pinOf`, `identity_convert`), sessions are kept per
 profile (`session/<p>/...`), and `Plan` gives each device one key under
 the best profile it is listed under that the chat's `mode` allows, the
@@ -635,7 +638,7 @@ name (2026-10-12, SetBundle), not taken as speaking OMEMO 2.
 The version indicator (2026-10-10): a row's `omemo_profiles` column is
 the profile that decrypted it (SynthesisePlain's `omemo_profile`, set only
 when the message opened) or the profiles of the `<encrypted/>` elements
-its stanza went out in (message.tcl `StanzaProfiles`, at the send, a
+its stanza went out in (envelopes.tcl `StanzaProfiles`, at the send, a
 correction, and every RetrySend, which says so in `<Status>`); `''` is
 unknown, and old stores gain it in place after the version steps,
 whether at v3 or v4 (storage.tcl `OMEMO_COLUMNS`).
@@ -647,8 +650,8 @@ A row's `notice` column (2026-10-12, added in place like
 `omemo_profiles`, NOTICE_COLUMNS) is a notice tacky writes into a chat,
 content type `omemo_session` so far: a recipient's device wrote its first
 message to us in a new OMEMO 0.3 session, under mode auto
-(omemo.tcl `LegacyStarted`, bus `omemo:<LegacySession>`, message.tcl
-`OnOmemoLegacySession`). Since 2026-10-23 (the user: "should be only one
+(omemo.tcl `LegacyStarted`, bus `omemo:<LegacySession>`,
+callrows.tcl `omemoSession`). Since 2026-10-23 (the user: "should be only one
 that we received message from, and only single message in session"): a
 0.3 session Plan starts from a bundle, or a device's key exchange starts
 (any DoDecrypt), goes into `LegacyPending` ({jid device} -> 1); the
@@ -669,7 +672,7 @@ A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
 (`keyTransport`) stay 0.3, which carries an `<iv/>`. A peer's call may seal
 the whole XEP-0320 `<fingerprint/>` as an OMEMO 2 envelope's one element: hash
 and setup are then the sealed ones, anything else in the envelope ends the
-call (calls.tcl `jingle_sealed_fingerprint`, since 1.5.0). JET-OMEMO 2
+call (jingleseal.tcl `jingle_sealed_fingerprint`, since 1.5.0). JET-OMEMO 2
 (`https://ns.another.im/jingle/jet-omemo/2`, docs/proposals/jet-omemo-2.md) carries
 the file's key and IV as a `<secret sid name cipher/>` in a full OMEMO 2
 message's envelope (`encrypt_content` / `decrypt_content`, never the empty
@@ -916,16 +919,16 @@ whose service counts what it took; rig: integration/test_mucservice.tcl.
 reaction has no row to be pending, so each is kept by message.tcl until the
 server has it: corrections and retractions in `Ops` (module_state
 `message_ops`; rc1's `message_room_ops` is read once), reactions in
-HeldReactions (`reactions_held`). Kept is what the user did, built and sealed
-when it leaves. `OpWired` (memory) says which the session has; the rest wait.
-Over: SM's ack or, without SM, the write (ChangesDone); its id seen in the
-archive or a room (ChangesSeen); refused or never to be encrypted, undone
-(FailOp); the message deleted or taken back here (CancelChanges), or edited
+`reactions_held`. Kept is what the user did, built and sealed
+when it leaves. `Wired` (changes.tcl, memory) says which the session has; the rest wait.
+Over: SM's ack or, without SM, the write (`done`); its id seen in the
+archive or a room (`seen`); refused or never to be encrypted, undone
+(`refused`); the message deleted or taken back here (`cancel`), or edited
 since by another device (TryEdit). FlushHeld sends lines and changes by time
-(LineBefore, ChangeBefore), after the chat's archive is read (Quiet) for what
+(LineBefore, changes `pump`), after the chat's archive is read (Quiet) for what
 was made before this stream. A later correction or set replaces one that has
-not left (RecallOp: `conn withdraw` while there is no stream), and a chat put
-under encryption meanwhile takes the clear ones back so (RecallClear). A line
+not left (`Recall`: `conn withdraw` while there is no stream), and a chat put
+under encryption meanwhile takes the clear ones back so (`recallClear`). A line
 never built (NeverBuilt) takes its correction in and is not sent once taken
 back. Matrix, Delta Chat, OTR and mtproto chats go by their modules, OpenPGP
 by this. Unit: test_offline_changes.tcl, test_room_out.tcl.
@@ -946,11 +949,11 @@ frontier goes as ever (the walk's complete end, a peek with no gap, our
 leave). A store torn before this is not mended by it: nothing in it says
 where. Two: a stream that drops and resumes keeps the rooms joined, so no
 <Joined> asked a room again, and the peek or walk the drop cut
-(DropRoomWalks, SettleStale) was not asked again on that session, hours
+(DropRoomWalks, settleStale) was not asked again on that session, hours
 or days under a server that keeps sessions that long; a link that froze
 every 20-60 s walked the account at every resume and no room. OnDisconnect
 now notes the rooms cut (RoomsCut) and OnResumed asks those we are still
-in again (ResumeRoomSyncs), each from its frontier. With it OnMucPeek
+in again (roomwalks.tcl `resumed`), each from its frontier. With it OnMucPeek
 asks a room again whose peek was answered after a leave and a rejoin (the
 <Joined> had found the bracket open and asked nothing).
 integration/test_catchup_gaps.tcl drives both on ejabberd: a second
@@ -1167,7 +1170,7 @@ room's words of June and August): for a JID that is a room on record
 takes the plain chats of rooms with room?join rows as candidates,
 messagestore plainChatsOfRooms) every row from the chat's own JID is the
 room's traffic, not someone's word (onlyRoomChatRows $known), so such a
-chat comes back too; RecoverRoomChat archives it whatever
+chat comes back too; message/tidying.tcl `GiveBack` archives it whatever
 preserve_history says (clearChat $keep). How the rows got there, now
 closed: gwhistory paged a bookmarked room on a subscribed transport's
 domain as a contact's archive (capable now refuses a KnownRoom), and a
@@ -1228,9 +1231,9 @@ switch set by the user (omemo `RoomUnheard`, asked by mux `Unsaid`; a guest
 and a build without OMEMO never wait). A fresh device knows a room by its
 bookmark alone, and what it wrote before the room's first answer went, and
 its files went up, in the clear. Now the row is stamped `omemo` under a
-mark, uploads and a host's `upload_slot`/`upload_file` wait (LobbyDefer),
+mark, uploads and a host's `upload_slot`/`upload_file` wait (lobby.tcl `defer`),
 and the room's word decides (mux `RoomHeard` to `mux:<ModeSettled>`,
-LobbyRejudge): private encrypted, any other in the clear, in order. An
+lobby.tcl `rejudge`): private encrypted, any other in the clear, in order. An
 error is an answer only as feature-not-implemented or service-unavailable
 while we are in the room (a room that does not do disco#info can tell
 nobody that it is private); item-not-found, forbidden, a timeout and our
@@ -1242,12 +1245,12 @@ says `mode_pending`, `room_status` enabled with reasons `unknown`, and
 both are told when it ends, changed or not (TellRoomNow).
 ChatEntry.mux_encryption says `unknown` on a known MUX service only.
 And a pending row is judged when it leaves, not when it was written
-(message `RoomEncryptsNow` in RetrySend, WriteOrFail, PmReplay): written
+(sealing.tcl `encryptsNow` in RetrySend, WriteOrFail, PmReplay): written
 in the clear for a room where OMEMO is on now, it is stamped and sent
 under OMEMO; one whose own file went up unencrypted fails `encrypt` with
 a word. `resend -plaintext 1` stays the user's way to the clear. The other
 direction is not opened: a row written as encrypted falls to the clear by
-LobbyRejudge's mark alone.
+`rejudge`'s mark alone.
 While something waits the room is asked again inside the wait (omemo
 ReAsk: 5, 10, 20 s, and at the join; muc AskInfoAgain), since muc's own
 retries follow an error or the iq's 60 s. A marked row's stamp stays
@@ -1255,10 +1258,10 @@ retries follow an error or the iq's 60 s. A marked row's stamp stays
 is shown `unknown` (messagestore RowToDict `encryption_shown`, written as
 `encryption` by tacky::core::wire alone; `<Status>` names what it goes
 under when judged). A row failed `room_unknown` is judged by the room at
-the user's retry (message UnknownRetry). A room whose switch the user has on
+the user's retry (lobby.tcl `retried`). A room whose switch the user has on
 is not pending (the switch is before the rule), and one that never says what
 it is ends the same way, in PlanRoom, its words naming the switch; a row
-written so is not UnknownRetry's: it never goes in the clear by itself.
+written so is not `retried`'s: it never goes in the clear by itself.
 
 **A room's bare address is no chat (since 1.5.0-rc2).** message
 `RefuseRoomAddress` refuses what is written to the bare JID of a known room
@@ -1269,7 +1272,7 @@ never for a contact in the roster.
 **"Who reads the room is not known" is not "nobody" (2026-12-24, since
 1.5.0-rc1).** muc `MemberList` answers `presence` or `partial` (lists
 refused: the members are those the presences show) only while we are in
-the room on this stream (`InNow`); before the join, and for a channel
+the room on this stream (`Here`); before the join, and for a channel
 followed without one, such a list is `none`, and no affiliation list is
 asked of a room that does not have us yet (`FetchMembers`): a stranger is
 refused, and the refusal read as an empty room sealed a line for our own
@@ -1420,8 +1423,8 @@ everything at that event, and Prosody sends it.
 
 **Chat styles (2026-11-18, since 1.3.0).** The user: "synced per-chat
 selectable wallpapers/styles, signed and sealed; where do we store the
-wallpaper?" (design: chatstyle-design-1.3.md, round r13 lane CS). One
-synced list of pte_seal's, https://ns.another.im/chatstyle/0, kept by chatsync.tcl
+wallpaper?" (round r13, lane CS). One
+synced list of pte_seal's, https://ns.another.im/chatstyle/0, kept by mute.tcl
 beside the mute list and the pins: always sealed, signed, read under
 `-signer verified`, last stamp wins. The picture is not in PEP: an item is
 bounded by the stanza and read by every device at every connect, so the
@@ -1464,7 +1467,7 @@ ignored with a log line (DropPersonal) for one release; drop it after
 1.3.
 
 **A Conversations backup is imported whole (2026-12-06, since 1.3.6).**
-`account import_conversations_backup` (cebimport.tcl) reads the .ceb that
+`account import_conversations_backup` (conversations-import.tcl) reads the .ceb that
 Conversations and its forks write per account -- the format read from
 Conversations' own source, not guessed: PBKDF2-HMAC-SHA1 of the account's
 password at 1024 iterations into a 128-bit key (not 256), AES-GCM, gzip,
@@ -1486,7 +1489,7 @@ its pin and trust, the backup's key recorded as new_key and its session
 left out (omemo.tcl invariant 1). The account is disabled while its store is written
 (omemo reloadIdentity reads the rows again) and enabled after. It runs
 as a job (account.tcl CebJob, a coroutine, the request answered at the
-end like link_device's): cebimport.tcl's loops call Tick, which yields
+end like link_device's): conversations-import.tcl's loops call Tick, which yields
 every SliceMs and tells <ConversationsImportProgress> at most every
 ProgressMs; a host waits for the reply untimed. Tested
 against fixtures written as Conversations writes them and a stand-in
@@ -1532,7 +1535,7 @@ per coming online; a resource is named by OMEMO's `resource`, else verify/0's
 The user: "isn't history-relay just history-transfer with a limited set of
 ids? ... let's build something universal, like a p2p MAM", and "why do we
 need any confirmation for a history transfer beyond OMEMO verification?".
-https://ns.another.im/history/0 (history.tcl, docs/protocol/history-0.md)
+https://ns.another.im/history/0 (devicehistory.tcl, docs/protocol/history-0.md)
 replaced both protocols below, whose modules, tests and docs are gone: one
 sealed iq query in three forms (a literal XEP-0313 `<query/>` with its form
 and RSM for a range of one chat, `<msg/>` by ids, `<chats/>`), one gzipped
@@ -1556,7 +1559,7 @@ own devices), AnyVerified and trust_list's `verified` keep the compared
 key. His second ruling of that day: own devices are trusted ONLY through
 the verify window. The host's `omemo trust -state trusted` (blind or not)
 and `accept_identity` refuse an own device ({OMEMO OWN_VERIFY}); the
-paths that compare (verify.tcl, apply_trust_uri, omemolink.tcl,
+paths that compare (verify.tcl, apply_trust_uri, link.tcl,
 MegolmVerified) call `omemo SetTrust`, which the wire does not dispatch;
 a synced non-blind decision and XEP-0450 write rows themselves; a synced
 `blind` for an own device is not applied; AcceptKey leaves an own device
@@ -1581,7 +1584,7 @@ The two entries below are history.
 **History handed to another own device (2026-11-17, since 1.3.0, round
 r13 lane HT13).** Contributed as PR #40 (https://ns.another.im/history-transfer/0,
 historytransfer.tcl, docs/protocol/history-transfer-0.md) and taken into
-1.3 with the review's must-fix list (round-notes/r12/HT-REVIEW.md). The
+1.3 with the review's must-fix list. The
 coordinator's ruling on its H2: "They match" is the transfer's own check
 and never calls `omemo trust`. One verified own device ends blind trust
 for every other own device (omemo Usable, pte_seal OwnDeviceTrusted), so
@@ -1609,7 +1612,7 @@ rows a 1.3 beta stored carry (MLS is not in 1.3.0).
 **Messages asked of a verified own device (2026-11-17, since 1.3.0, round
 r13 lane RL).** Contributed by asxpi (feat/history-relay 3002b52:
 https://ns.another.im/history-relay/0, historyrelay.tcl, docs/protocol/history-relay-0.md)
-and taken into 1.3 with the changes of mls-relay-transfer-design-1.3.md §3.
+and taken into 1.3 with changes.
 The answer, which carries the bodies, is sealed to a one-time X25519 key
 the asker draws per request (`key` on the signed `<ask/>`) and forgets when
 the request ends; the request stays sealed to the holder's long-lived seal
@@ -1625,8 +1628,7 @@ fork had 5000): a stolen verified device drains less in an hour, a new
 device of the user's still gets what it needs. Only `verified` counts
 (OwnDeviceVerified), never blind trust or a transfer's compared code; the
 `<info/>` goes to no resource while no own device is verified, since
-nothing maps a resource to its OMEMO device before it answers
-(r13/QUESTIONS.md RL-1). The relay waits while a history transfer runs
+nothing maps a resource to its OMEMO device before it answers. The relay waits while a history transfer runs
 (`historytransfer active`) and asks once when it ends. Kept rows carry
 `transferred_from` (the holder, last hop only) and the chats are told as a
 transfer tells them, message <CatchupDone> with the count included (lane PT,
@@ -1637,7 +1639,7 @@ itself as a catch-up to ask after.
 **Auto-download from mutual contacts (2026-11-09, since 1.2.5).** The
 user: "auto download from contacts should work if it's mutual contact".
 Under `attachment_autofetch` `contacts` a sender must be at subscription
-`both` (file.tcl SenderIsContact with `mutual`, read by AutofetchAllowed
+`both` (autofetch.tcl SenderIsContact with `mutual`, read by AutofetchAllowed
 and http.tcl AutofetchRefusal); to or from alone is refused like a
 stranger. The account itself, a service of its own server and the room
 rules are unchanged. Everything behind AutofetchAllowed follows: `file
@@ -1655,7 +1657,7 @@ libtacky #41).** How long an offer waits for the other side's accept is
 one installation setting for calls and direct files: `offer_timeout`,
 seconds, 10 to 600, unset 60 (setting.tcl tacky_offer_timeout_ms). A
 call's ring (calls.tcl RingMs: ArmRingTimer, and the age past which an
-offline propose never rings) and a direct file's offer (jinglefile.tcl
+offline propose never rings) and a direct file's offer (offers.tcl
 OfferWaitMs: ArmOfferWait from the session-initiate to the
 session-accept) read it at each offer; the transport's minute
 (CONNECT_TIMEOUT_MS) starts at the accept and is apart from it. Before,
@@ -1687,7 +1689,7 @@ ToServerClock at the replay so they read back at their arrival. The
 device's clock is the domain, not the server's, because our own sends are
 stamped by it and their stamp is their id (they could not be moved), and
 because it is the clock the person reads the times against; the archive's
-`start` bounds go the other way as before (ServerBound). The offset was
+`start` bounds go the other way as before (walkstarts.tcl `serverBound`). The offset was
 learnt only before a walk from a stamp; it is asked at every fresh
 `<Ready>` now, before the archive is, and kept in the account's store and
 in accounts.db (module_state `message/server_offset` of the account's
@@ -1732,8 +1734,8 @@ StaleSkewAllowanceUs stands only while none ever was, in the flush and in
 ObserveArchive alike (a server that keeps no propose offline hands it to
 the archive path alone), its ring left forgiving the same; a kept positive
 offset is not believed for the verdict until this session's answer. A
-lookup that found no offset is not repeated per row (ServerOffsetLooked).
-The bounds asked of an archive from a row's stamp (gwhistory, QueryServer,
+lookup that found no offset is not repeated per row (serverclock.tcl).
+The bounds asked of an archive from a row's stamp (gwhistory, the pages,
 goto) go through ToServerClock, gwhistory's reached-below test through
 FromServerClock, and a mention's stamp and the call tier's archive cursor
 are on our clock.
@@ -1746,7 +1748,7 @@ by itself any more, whatever `attachment_autofetch` says (jinglefile
 HandleSessionInitiate; the thumbnail over BoB still follows the policy).
 The installation setting `ice_relay_only` (extdisco.tcl relayOnly, read
 at each call and transfer) makes every pc relay-only: calls.tcl and
-jinglefile.tcl RelayServers keep the TURN URLs alone and pass
+datachannel.tcl RelayServers keep the TURN URLs alone and pass
 `-relay-only 1` to `tacky::media createPeer`, which each backend honours
 (native: tacky_media_peer_config.relay_only, ABI 1.5, refused by the
 binding below it; host: createPeer relayOnly; remote: <MediaOpen>
@@ -1822,7 +1824,7 @@ means that holds no row -- a roster contact, a chat our other devices'
 read points name (XEP-0490 `urn:xmpp:mds:displayed:0`) -- is asked for its
 own newest page (`with` the contact, 10 results, the walk's `start`
 bound; one page of 50 before it when the first brought markers alone),
-four queries at a time (message.tcl StartChatPeeks); the walk and its
+four queries at a time (chatpeek.tcl StartChatPeeks); the walk and its
 `<CatchupDone>` are as they were, the peeks follow. A pass lasts 20 s at
 most (ChatPeekBudgetMs), the chats our read points name asked first: a
 `with` query is an index read on ejabberd with SQL and a scan of the
@@ -1853,14 +1855,14 @@ first walk's too.
 
 **Bodyless signals under OMEMO 2 (2026-11-09, since 1.2.4, interop#9 S14,
 S15).** A retraction in a chat on OMEMO 2 goes inside a :2 envelope
-(message.tcl SendRetraction, `omemo encrypt_bodiless`); a chat with a
+(changes.tcl `WriteRetraction`, `omemo encrypt_bodiless`); a chat with a
 device of the peer side on 0.3 alone gets it as a correction goes there
 since issue 75 (2026-12-06; before, in the clear, which Conversations
 and Monocles refuse: they check a retraction's encryption against the
 message's): `omemo encrypt_message` seals the fallback body under 0.3
 (and all of it in the :2 element of a double envelope), the `<retract/>`
 and its `<fallback/>` beside the ciphertext whatever `retract_hint`
-says, which omemo.tcl LEGACY_OUTSIDE reads on the way in with a
+says, which outside.tcl LEGACY_OUTSIDE reads on the way in with a
 `<reactions/>`, only beside a 0.3 ciphertext that opened
 (LEGACY_PATCHES). Our own 0.3-only devices do not count for the :2-only
 form (since 1.2.8, interop#25 S14: they are left out of the envelope and
@@ -1887,14 +1889,14 @@ reaction is sealed wherever everybody who has to read it has OMEMO 2, in
 rooms and MUX channels too. message.tcl SendReactions plans it as a
 message (`omemo encrypt_bodiless`) and asks no server; one device on 0.3
 alone, ours among them, sends it in the clear, once -- unless our set on that
-message went sealed before (`message_reaction.seal`, HeldReactions' `sealed`):
+message went sealed before (`message_reaction.seal`, `reactions_held`'s `sealed`):
 readers of that take no clear one in its place, so it goes sealed for the
 OMEMO 2 devices with the clear set beside it for the rest, one stanza without
 the XEP-0380 marker, as a shared pin does (ReactionForm). A reader that opens
 the envelope (1.4 too) drops what is beside it. It has no `<body/>`
 beside the envelope, as a sealed retraction or timer has none: mod_apush
-and callinbox.tcl count an OMEMO 2 message with a body as a new message.
-HeldReactions keeps what waits for keys, in the store. What comes in the
+and lockedinbox.tcl count an OMEMO 2 message with a body as a new message.
+changes.tcl keeps what waits for keys, in the store. What comes in the
 clear the server can have written, so (since 1.5.0-rc2, the owner: the
 forging ends) `message_reaction.seal` keeps who sealed each set (message.tcl
 SealedBy) and messagestore applyReaction lets a sealed set replace a clear
@@ -1914,7 +1916,7 @@ read the sealed one.
 **The record of an own OMEMO send (2026-11-09, since 1.2.5, interop#9
 C41).** The stored readable record (`raw_xml`, the XML view) of a message
 we sent under OMEMO is the wire stanza with its ciphertext opened
-(message.tcl SealedRecord, kept per message in BuiltRecords when the wire
+(compose.tcl SealedRecord, made when the wire
 stanza is built): the body and, when an OMEMO 2 element went out, the
 nodes its envelope sealed in place of the `<encrypted/>` elements; the
 XEP-0384 fallback body left out; the marker, the hints and whatever a 0.3
@@ -1928,7 +1930,7 @@ test_omemo_client.tcl.
 **XEP-0448 aes-256-cbc-pkcs7 (2026-11-09, since 1.2.5, interop#9 C40).**
 Kaidan (QXmpp) encrypts its files with AES-256-CBC and PKCS #7, which a
 `aesgcm://` url cannot carry. esfs_url turns such a source into an
-`aescbc://` url of our own (file.tcl `aescbc_url`/`aescbc_parse`: the
+`aescbc://` url of our own (urls.tcl `aescbc_url`/`aescbc_parse`: the
 https source, hex(iv) || hex(key), 96 digits), Kaidan 0.16's 32-byte iv
 cut to its first 16 bytes (XEP-0448 §4 says 128 bits; the first 16 are
 what its files decrypt under). The download fetches the https form, opens
@@ -1936,7 +1938,7 @@ it in memory (`tacky::crypto::aes_cbc_decrypt`) and keeps it only when a
 hash its share advertised matches the plaintext (`AnyHashVerdict`: the url
 names the key, so only a holder of the share could have recorded hashes
 for it): CBC has no tag, and a file with no hash we compute is refused.
-At rest it is kept as a Matrix file is (`KeepMtproto`; `is_aescbc_url` in
+At rest it is kept as a Matrix file is (`KeepOpened`; `is_aescbc_url` in
 Settle and Seal). `is_media_key_url` (aesgcm or aescbc) is what every
 "this url holds a key" check asks: forward into the clear (uploaded again),
 `keep`, RowCarriesAesgcm, ForwardPlainBody, the album's late sources; the
@@ -1964,11 +1966,11 @@ over a MAC taken mod q with RFC 6979's nonce; `tacky_otr_dh_t`: a 1536-bit
 MODP pair with the AKE's commitment r and derived keys used by name;
 `tacky_otr_keys_t`: a data-phase pairing; `tacky_otr_smp_t`: SMP's four
 steps), all on crypto-bigint's constant-time arithmetic and wiped on drop,
-`tacky::crypto::otr::*` binding them (`tacky::otr::*`, `ext/otr`, since 1.3); `tacky/xmpp/otr.tcl`
+`tacky::crypto::otr::*` binding them (`tacky::otr::*`, `ext/otr`, since 1.3); `tacky/xmpp/encryption/otr/otr-protocol.tcl`
 (`tacky::xmpp::otr`) speaks the protocol (AKE, data messages, re-keying,
 MAC reveal, fragments, TLVs, SMP's state machine, heartbeat, instance tags;
 version 3 only) with no XMPP, so the interop harness drives it bare; and
-`tacky/xmpp/modules/otr.tcl` is the secret chat: a chat of its own keyed by
+`tacky/xmpp/encryption/otr/otr.tcl` is the secret chat: a chat of its own keyed by
 the peer's full JID (so chatlist, author, chatsync, notify, backup and
 message.tcl ask `otr isSecretChat` wherever a JID with a resource would read
 as a room PM), every stanza off the record on the wire (XEP-0334 hints,
@@ -2003,10 +2005,10 @@ lazily, the offline nudge kept, the gateway's queue unlimited by default.
 Three layers again: `tacky-crypto/src/mtproto.rs` (the crate `tacky-mtproto`
 since 1.3; `tacky::crypto::mtproto::*`, `tacky::mtproto::*` since 1.3:
 the DH checks and agreement, the KDF, seal and open, streaming AES-IGE, the
-file fingerprint), `tacky/xmpp/mtproto.tcl` (`tacky::xmpp::mtproto`: TL
+file fingerprint), `tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl` (`tacky::xmpp::mtproto`: TL
 layer 144, peers from 73, sequence numbers with Resend, re-keying, TTL;
 no XMPP, its state a dict the caller stores; the emojiSecret table is
-there) and `tacky/xmpp/modules/mtproto.tcl`, the chat: the wire is
+there) and `tacky/xmpp/encryption/mtproto/mtproto.tcl`, the chat: the wire is
 `https://ns.another.im/mtproto/1` (docs/protocol/mtproto-1.md over
 -0.md's iqs), iqs between
 the owning device's full JID and the gateway, so nothing reaches an archive,
@@ -2043,8 +2045,8 @@ module for the rest.
 Silent is `<silent/>` of `https://ns.another.im/hints/0` (hints-0.md, since 1.4.0 one
 namespace with `<no-push/>` and `#sealed-signals`; the old silent/0, push-hint/0
 and push/sealed-signals/0 are read until the release after 1.4.0, the old names
-in message.tcl OLD_HINTS and omemo.tcl SERVER_SIDE): a marker beside the payload,
-never inside an envelope (omemo.tcl SERVER_SIDE), added by WriteOrFail to
+in message.tcl OLD_HINTS and outside.tcl SERVER_SIDE): a marker beside the payload,
+never inside an envelope (outside.tcl SERVER_SIDE), added by WriteOrFail to
 every stanza of a row with `silent` 1, read in Classify off the stanza as
 it came; XEP-0334's proposed `<no-notify/>` is read, never written.
 Scheduled (`https://ns.another.im/schedule/0`, the module `schedule.tcl`,
@@ -2057,9 +2059,8 @@ rows move into the history once at message.tcl's construction
 on their own; the table is then dropped. schedule-0.md keeps the protocol
 as 1.1.4 to 1.3.10 spoke it.
 
-**Albums, captions and richer content (2026-10-26, for 1.1.5).** The specs
-are /data/another-im/albums-captions-spec.md and content-spec.md with the
-user's answers at their ends; the wire API (schema) and the docs/protocol
+**Albums, captions and richer content (2026-10-26, for 1.1.5).** The
+wire API (schema) and the docs/protocol
 pages were committed first for the app and tackygram. Albums go in
 anotherim-desktop's form in the clear (announcement, per-file source
 messages, caption: AlbumAnnouncement, SendAttachTail), the one-message form
@@ -2073,7 +2074,7 @@ folded rows are hidden by `attached_ts=0` in the page, unread, chat-list
 and tail queries and by `get ids`, so every emitter of a row guards an empty
 answer and EmitMessagePatch/EmitRetracted redirect a caption to its media
 row. Late sources wait in message_patch (kind `sources`, the table rebuilt
-in place for its CHECK). The content kinds live in modules/content.tcl
+in place for its CHECK). The content kinds live in messages/content.tcl
 (pure procs), polls.tcl and new chat_message columns (`poll contact
 spans`, CONTENT_COLUMNS; 1.1.5-rc1's `dice` stays in its stores, unread:
 https://ns.another.im/dice/0 was removed for 1.1.5, a die is the text of its body); `send` and `edit` take an internal `-content`
@@ -2086,7 +2087,7 @@ messagestore reactionSets (Fluux's §7, last option on a single-answer
 poll); a <poll-closed/> is a row of its own whose poll column `closes` the
 poll, checked against it in polls OnStored/Verify (AttachAuthorOk, title,
 emojis) when either is stored, the poll asked of the archive by the
-{urn:xmpp:mam:2}ids field (mam query -ids, message StoreFetched) while it
+{urn:xmpp:mam:2}ids field (mam query -ids, message/pages.tcl `storeFetched`) while it
 is missing (docs/protocol/poll-fluux-0.md). Service messages are notice
 rows taken only from the chat's own JID. XEP-0394 marks share the spans
 column and are drawn by styling::marked_blocks. https://ns.another.im/hints/0's
@@ -2099,15 +2100,15 @@ library include", then "just go" (every recommendation of the design taken:
 DMs and rooms together, own devices verified through the OMEMO device link
 and sealed seeds, new DMs encrypted, keys shared with unverified devices as
 Element does, no key backup in v1, text, replies, edits and redactions only).
-Three layers: `tacky-olm` (`tacky::olm`, above), `tacky/xmpp/matrix.tcl`
+Three layers: `tacky-olm` (`tacky::olm`, above), `tacky/xmpp/encryption/olm/olm-protocol.tcl`
 (`tacky::xmpp::matrix`: its own typed JSON reader and canonical writer --
 a value keeps its JSON type, which signatures need --, signing, device keys,
 cross-signing from three Ed25519 seeds, the Olm and Megolm payload checks,
 the SAS machine for both roles and both transports; no XMPP, no clock) and
-`tacky/xmpp/modules/matrix.tcl`, the chats: since 1.3.0 the wire is
+`tacky/xmpp/encryption/olm/matrix.tcl`, the chats: since 1.3.0 the wire is
 `https://ns.another.im/megolm/0` (docs/protocol/megolm-0.md; matrix-e2e/0 is
 retired, neither spoken nor read since 1.3.0-rc9, megolm-0 §11), with
-`tacky/xmpp/megolm.tcl` (`tacky::xmpp::megolm`, the rules that need no
+`tacky/xmpp/encryption/olm/megolm-rules.tcl` (`tacky::xmpp::megolm`, the rules that need no
 XMPP: the user id of a JID, the computed device id, items, the OMEMO
 binding's bytes). It needs no
 gateway: the device's keys are items of the account's open PEP node,
@@ -2152,7 +2153,7 @@ received file is a XEP-0447 share whose `mxc://` url carries the key in its
 fragment (redacted from logs like aesgcm's) and which file.tcl resolves
 through the module (`<media-fetch/>`: the gateway re-hosts a remote file on
 the store once), checks and decrypts (matrix `OpenFile`), and keeps at
-rest as the attachment mode says, as a secret chat's file (`KeepMtproto`;
+rest as the attachment mode says, as a secret chat's file (`KeepOpened`;
 `is_mxc_keyed_url` in Settle, Seal and the sweep, and before sealing a file
 with no key row `mxc_plain` checks the bytes are the plaintext: CTR under
 the url's key gives the hash the url names). The gateway holds no key; the
@@ -2162,7 +2163,7 @@ the file event's `body` beside its `filename`, the row's body here, the
 album's on its last file; until 1.2 SendFile sent a `-caption` as a text
 of its own after the file), and a received `body` beside a `filename` that
 differs is the row's caption. Since 1.3.0 (lane MXC of r13): on by
-default (`matrix_e2e_enabled` unset is 1, nothing advertised or
+default (`olm_enabled` unset is 1, nothing advertised or
 registered until a gateway is found, `matrix Advertised`; after the Fable
 review of r13, H3, the gateway is the server's first listed one
 (`ChooseGateway`, the services walk's `ServerGw`), a roster transport only
@@ -2200,9 +2201,9 @@ rings again (a resent queue, the archive).
 1.5.0): a module registers a driver (`calls AddDriver NAME CMD LABEL`), a
 call's `driver` names it ("" for the stream), and every JMI message and
 Jingle iq of a call leaves through `SendJmi`/`SendJingle`, a driven call's
-to its driver: `tacky/xmpp/modules/matrixcall.tcl` (`tacky_matrixcall`,
-owned by the matrix module) for a Matrix chat, `chatmailcall.tcl` for a
-mail contact (chatmail.tcl Open hands it every mail whose protected
+to its driver: `tacky/xmpp/networks/matrix/matrixcall.tcl` (`tacky_matrixcall`,
+owned by the matrix module) for a Matrix chat, `deltachatcall.tcl` for a
+mail contact (deltachat.tcl Open hands it every mail whose protected
 Chat-Content is call, call-accepted or call-ended; it keeps `call/<id>` in
 the chatmail module's store, rings by the signed Date held against the
 arrival, holds a start that did not come live until `message Quiet` is
@@ -2260,7 +2261,7 @@ device blind trust takes; the recovery key is shown only when the host asks
 (`backup_recovery_key`). A device never replaces a backup whose key it does
 not hold unless the user says so (`backup_enable`); `backup_disable` deletes
 the version and seals "off" so no other device makes one. The module is
-`tacky/xmpp/modules/matrixbackup.tcl` (`tacky_matrixbackup`, a component of
+`tacky/xmpp/networks/matrix/matrixbackup.tcl` (`tacky_matrixbackup`, a component of
 the matrix module as the call driver is, its own module_state rows of module
 `matrixbackup`, outside backup.tcl's whitelist); matrix.tcl hands it every
 session stored (`Noted`, from OnRoomKey and Outbound) and every placeholder
@@ -2357,13 +2358,13 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
 - The gateway is the adversary: nothing of the envelope but the sender,
   which must be the chat's contact. chatmail::decrypt says who signed;
   `step_signer` is for SecureJoin alone (a contact with a new key).
-- One hostile mail is bounded in chatmail/mime.tcl over the whole message;
+- One hostile mail is bounded in networks/deltachat/mime.tcl over the whole message;
   tests/client/test_chatmail_mime.tcl has the shapes that were slow.
 - A 1.3 beta's module_state rows are read again as they are.
 - Mail filed while the module was off (the XEP-0380 notice of OpenPGP;
-  omemo.tcl SynthesiseUnreadable keeps the `<mail/>` in the row, ox.tcl's
+  omemo.tcl SynthesiseUnreadable keeps the `<mail/>` in the row, openpgp.tcl's
   own walk leaves such a row alone) opens in place once the module is on and
-  the key here (chatmail.tcl `OpenOld`): per chat at a gateway the archive is
+  the key here (deltachat.tcl `OpenOld`): per chat at a gateway the archive is
   read again from the oldest notice on (`message FileAgain`: the account's
   own mails, which no notice stands for, and the envelope of a row filed by
   a version before 1.5.0 final), then the notices, oldest first, ten a turn.
@@ -2381,7 +2382,7 @@ Megolm"), reshaped:
   tacky-crypto's feature), the binding `ext/openpgp` (`tacky::openpgp`, was
   `tacky::crypto::openpgp`), `WITH_OPENPGP` (default 0; 1 up to 1.5.0-rc1), the bit
   `TACKY_PROTOCOL_OPENPGP` (0x20) again. tacky-crypto's codes -7 to -11 stay
-  reserved. The two forms of the XML are `tacky::xmpp::ox` (`tacky/xmpp/ox.tcl`,
+  reserved. The two forms of the XML are `tacky::xmpp::ox` (`tacky/xmpp/encryption/openpgp/openpgp-protocol.tcl`,
   XEP-0374 and XEP-0027), no session and no store, for a gateway too.
 - At run time an *optional module* (client.tcl `OPTIONAL`, module ->
   {protocol setting}): `ox` is made only while the account's
@@ -2398,18 +2399,18 @@ Megolm"), reshaped:
   the fuzz target `openpgp`; module-side: 8 keys read of a list, 32 kept, a
   signer's list asked at most once a minute and only of a contact.
 - Sending is message.tcl's one path with a second word for an encryption:
-  `encryption` `openpgp`, `Encrypts`, `SealAs`, `SealerOf`; ox.tcl answers what
+  `encryption` `openpgp`, `Encrypts`, `SealAs`, `sealerOf`; openpgp.tcl answers what
   omemo.tcl answers for an OMEMO 2 envelope alone and raises the same two
   errorcodes (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL). The chat's choice
   is the setting `openpgp.chat.<bare JID>`, read by message.tcl itself, so a
   chat set to OpenPGP fails closed when the module is off or not built.
-  A correction or a retraction goes as its message did (`PatchEncMode`).
-  Every door asks it (`NotOpenpgp`), a row written before the choice is
-  restamped when it is sent (`StampOpenpgp`), and `client write` is the last
+  A correction or a retraction goes as its message did (`encMode`).
+  Every door asks it (`notOpenpgp`), a row written before the choice is
+  restamped when it is sent (`stamp`), and `client write` is the last
   gate (`message OpenpgpRefuses`): a new message with content for a contact
   goes through `Sealer` or `groupcall Post`, or it is refused there.
 - What was filed as a notice before the key was here opens in place
-  (ox.tcl `OpenOld`, `message OpenWaiting`), chat by chat, oldest first, the
+  (openpgp.tcl `OpenOld`, `message OpenWaiting`), chat by chat, oldest first, the
   contact's keys read first, ten a turn; the envelope is the row's own
   (omemo.tcl keeps it), or, for a row a version before 1.5.0 final filed, the
   archive's. The store's entry `old` names the key all were tried with; another key of
@@ -2418,10 +2419,9 @@ Megolm"), reshaped:
 - Not done: rooms, syncing the chats' choice and the trust between devices,
   a real server and another client (the rigs), the browser build's figures.
 
-**MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
-`matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a
+**MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** A call in a Matrix chat is a
 *group call* to the host: groupcall.tcl's verbs on a Matrix chat go to
-`tacky/xmpp/modules/matrixrtc.tcl` (`RtcRoute` -> `matrixrtc Handles`; the
+`tacky/xmpp/networks/matrix/matrixrtc.tcl` (`Way` -> `matrixrtc Handles`; the
 module's own methods are capitalised, `Start`, `JoinVerb`, `Get`, ... so
 check-api reads no wire verb in it), and its events carry `-kind
 matrixrtc`, which groupcall's `<State>` builder skips. The wire is
@@ -2431,7 +2431,7 @@ in the message chain before muc (a room's comes as a bodiless groupchat).
 Membership is held in memory per chat (events from `<state/>` and
 `<room-state/>`, both generations), never stored; module_state rows
 `rtc/<room>/m.call` keep only the delayed leave's id, fired at the next
-`<Ready>`. Keys: matrix.tcl's `OpenOlm` hands
+`<Ready>`. Keys: olmsessions.tcl's `OpenOlm` hands
 `io.element.call.encryption_keys` to `matrixrtc OnKey` (so a key in the
 clear never arrives), a Megolm ring or decline goes to `OnRoomEvent`. The
 native seam is three methods: `Lk` (`tacky::matrixrtc session|cryptor|
@@ -2531,7 +2531,7 @@ such a line (addTrack -own-line 1).
 
 **The LiveKit engine (2026-11-22).** The SFU half of a call
 (WebSocket, session, pcs, tracks, mute, camera, screen share, deafening,
-speakers, the subscription gate, `<State>`) is `tacky/xmpp/modules/livekit.tcl`,
+speakers, the subscription gate, `<State>`) is `tacky/xmpp/calls/livekit.tcl`,
 a snit macro (`livekit_engine NS`) that matrixrtc.tcl and muxvoice.tcl each
 expand, keeping their own `Sess` and constants (NS) and answering its hooks
 (`Live`, `SelfKey`, `PeerJid`, `LeftMember`, `JoinE2ee`, `SessJoined`,
@@ -2685,7 +2685,7 @@ old names, each used until that date, and the new: lib/backend/session/
 (`tacky::session`) is tacky/xmpp/session/ (`tacky::xmpp::session`, package and
 namespace); lib/backend/ (backend.tcl, redact.tcl, modules/; package `backend`) is
 tacky/xmpp/client/ (client.tcl, redact.tcl; `tacky::xmpp::client`), its modules
-tacky/xmpp/modules/ (tacky/xmpp/client/modules/ until the shared-modules work of
+tacky/xmpp/ (tacky/xmpp/client/modules/ until the shared-modules work of
 2026-10-07);
 the package `xmpp` is `tacky::xmpp`; tests/backend/ and tests/tacky_integration/
 are tests/client/ and tests/integration/. tacky/xmpp/pkgIndex.tcl registers
@@ -2844,7 +2844,7 @@ never-drained wakeup the attempts poll beside their socket); on Windows
 the connect is std's and lasts until its bound. A proxy never races.
 
 **XEP-0509's kept version persisted (2026-11-17, 1.3.0).** The session
-tells each change of what iap.tcl keeps as an `iap_kept` event (the kept
+tells each change of what pipelining.tcl keeps as an `iap_kept` event (the kept
 dict, "" once dropped); conn keeps it as `-iap-kept` and hands it to
 `-oniapkept`, which the client stores in the account's row of the
 installation store (module state `account` `iap`, beside the FAST token's
@@ -2986,7 +2986,7 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
   destroys is `::tacky::backend` now (`::tacky::backend destroy`; it was
   the bare `taco` command); every `taco_` identifier is `tacky_` and
   every `::taco::` namespace is `::xmpp::client::`; the XEP modules
-  shared between a client and a component live at `tacky/xmpp/modules/`
+  shared between a client and a component live under `tacky/xmpp/`
   (not `tacky/xmpp/client/modules/`); and the project's own namespaces
   are no longer `urn:libtacky:` (today `https://ns.another.im/`, docs/protocol/README.md). Keyring file format 2 is
   **not** one of these changes -- it was already in place at the
@@ -3307,7 +3307,7 @@ them. Line numbers drift.
   removal is the service's only without `-judge backend`.
 - **Conversations backup import, left by the review of 2026-12-07** (M1,
   a pinned key moved by the backup, and L1, a same-key row losing its
-  OMEMO 2 state, are fixed in cebimport.tcl WriteOmemo). L2: an account
+  OMEMO 2 state, are fixed in conversations-import.tcl WriteOmemo). L2: an account
   that exists is imported into without checking the backup's password
   against its own, and an account with no identity yet takes the
   backup's without `replace_omemo`, so a .ceb under a password its author
@@ -3420,7 +3420,7 @@ builds call-tier clients; a later unlock with the main secret promotes them
 is what opens data.keys, and a key that opens the call tier is never
 written into data.keys (split, set_pin and set_device_key refuse it, an
 unlock's slot healing skips it; review of 2026-10-20). A call-tier
-client seals every message calls does not take (modules/callinbox.tcl):
+client seals every message calls does not take (notify/lockedinbox.tcl):
 the stanza as it came, with its arrival time, box_seal'ed to the account's
 inbox key, whose public half is in accounts.db and private half in the
 .aps, written to accounts.db's module_state (callinbox/q:<seq>) before the
@@ -3495,7 +3495,7 @@ before 2026-10-12; `test_messagestore.tcl`'s
 `messagestore-id-lookups-take-the-indexes-not-the-chat` counts the VM's
 instructions.
 
-**History from a contact's own archive (since 1.1.0-rc2).** gwhistory.tcl
+**History from a contact's own archive (since 1.1.0-rc2).** contactarchive.tcl
 (`tacky_gwhistory`, the message module's `gwhistory` component) reads a 1:1
 chat's history from the contact's JID when that JID answers XEP-0313: a
 gateway's user (XEP-0100), whose gateway serves the other network's history
@@ -3599,7 +3599,7 @@ clearing, FlushHistory, deleted history and `mtproto forget`) moves the rows to 
 retraction leaves only the tombstone and message.tcl `Retract` uncaches its
 files, `clearChat` deletes (`ClearDelete`). Turning it off purges, at once and with no undo (the schema's setting doc says so plainly; the host confirms with the user, libtacky does not ask)
 (`purgeKept`: revisions, archived rows, files only a kept form named) in
-every loaded account (client.tcl `SettingChanged` -> message `PurgeKept`),
+every loaded account (installation.tcl `SettingChanged` -> message `PurgeKept`),
 and each client sweeps its own store as it starts (message `SweepKept`,
 after idle, once the file module is in). A secret chat's deletions and
 self-destruct timers retract (mtproto.tcl `RetractByRid`). What still
@@ -3642,13 +3642,13 @@ covers a service it hides or added since), what its disco#items last listed
 (search.tcl `listed`, module state `search listed`: a whole answer replaces
 the kept list, one cut short or refused adds to it), a domain in the roster
 at any subscription, and the service of a room we are in, joining,
-subscribed to or have bookmarked (RoomService, MUX's too); any other is
+subscribed to or have bookmarked (strangers.tcl `roomServices`, MUX's too); any other is
 judged as a user is (written to, asked for). Decided at once, never held: a
 stanza is acked once the chain had it. Until a whole list and a roster were
 ever here (DomainsTold) an unknown domain's message passes, while its call
 or file offer (IsStranger's `answered`) is not answered. What was dropped
 from a domain that is known later (a new list, the roster, a bookmark, a
-join) is asked of the archive then (AdmitDomains, StrangerDropped). A CAPTCHA from the
+join) is asked of the archive then (strangers.tcl `domainsChanged`, StrangerDropped). A CAPTCHA from the
 server of someone we wrote to, whom its form names, is still taken
 (captcha.tcl AsksForReached).
 
@@ -3686,9 +3686,9 @@ the name as body, as before. The row's body stays the name, and the receive
 side puts the share's `<desc/>` back as the body of a sticker whose body
 is such a fallback.
 Since 1.0.8 (2026-10-21) a sticker row carries `sticker_pack_uri`
-(chat_message column, STICKER_COLUMNS in place): message.tcl
+(chat_message column, STICKER_COLUMNS in place): stickershare.tcl
 `StickerPackUri` of the `<sticker/>`'s pack with its `jid` attribute
-(ParseSticker drops one that is no JID), else the sender as `CallInviter`
+(ParseSticker drops one that is no JID), else the sender as callanswers.tcl `inviter`
 reads it (the bare JID in a 1:1, the real JID a room shows
 in a room, none in a room's private chat, so ''), and its `node` (default the XEP's); the
 JID keeps `@`, the node `:/@`, the item is `::tacky::UriEncode`d (`+` as
@@ -3793,7 +3793,7 @@ with the JID, mechanism and WebSocket URL as well as the URI; with an
 OMEMO identity the URI also carries this device's id, fingerprint and a
 one-time secret (`;omemo=;ofp=;osec=`, 32 bytes base64url, kept in the
 account's store for a day, at most eight), and the two devices verify each
-other (omemolink.tcl: the new device checks the key our server serves for
+other (link.tcl: the new device checks the key our server serves for
 that id, then publishes its own id and key under HMAC-SHA-256 of the
 secret on `https://ns.another.im/omemo-link/0`; the old one checks the MAC in constant
 time, spends the secret, retracts the claim and checks the key; `omemo
@@ -3910,7 +3910,7 @@ polite close does not send what is held: it waits, in order, for the
 next session's Ready.
 
 **Debugging, in detail.** The log is written through `jlog`, redacted by
-`tacky/xmpp/client/redact.tcl`; `log set_enabled` and `log get_file` exist too, and
+`tacky/xmpp/base/redact.tcl`; `log set_enabled` and `log get_file` exist too, and
 the native levels have `-<source>-debug-level` constructor options. The XML
 console redacts credentials and includes stream headers and SASL. Its
 backlog (`xml_console_backlog`, 0 by default) is per account, in memory
@@ -3944,7 +3944,7 @@ extension's suite, the media backend's, `test-tacky`, `test-tackyd-json`,
 `test-tk-example`, `test-lib`, `test-build` and `check-api`. `test-core`
 runs six suites under `ext/core/tests/` (`test_stream`, `test_xml`,
 `test_json`, `test_keyring`, `test_tls`, `test_net`, each a plain script
-taking the extension's directory, e.g. `tclsh9.0 tests/test_stream.tcl
+taking the extension's directory, e.g. `tclsh9.0 ext/core/tests/test_stream.tcl
 _build/ext/core ?<relay>?`), each followed by its fault half under
 `tests/c/fault_shim.c` (`deps.mk`'s `fault-shim`, preloaded so a suite
 reaches the binding's answer to a panic below it rather than the real

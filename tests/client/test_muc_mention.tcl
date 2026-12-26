@@ -1,5 +1,5 @@
 # XEP-0452 MUC Mention Notifications (since 1.2.0, muc.tcl's
-# OnMentionNotification over mucmention.tcl): a room's forwarded mention,
+# OnMentionNotification over mentionnotice.tcl): a room's forwarded mention,
 # told as message <Mentioned> while we are not in the room.
 package require tcltest
 namespace import ::tcltest::*

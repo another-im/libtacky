@@ -515,12 +515,11 @@ test message-delete-late-poll-vote-is-dropped \
 
 # --- A large delete in a large chat (the review of 2026-11-07, M2) -----------
 # 1,500 of a 30,000-row chat's rows, one in twenty with a file, deleted in
-# one call: measured 0.5 s with preserve_history on and 0.6 s off in the
-# build container on this desktop, run alone, where it took 4.6 s and 8.8 s
-# before (each row's caption lookup read the whole chat, and each file's
-# "still shown?" the whole account). The whole unit tree at -j nproc runs
-# the suite about three times slower; the bound is 4 s, which the fix
-# keeps under that load and the old code missed even alone.
+# one call. Counted in what the store does and not by the clock, which a
+# loaded machine slows three times and more: SQLite's own instructions, 1.1
+# million with preserve_history on and 1.3 million off. Each row's caption
+# looked for through the whole chat, as it once was, makes them hundreds of
+# millions.
 
 # $n rows in alice's chat, written straight to the table (the store's own
 # path takes seconds for so many); every $every-th carries a file.
@@ -541,20 +540,27 @@ proc del_bulk_rows {n every} {
     }
 }
 
+# What SCRIPT makes the store do, in thousands of SQLite's own instructions.
+proc del_work {script} {
+    set db [[$::_client store] db]
+    set ::del_steps 0
+    $db progress 1000 {incr ::del_steps; expr 0}
+    try { uplevel 1 $script } finally { $db progress 0 {} }
+    return $::del_steps
+}
+
 foreach {preserve label} {1 on 0 off} {
     test message-delete-many-of-a-large-chat-is-quick-$label \
-        "with preserve_history $label 1,500 rows of a 30,000-row chat, each with a file, go in one call in under 4 s" \
+        "with preserve_history $label 1,500 rows of a 30,000-row chat, each with a file, go in one call that reads no whole chat for each" \
         {*}$del_common -body {
             tacky setting set -key preserve_history -value $preserve
             del_bulk_rows 30000 20
             set ids [[[$::_client store] db] eval {SELECT id FROM chat_message
                 WHERE attachments != '' ORDER BY timestamp}]
-            set t0 [clock milliseconds]
-            set n [tacky message delete -acc $acc -chat alice@example.com -ids $ids]
-            set ms [expr {[clock milliseconds] - $t0}]
-            if {$ms >= 4000} { puts "message-delete-many: $ms ms" }
+            set work [del_work {set n [tacky message delete -acc $acc -chat alice@example.com -ids $ids]}]
+            if {$work >= 4000} { puts "message-delete-many: $work thousand instructions" }
             list [llength $ids] $n [$::_client message messagestore count alice@example.com] \
-                [expr {$ms < 4000}]
+                [expr {$work < 4000}]
         } -result {1500 1500 28500 1}
 }
 

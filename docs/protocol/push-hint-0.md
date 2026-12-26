@@ -8,7 +8,7 @@
 | **Namespace** | `https://ns.another.im/push-hint/0` (an element on a `<message/>`) |
 | **Status** | Legacy since v1.4.0: read, never written; superseded by [hints-0.md](hints-0.md), removed in the release after 1.4.0 |
 | **Since** | v1.1.5 |
-| **Code** | `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), its writers `message.tcl` (album sources, `SendAttachTail`; captions, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
+| **Code** | `tacky/xmpp/messages/content.tcl` (`content::no_push_node`), its writers `message.tcl` (album sources, `SendAttachTail`; captions, `send`) and `otr.tcl` (`Wire`, every secret chat stanza) |
 | **Disco feature** | none |
 | **Depends on** | XEP-0357 (the push it suppresses) |
 

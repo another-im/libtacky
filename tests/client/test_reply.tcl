@@ -1,7 +1,7 @@
 # Every request with a token gets exactly one reply: a static guard over the
 # modules' sources.
 #
-# A tackymethod (tacky/xmpp/client/client.tcl) answers its caller with its
+# A tackymethod (tacky/xmpp/client/installation.tcl) answers its caller with its
 # return value: -command gets the result, -onerror a thrown error. A body
 # that also answers the caller itself -- reads -command or -onerror and calls
 # it, hands it to an iq request, or forwards its arguments with them to a
@@ -20,7 +20,7 @@ set reply_root [file normalize [file join [file dirname [info script]] .. ..]]
 proc reply_definitions {} {
     global reply_root
     set files [concat \
-        [glob [file join $reply_root tacky xmpp modules *.tcl]] \
+        [glob [file join $reply_root tacky xmpp * *.tcl] [file join $reply_root tacky xmpp * * *.tcl]] \
         [glob -nocomplain [file join $reply_root tacky media *.tcl]]]
     set out {}
     foreach f [lsort $files] {

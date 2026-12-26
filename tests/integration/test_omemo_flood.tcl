@@ -110,8 +110,8 @@ test omemo-flood-int-our-sends-not-held-up {a contact's forty heals in ten secon
         # What V's module counted (a probe, for the log; none before the fix).
         set c [tacky client $V]
         catch {
-            puts stderr "KEXFLOOD-INT V took [llength [dict getdef [set [$c omemo info vars KexSpent]] $A {}]]\
-                of A's key exchanges, [set [$c omemo info vars SpentSince]] pre-keys spent since its last\
+            puts stderr "KEXFLOOD-INT V took [llength [dict getdef [set [$c.omemo.alive info vars KexSpent]] $A {}]]\
+                of A's key exchanges, [set [$c.omemo.publishing info vars SpentSince]] pre-keys spent since its last\
                 republish; A read: \"$::test::omemo_flood_int::text\""
         }
         puts stderr "KEXFLOOD-INT quiet ${quiet} ms, after 40 heals ${flooded} ms\

@@ -20,7 +20,7 @@
 | **Namespace** | `https://ns.another.im/chatunread/0` (node and payload) |
 | **Status** | Superseded in v1.4.0 by `unread/<chat>` in [sync-0.md](sync-0.md) (read once to move it, never written) |
 | **Since** | libtacky v1.2.4 |
-| **Code** | `tacky/xmpp/modules/chatlist.tcl` (`mark_unread`; `ApplyMarksItem`, the one read since v1.4.0), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
+| **Code** | `tacky/xmpp/messages/chatlist.tcl` (`mark_unread`; `ApplyMarksItem`, the one read since v1.4.0), `tacky/xmpp/devices/seal.tcl` (`tacky_pte_list`) |
 | **Disco feature** | `https://ns.another.im/chatunread/0+notify` (XEP-0163 notification filter) until v1.3.10; none since v1.4.0. No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
@@ -53,7 +53,7 @@ change of it.
 ## 3. Wire format
 
 The plaintext (the payload sealed into the item), built by
-`tacky/xmpp/modules/chatlist.tcl:MarksItem`:
+`tacky/xmpp/messages/chatlist.tcl:MarksItem`:
 
 ```xml
 <chats xmlns='https://ns.another.im/chatunread/0'>
@@ -80,7 +80,7 @@ As [chatpins-0.md](chatpins-0.md) section 4, under the node
 
 ## 5. Processing
 
-Declared by `tacky/xmpp/modules/chatlist.tcl` (constructor) as
+Declared by `tacky/xmpp/messages/chatlist.tcl` (constructor) as
 `pte_seal sync chatunread` with `-signer verified`, `-stamp marksTs`,
 `-snapshot MarksItem`, `-apply ApplyMarksItem`, the default `-ahead` (the
 list here goes up after the read when its stamp is newer than the node's),
@@ -96,7 +96,7 @@ Writer:
   (`chatlist.tcl:MarksChangedHere`). A change that changes nothing
   publishes nothing; a list with stamp 0 is never published.
 
-Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
+Reader (`seal.tcl:tacky_pte_list Apply`, then
 `chatlist.tcl:ApplyMarksItem`):
 
 1. The item must be a PTE element under `https://ns.another.im/sealed/1`, `by` this
@@ -106,7 +106,7 @@ Reader (`pte_seal.tcl:tacky_pte_list Apply`, then
 2. A stamp no newer than `chatlist_unread_ts` is ignored.
 3. The plaintext must be `<chats xmlns='https://ns.another.im/chatunread/0'/>`, else
    the item is not read. A `<chat/>` whose `jid` is no chat JID
-   (`chatsync.tcl:IsChatJid`) is left out, a repeated one kept once; a
+   (`mute.tcl:IsChatJid`) is left out, a repeated one kept once; a
    `ts` that is no non-negative integer is read as 0.
 4. The list replaces the marks here whole, with the item's stamp
    (`chatlist.tcl:applyRemoteMarks`), this device's secret chats keeping

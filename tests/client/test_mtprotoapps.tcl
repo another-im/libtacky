@@ -1,7 +1,7 @@
 # Tests for a gateway contact's web apps (https://ns.another.im/mtproto/1,
-# "Web apps", since 1.4.0; docs/protocol/mtproto-1.md; modules/
-# mtprotoapps.tcl): the <webapps/> marker on a received
-# message's XEP-0439 buttons (message.tcl ParseQuick, WebappMarks), shown
+# "Web apps", since 1.4.0; docs/protocol/mtproto-1.md;
+# webapps.tcl): the <webapps/> marker on a received
+# message's XEP-0439 buttons (quickresponses.tcl ParseQuick, webappmarks.tcl WebappMarks), shown
 # on received rows only (messagestore's host row) and kept in step by a
 # correction; mtproto webapp_open, webapp_keep, webapp_send_data and
 # webapp_list, the

@@ -671,7 +671,7 @@ test bench-catchup-page {the account and its rooms catch up a night's archive, t
             # The archive's stamps: a month back, or for the dump's mix two
             # hours, since its OMEMO 2 envelopes carry the <time/> they were
             # made at (now), and one a day or more after its archive stamp
-            # is refused as a replay (omemo.tcl OpenEnvelope, SCE_AHEAD):
+            # is refused as a replay (read.tcl OpenEnvelope, SCE_AHEAD):
             # a month back, the mix's own and peer messages never opened.
             set us [expr {[clock microseconds] - ($DUMP ? 2 * 3600 : 30 * 86400) * 1000000}]
             set rooms {}

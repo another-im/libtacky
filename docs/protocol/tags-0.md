@@ -17,8 +17,8 @@
 | **Namespace** | `https://ns.another.im/tags/0` (node and payload) |
 | **Status** | Implemented (docs/features.md: 🔵 MOSTLY) |
 | **Since** | libtacky v0.9.9-alpha6 (https://ns.another.im/ name since v1.3.0-beta4, the `urn:` one of README.md's rename table from v1.0.0-alpha7) |
-| **Code** | `tacky/xmpp/modules/tags.tcl` (the list), `tacky/xmpp/modules/chatlist.tcl` (declares the sync), `tacky/xmpp/modules/pte_seal.tcl` (`tacky_pte_list`) |
-| **Disco feature** | `https://ns.another.im/tags/0+notify` (XEP-0163 notification filter; `tacky/xmpp/modules/pte_seal.tcl:tacky_pte_list` constructor). No plain feature. |
+| **Code** | Until 1.3.0: `tacky/xmpp/tags.tcl` (the list), `tacky/xmpp/messages/chatlist.tcl` (declares the sync), `tacky/xmpp/devices/seal.tcl` (`tacky_pte_list`) |
+| **Disco feature** | `https://ns.another.im/tags/0+notify` (XEP-0163 notification filter; `tacky/xmpp/devices/seal.tcl:tacky_pte_list` constructor). No plain feature. |
 | **Depends on** | XEP-0060, XEP-0163, XEP-0223, XEP-0477, [sealed-1.md](sealed-1.md) |
 
 ## 1. Purpose and requirements
@@ -125,7 +125,7 @@ other devices through each account's node.
 
 ## 3. Wire format
 
-The plaintext, built by `tacky/xmpp/modules/tags.tcl:Serialize` (the
+The plaintext, built by `tacky/xmpp/tags.tcl:Serialize` (the
 criteria in key order; `accounts` and `groups` as one element per value,
 named in the singular):
 
@@ -498,7 +498,7 @@ host's own.
 
 - Node `https://ns.another.im/tags/0` on each signed-in account's own PEP service, one
   item, id `current`.
-- Publish-options (`pte_seal.tcl:privateOptions` with 1):
+- Publish-options (`seal.tcl:privateOptions` with 1):
   `pubsub#persist_items` true, `pubsub#max_items` 1,
   `pubsub#send_last_published_item` never, `pubsub#access_model`
   whitelist; through `pubsub.tcl:publishPrivate` only (never without PEP
@@ -508,7 +508,7 @@ host's own.
 
 ## 5. Processing
 
-Declared by `tacky/xmpp/modules/chatlist.tcl` (constructor), on every
+Declared by `tacky/xmpp/messages/chatlist.tcl` (constructor), on every
 account whose client has a backend holding the tags, as `pte_seal sync
 tags` with: `-signer verified`, `-stamp {tags ts}`, `-snapshot {tags
 snapshot}`, `-apply {tags applyRemote}`, `-merge 1` and `-older 1` (an
@@ -526,7 +526,7 @@ Writer:
 - After the read on `<Ready>` the list goes up when its stamp is newer than
   anything the node showed.
 
-Reader (`pte_seal.tcl:tacky_pte_list Apply`, then `tags.tcl:applyRemote`
+Reader (`seal.tcl:tacky_pte_list Apply`, then `tags.tcl:applyRemote`
 and `tags.tcl:Parse`):
 
 1. Sealed, by this account, stamped, signed by this device or another of ours the user verified (`-signer verified`;

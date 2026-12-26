@@ -54,6 +54,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0027.html"/>
         <xmpp:status>wontfix</xmpp:status>
+        <xmpp:version>1.4</xmpp:version>
         <xmpp:note>Current Jabber OpenPGP Usage</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -69,7 +70,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0045.html"/>
         <xmpp:status>complete</xmpp:status>
-        <xmpp:version>1.35.5</xmpp:version>
+        <xmpp:version>1.35.6</xmpp:version>
         <xmpp:note>Multi-User Chat</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -941,7 +942,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0425.html"/>
         <xmpp:status>complete</xmpp:status>
-        <xmpp:version>0.3.1</xmpp:version>
+        <xmpp:version>0.3.2</xmpp:version>
         <xmpp:note>Message Moderation</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
@@ -972,7 +973,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0434.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.6.0</xmpp:version>
         <xmpp:note>Trust Messages</xmpp:note>
       </xmpp:SupportedXep>
@@ -1052,7 +1053,7 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0450.html"/>
-        <xmpp:status>partial</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
         <xmpp:version>0.4.0</xmpp:version>
         <xmpp:note>Automatic Trust Management</xmpp:note>
       </xmpp:SupportedXep>
@@ -1069,7 +1070,7 @@
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0453.html"/>
         <xmpp:status>complete</xmpp:status>
-        <xmpp:version>0.1.2</xmpp:version>
+        <xmpp:version>0.1.3</xmpp:version>
         <xmpp:note>DOAP usage in XMPP</xmpp:note>
       </xmpp:SupportedXep>
     </implements>

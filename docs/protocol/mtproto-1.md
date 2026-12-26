@@ -3,7 +3,7 @@
 Status: Implemented (since 1.3.0, after 1.3.0-rc7). Replaces version 0 (mtproto-e2e-0.md),
 whose iqs, items, files, queues, errors and security stay exactly as they
 are: this version changes the addresses, the nudge and what the gateway
-says about a chat as an XMPP entity. Code: `tacky/xmpp/modules/mtproto.tcl`.
+says about a chat as an XMPP entity. Code: `tacky/xmpp/encryption/mtproto/mtproto.tcl`.
 
 Version 0 made a secret chat a resource of the contact, `<peer>@D/e2e-<C>`,
 and nudged from the contact's bare JID. Everything an XMPP server and an
@@ -15,7 +15,7 @@ this extension anywhere but in the device that owns the chat.
 
 The namespace names no Telegram layer: the layer is agreed end to end
 inside the chat (decryptedMessageActionNotifyLayer; a device announces
-144, takes 46 until the peer says, `tacky/xmpp/mtproto.tcl`), never by
+144, takes 46 until the peer says, `tacky/xmpp/encryption/mtproto/mtproto-protocol.tcl`), never by
 the gateway or by disco. Version 0's namespace was `mtproto-e2e/0`; this
 one is `https://ns.another.im/mtproto/1` (the user's ruling of
 2026-11-29), its iqs, items and files version 0's under the new name.
@@ -119,7 +119,7 @@ A clean switch, no transition period:
   speaks /1 (same resource, same owner), then come as usual.
 - libtacky does not carry version 0 chats over (since 1.3.0-rc9): each
   device deletes their state once (`mtproto_chat` and `mtproto_file` rows
-  keyed `<peer>@D/e2e-<C>`; modules/cleanup.tcl), and a row of that shape
+  keyed `<peer>@D/e2e-<C>`; store/cleanup.tcl), and a row of that shape
   is never loaded. Their messages stay, read-only. The gateway's iqs for
   such a chat (`<peer>+e2e-<C>@D`) are answered `<not-owner/>`, so the
   gateway ends it on Telegram; the user starts the chat again.
@@ -139,9 +139,9 @@ writing to it is refused with a text. Nothing else of the chat.
 ## Web apps
 
 Since libtacky 1.4.0, an addition to this version that changes none of the above. Code:
-`tacky/xmpp/modules/mtprotoapps.tcl` (`WebappList`, `WebappOpen`,
-`AppAnswer`, `WebappKeep`, `WebappSendData`, `Words`), `message.tcl`
-(`ParseQuick`, `WebappMarks`, `WebappToken`), `messagestore.tcl`
+`tacky/xmpp/networks/telegram/webapps.tcl` (`WebappList`, `WebappOpen`,
+`AppAnswer`, `WebappKeep`, `WebappSendData`, `Words`), `quickresponses.tcl`
+(`ParseQuick`), `webappmarks.tcl` (`WebappMarks`, `WebappToken`), `chatrows.tcl`
 (`peerAppRow`), `console.tcl` (`SECRET_ELEMENTS`).
 
 A bot on the gateway may offer web pages of its own (Telegram's Mini
@@ -218,10 +218,10 @@ names the buttons that open a page:
   data. It never answers it with an error.
 
 libtacky reads the marks into `app` and `app_ref` on a received message's
-`Message.actions` and `Message.responses` (`message.tcl:ParseQuick`), and
+`Message.actions` and `Message.responses` (`quickresponses.tcl:ParseQuick`), and
 shows them only on a message from a bot on a gateway the account is
 registered with that advertises this namespace (see "Who is asked"; judged
-when the row is read, `messagestore.tcl:WebappSender`, so marks stored
+when the row is read, `chatrows.tcl:WebappSender`, so marks stored
 before the gateway's features were known show once they are). Messages of
 ours never show them. As with the buttons themselves, a room's
 chat gets none.
@@ -321,7 +321,7 @@ D removed from the roster or no longer subscribed to is forgotten at once,
 in the store too. When the answer changes what a bot's rows show, libtacky
 tells those rows again as `message <Edited>` (the newest 200 with a mark),
 so a host redraws them without asking
-(`mtprotoapps.tcl:GatewayContact`, `WithGateway`, `OnRosterChanged`,
+(`webapps.tcl:GatewayContact`, `WithGateway`, `OnRosterChanged`,
 `Reserve`); neither fact needs the secret chats' component. Without this rule any contact could send buttons
 that open a page of its own in the client's mini-app frame, with the
 gateway's bridge and theme.
@@ -338,7 +338,7 @@ libtacky refuses `select_action` on an encrypted message too.
 
 ### Errors
 
-| Condition | When | libtacky's words (`mtprotoapps.tcl:Words`) |
+| Condition | When | libtacky's words (`webapps.tcl:Words`) |
 |---|---|---|
 | `<item-not-found/>` | a `ref` or `session` that is no longer valid (a stale button, a session that ended) | `gone: …`; the host closes the page |
 | `<not-acceptable/>`, `<bad-request/>` | a malformed request, data that is too long, a button that opens no page | `not acceptable: …` |

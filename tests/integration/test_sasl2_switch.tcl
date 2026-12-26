@@ -183,6 +183,58 @@ namespace eval ::test::sasl2_switch_int {
                 rename ::tacky::xmpp::session::sasl::Fallback.real ::tacky::xmpp::session::sasl::Fallback
             }
         } -result {websocket 1 1 1}
+
+    # XEP-0484 over RFC 7395: Prosody, and ejabberd where its WebSocket
+    # listener offers SASL2 (26.12 does not). Elsewhere it says so and
+    # looks at nothing.
+    test sasl2-int-fast-over-a-websocket \
+        {an account on the server's wss:// is given a FAST token and signs in with it next time, one bound to nothing (ejabberd; Prosody binds there too) being renewed at that; a token made for another device on TCP signs in on wss://, and one made on wss:// on TCP} \
+        {*}$common -constraints {withServer sasl2Rig} -body {
+            variable TEST
+            variable TIMEOUT
+            set url [expr {[info exists ::env(XMPP_WS_URL)] ? $::env(XMPP_WS_URL)
+                : "wss://127.0.0.1:$::env(XMPP_UPLOAD_PORT)/ws"}]
+            set again {{args} {
+                variable TEST
+                variable TIMEOUT
+                tacky account disable -acc $TEST
+                if {[llength $args]} { tacky account set -acc $TEST {*}$args }
+                tacky account enable -acc $TEST
+                wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
+                return [string match HT-* [dict get [link] sasl_mechanism]]
+            } ::test::sasl2_switch_int}
+            set linked {{} {
+                variable TEST
+                set v ::test::sasl2_switch_int::_uri
+                set $v ""
+                tacky account link_device -acc $TEST -command [list apply {{v r} { set $v [dict get $r uri] }} $v] \
+                    -onerror [list apply {{v e} { set $v "error: $e" }} $v]
+                wait_var $v 20000
+                return [set $v]
+            } ::test::sasl2_switch_int}
+            up
+            set madeOnTcp [apply $linked]
+            tacky account disable -acc $TEST
+            tacky account set -acc $TEST -websocket_url $url
+            tacky account enable -acc $TEST
+            wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
+            if {![dict get [link] fast]} {
+                puts "no FAST over this server's WebSocket: not looked at"
+                return {1 1 1 1}
+            }
+            set first [tacky account get -acc $TEST -field fast_token]
+            set unbound [expr {[tacky account get -acc $TEST -field fast_token_mechanism] eq "HT-SHA-256-NONE"}]
+            set r [list [apply $again]]
+            lappend r [expr {$first ne "" && ([tacky account get -acc $TEST -field fast_token] ne $first) == $unbound}]
+            set madeOnWs [apply $linked]
+            foreach {uri where} [list $madeOnTcp $url $madeOnWs ""] {
+                tacky account disable -acc $TEST
+                tacky account remove -acc $TEST
+                tacky account add_from_uri -uri $uri
+                lappend r [apply $again -websocket_url $where]
+            }
+            set r
+        } -result {1 1 1 1}
 }
 
 cleanupTests

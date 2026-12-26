@@ -308,11 +308,11 @@ test streamcaps-archive-walk-goes-past {an over-cap message in the archive comes
             set tr [list apply {{cmd op} {
                 lappend ::test::streamcaps::walkRows [llength [dict get [lindex $cmd end] messages]]
             }}]
-            mock_trace add ::tacky_message OnCatchup enter $tr
+            mock_trace add ::tacky_message_accountwalk OnCatchup enter $tr
             try {
                 lassign [comeBack] count pages
             } finally {
-                mock_trace remove ::tacky_message OnCatchup enter $tr
+                mock_trace remove ::tacky_message_accountwalk OnCatchup enter $tr
             }
             set rows $::test::streamcaps::walkRows
             # Let a loop show itself, as in the live case.

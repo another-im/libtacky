@@ -69,7 +69,7 @@ namespace eval ::test::s5b_int {
         tacky listen -tag s5b_int file <Update> {apply {{ev} { lappend ::_emitted [list file <Update> {*}$ev] }}}
         tacky listen -tag s5b_tap file <Update> ::test::s5b_int::tap
         set ::test::s5b_int::activations 0
-        mock_trace add ::tacky_jinglefile S5bActivate enter ::test::s5b_int::activated
+        mock_trace add ::tacky_jinglefile_socks5 S5bActivate enter ::test::s5b_int::activated
     }
 
     proc activated {args} { incr ::test::s5b_int::activations }
@@ -83,7 +83,7 @@ namespace eval ::test::s5b_int {
 
     proc cleanup {} {
         variable ROMEO
-        catch {mock_trace remove ::tacky_jinglefile S5bActivate enter ::test::s5b_int::activated}
+        catch {mock_trace remove ::tacky_jinglefile_socks5 S5bActivate enter ::test::s5b_int::activated}
         catch {[tacky client $ROMEO] jinglefile set_transports -transports {}}
         catch {tacky setting set -key file_transfer_p2p -value 1}
         catch {tacky unlisten s5b_int}

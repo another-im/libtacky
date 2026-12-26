@@ -619,7 +619,7 @@ tacky_test account-add-error-methoderror {with -command alone the error becomes 
 
 # -- remove takes the account's files with it -------------------------------
 #
-# The per-account store is <jid>.aps in the data directory (tacky/xmpp/client/client.tcl's
+# The per-account store is <jid>.aps in the data directory (tacky/xmpp/client/installation.tcl's
 # client). `remove` deleted <jid>.db, the upstream name no
 # store has had since, so the archive, the OMEMO keys and the roster
 # stayed on disk and came back when the JID was added again.

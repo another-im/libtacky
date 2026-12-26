@@ -1000,7 +1000,7 @@ test groupcall-omemo-enveloped-invite-with-the-fallback-body-is-read {a sealed i
 # An invite read under OMEMO 2 takes only an answer opened under OMEMO 2
 # (message.tcl ApplyCallVerdict, SealedRetractionOk): its message's id
 # stands beside the ciphertext, and an answer naming it reaches the invite
-# (CallInvitesByRef). A sealed answer the archive brings is read as it
+# (callanswers.tcl Named). A sealed answer the archive brings is read as it
 # opens (message.tcl Open, ParseCallAnswer).
 
 # Romeo's device on his :2 list, and juliet's on the ratchet's.
