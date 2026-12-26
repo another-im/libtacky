@@ -158,6 +158,16 @@ proc ::tacky::xmpp::chatmail::footer {text} {
     list [string range $t 0 [expr {$i - 1}]] [string range $t [expr {$i + 5}] end]
 }
 
+# A line of the text itself that begins with "-- " is no footer's: core puts
+# a zero width space after its first dash and takes it out again (simplify.rs
+# escape_message_footer_marks).
+proc ::tacky::xmpp::chatmail::EscapeFooter {text} {
+    string range [string map [list "\n-- " "\n-\u200b- "] "\n$text"] 1 end
+}
+proc ::tacky::xmpp::chatmail::UnescapeFooter {text} {
+    string range [string map [list "\n-\u200b-" "\n--"] "\n$text"] 1 end
+}
+
 # A leading block of "> " lines and the blank after it: {quote rest}.
 proc ::tacky::xmpp::chatmail::CutQuote {text} {
     set lines [split $text "\n"]
@@ -275,9 +285,12 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     } else {
         set text [dict get $o text]
         if {[dict get $o edit_of] ne ""} { set text "$EDIT_MARK$text" }
+        set text [EscapeFooter $text]
         if {[dict get $o quote] ne ""} { set text "[Quoted [dict get $o quote]]\n\n$text" }
         if {[llength [dict get $o delete_of]] && $text eq ""} { set text "Message deleted" }
-        set textPart [ContentEntity text/plain {format flowed delsp no} $text ""]
+        # As typed, and no format=flowed said of it (core's mimefactory.rs):
+        # a reader of that joins lines and takes spaces off.
+        set textPart [ContentEntity text/plain {} $text ""]
         set parts {}
         foreach f [dict get $o files] {
             set mt [dict getdef $f mime application/octet-stream]
@@ -626,7 +639,7 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
                     set t [string range $t 1 end]
                 }
             }
-            dict set out text [string trim $t "\n"]
+            dict set out text [UnescapeFooter [string trim $t "\n"]]
             set textDone 1
             continue
         }

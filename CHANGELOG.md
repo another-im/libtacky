@@ -71,6 +71,7 @@ Fixes
 - calls: where the server binds another JID than the account was added by, a call taken while the store is locked reaches the history, and the messages of that time are kept for the unlock
 - calls: in a group call on a slow server, two sides calling each other at once no longer warn of another device of yours in the room
 - deltachat: a part of a mail without headers of its own is shown whole; its first paragraph was taken for headers
+- deltachat: a message reaches Delta Chat with the line breaks, indents and lines of `-- ` it was typed with
 
 ## 1.5-rc3 — 2026-12-26
 

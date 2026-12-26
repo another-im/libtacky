@@ -439,6 +439,33 @@ test chatmail-mime-nesting-costs-no-more-than-the-part {
     list [dict get $r cut] [expr {$mib < 6 * $size / 1048576 ? "" : "$mib MiB"}]
 } -cleanup { unset -nocomplain m r } -result [list [expr {20 * 1048576 / 34 * 34}] {}]
 
+proc ::t::composed {text args} {
+    dict get [$::t::C compose [dict merge [dict create from {name B addr b@x.org} to a@x.org msgid m1@x.org text $text] $args]] message
+}
+test chatmail-text-arrives-as-typed {
+    spaces at a line's ends, quote signs, "From " and a line of "-- " come through whole, in a mail, a reply and a correction, ASCII or not
+} -body {
+    set t "line one \nline two\n  indented\n>not a quote\nFrom here\n-- \nafter the dashes\n-- x\nlast"
+    set out {}
+    foreach text [list $t "-- \n$t" "$t é" [string repeat "long words " 200]] {
+        foreach o {{} {in_reply_to m0@x.org quote "said\n\nbefore"} {edit_of m0@x.org}} {
+            set r [$::t::C read [::t::composed $text {*}$o]]
+            lappend out [expr {[dict get $r text] eq $text ? "" : [dict get $r text]}] [dict get $r quote]
+        }
+    }
+    lsort -unique $out
+} -result [list {} "said\n\nbefore"]
+
+test chatmail-text-is-written-and-read-as-core-does {
+    core 2.73's form: no format=flowed, a zero width space in a line of "-- "; core's older one, flowed, is read still, its signature cut
+} -body {
+    set m [encoding convertfrom utf-8 [::t::composed "a \n-- b"]]
+    set new [$::t::C read [encoding convertto utf-8 "Chat-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\na \r\n  b\r\n-\u200b- \r\nc\r\n\r\n-- \r\nsigned"]]
+    set old [$::t::C read "Chat-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8; format=flowed; delsp=no\r\n\r\na \r\nb\r\n >c\r\n\r\n-- \r\nsigned"]
+    list [string match *flowed* $m] [string match "*[binary encode base64 [encoding convertto utf-8 "a \n-\u200b- b"]]*" $m] \
+        [dict get $new text] [dict get $old text]
+} -result [list 0 1 "a \n  b\n-- \nc" "a b\n>c"]
+
 test chatmail-text-is-cut-not-halved {
     a text over the bound is cut to it, and no character is halved on the way
 } -body {
