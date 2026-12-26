@@ -1743,6 +1743,64 @@ test video-rtc-direct-start-sends-nothing-before-the-accept {juliet's video call
         } finally { set ::tacky_calls::DIRECT_START_MS $ms }
     } -result {1 proposed new 0 0}
 
+# Whether both sides say the call's media path is $up.
+proc vc_paths {sid up} {
+    expr {[dict get [vc_call c $sid] media_up] == $up && [dict get [vc_call c2 $sid] media_up] == $up}
+}
+
+test video-rtc-pictures-turned-on-while-the-path-is-broken {a voice call whose UDP is gone long enough for both sides to see it: the callee's camera, the caller's screen and the caller's camera turned on meanwhile are seen once the path is back} \
+    -constraints {nativeMedia webrtcMedia netem} {*}$vc_two_env -body {
+        set sid [vc_audio_call]
+        vc_wait {[vc_has $::test::vc::JBARE <ScreenWithCamera>] && [vc_has $::test::vc::RBARE <ScreenWithCamera>]}
+        exec tc qdisc add dev lo root netem loss 100%
+        try {
+            vc_wait {[vc_paths $sid 0]} 15000
+            c2.calls set_video -sid $sid -on 1
+            c.calls set_screen_share -sid $sid -enabled 1
+            vc_run 500
+            c.calls set_video -sid $sid -on 1
+            vc_run 1500
+        } finally { exec tc qdisc del dev lo root }
+        vc_wait {[vc_paths $sid 1]} 15000
+        vc_wait {[dict getdef [vc_row c] video_track ""] ne "" && [dict getdef [vc_row c2] video_track ""] ne ""
+            && [dict getdef [vc_row c2] peer_screen_track ""] ne ""} 15000
+        vc_run 3000
+        set out [list [vc_width_is [dict getdef [vc_row c] video_track ""] 640] \
+            [vc_width_is [dict getdef [vc_row c2] video_track ""] 640] \
+            [vc_width_is [dict getdef [vc_row c2] peer_screen_track ""] 1280]]
+        c.calls hangup -sid $sid
+        vc_settle
+        set out
+    } -result {640 640 1280}
+
+test video-rtc-a-screen-offered-as-the-path-breaks {the callee's path is broken before the caller's: the caller's screen waits there unanswered, the caller takes it back for its ICE restart, and offers it again on the path that is back} \
+    -constraints {nativeMedia webrtcMedia netem} {*}$vc_two_env -body {
+        set ms $::tacky_calls::HELD_PATH_MS
+        set ::tacky_calls::HELD_PATH_MS 60000
+        set sid [vc_audio_call]
+        vc_wait {[vc_has $::test::vc::JBARE <ScreenWithCamera>] && [vc_has $::test::vc::RBARE <ScreenWithCamera>]}
+        c2.calls.record set $sid media_up 0
+        exec tc qdisc add dev lo root netem loss 100%
+        try {
+            c.calls set_screen_share -sid $sid -enabled 1
+            vc_wait {[dict get [vc_call c2 $sid] held_add] ne ""} 5000
+            set out [list [expr {[dict get [vc_call c2 $sid] held_add] ne ""}]]
+            vc_wait {[dict get [vc_call c $sid] ice_restarts] > 0} 15000
+            vc_run 1500
+            lappend out [dict get [vc_call c $sid] share] [dict get [vc_call c $sid] reneg]
+        } finally {
+            exec tc qdisc del dev lo root
+            set ::tacky_calls::HELD_PATH_MS $ms
+        }
+        vc_wait {[vc_paths $sid 1]} 15000
+        vc_wait {[dict getdef [vc_row c2] peer_screen_track ""] ne ""} 15000
+        vc_run 3000
+        lappend out [vc_width_is [dict getdef [vc_row c2] peer_screen_track ""] 1280]
+        c.calls hangup -sid $sid
+        vc_settle
+        set out
+    } -result {1 1 {} 1280}
+
 test video-rtc-stats-of-a-live-call-both-ways {calls stats on each side of a live audio call: audio sent and heard, packets and bytes both ways, the selected pair's types, an error for a sid the account does not hold} \
     -constraints nativeMedia {*}$vc_env -body {
         set J $::test::vc::JBARE

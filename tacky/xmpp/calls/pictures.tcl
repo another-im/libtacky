@@ -170,9 +170,10 @@ tacky::type tacky_calls_pictures {
         # camera is turned as on a video there is, off since it was asked for.
         if {[$record get $sid vsend]} { return 0 }
         set why [$calls RenegBlocked $sid]
-        # The screen's own exchange under way, or an ICE restart: the camera
-        # right after it (RenegNext).
-        if {$why ne "" && ([$calls TwoVideoPeer $sid] && [$calls RenegBusy $sid]
+        # The screen's own exchange under way, an ICE restart, or a media path
+        # that is broken: the camera right after it (RenegNext).
+        if {$why eq "" && [$calls PathDown $sid]
+                || $why ne "" && ([$calls TwoVideoPeer $sid] && [$calls RenegBusy $sid]
                 || [$record get $sid restarting] && [$calls Established $sid])} {
             $record set $sid video_due [if {$source eq ""} {string cat camera} else {string cat $source}]
             return 1

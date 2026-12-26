@@ -77,7 +77,14 @@ initiator that took its change back meanwhile would accept what is dropped.
 An initiator that did not has no such content and answers `<bad-request/>`,
 which the responder ignores. The responder then answers the initiator's and
 sends its own again afterwards. A responder's content-add that meets an ICE
-restart is answered with the tie-break too. All of this is between
+restart is answered with the tie-break too.
+
+While the media path is broken no content is added: a new line of libwebrtc's
+never sends when its transport could not write as the line was made. A
+content-add that comes then is answered once the path is back, after 3 seconds
+at most, whatever the peer has said it takes. Who added one and starts or gets
+an ICE restart with it unanswered takes it back with a content-remove, follows
+the restart and sends it again on the path that is back. All of the rest is between
 two entities that have the feature; with any other nothing of libtacky's
 Jingle changed.
 

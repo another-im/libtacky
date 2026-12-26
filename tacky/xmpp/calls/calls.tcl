@@ -662,6 +662,9 @@ tacky::type tacky_calls {
     delegate method Established to renegotiation
     delegate method RenegBlocked to renegotiation
     delegate method RenegBusy to renegotiation
+    delegate method PathDown to renegotiation
+    delegate method YieldToRestart to renegotiation
+    delegate method KeepShare to renegotiation
     delegate method OurCreator to renegotiation
     delegate method TheirCreator to renegotiation
     delegate method NextSdpVersion to renegotiation
@@ -1375,7 +1378,9 @@ tacky::type tacky_calls {
     # emitted from the JMI handlers, not from here.
     method OnPcState {sid state} {
         if {![$record has $sid]} return
+        set down [$self PathDown $sid]
         $record set $sid media_up [expr {$state eq "connected"}]
+        if {$down && $state eq "connected"} { $self RenegSettled $sid }
         # ICE lost consent. The backend recovers or moves on to failed by
         # itself, so warn if it lasts (DISCONNECT_GRACE_MS) and leave the
         # call running. Any other state, or the call ending, takes the
@@ -1537,7 +1542,9 @@ tacky::type tacky_calls {
                 || ![$peerconnection can restartIce]} { return 0 }
         # A content-add waiting for its answer has the pc's offer: the
         # restart follows it (RenegNext), which RENEG_TIMEOUT_MS bounds.
-        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid]} {
+        # One the peer may hold for the path goes back now.
+        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid] && ![$self YieldToRestart $sid]} {
+            if {![$record has $sid]} { return 0 }
             $record set $sid restart_due 1
             return 1
         }
@@ -3151,7 +3158,10 @@ tacky::type tacky_calls {
         }
         # The pc has another offer on it: after that one (RenegNext). Ours
         # that lost to the peer's action goes back now.
-        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid] && ![$self YieldLost $sid]} {
+        # So does one the peer holds for the path.
+        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid] && ![$self YieldLost $sid]
+                && ![$self YieldToRestart $sid]} {
+            if {![$record has $sid]} return
             $record set $sid restart_held \
                 [calls_join_restarts [dict get $call restart_held] $restart]
             return
@@ -3209,6 +3219,8 @@ tacky::type tacky_calls {
         # Our offer keeps the line of a video that was left out, rejected or
         # removed, which the session's description no longer has.
         set sdp [calls_sdp_answer $sdp [$record get $sid local_sdp] {} [$self NextSdpVersion $sid]]
+        $self KeepShare $sid
+        if {![$record has $sid]} return
         if {[$peerconnection remote $sid answer $sdp] ne "ok"} return
         $self SendIceCredentials $sid
     }
@@ -3220,6 +3232,8 @@ tacky::type tacky_calls {
         set call [$record get $sid]
         set jingle [j jingle -ns $::tacky_jingle::NS_JINGLE {
             dict for {name cred} [dict get $call local_ice] {
+                # A line of ours the peer was not told of yet (KeepShare).
+                if {[dict size [dict get $call contents]] && ![dict exists $call contents $name]} continue
                 lassign $cred ufrag pwd
                 set creator initiator
                 if {[dict exists $call contents $name creator]} {
@@ -3388,6 +3402,8 @@ tacky::type tacky_calls {
 
     # How long an offer of ours waits for its answer (renegotiation.tcl).
     typevariable RENEG_TIMEOUT_MS 30000
+    # How long a content-add of the peer's waits for a broken path.
+    typevariable HELD_PATH_MS 3000
 
     # -- Two videos: a screen beside the camera (since 1.5.0, issue #101;
     #    docs/protocol/jingle-two-videos-0.md) -------------------------------
@@ -3414,7 +3430,8 @@ tacky::type tacky_calls {
     #                  -name or -id its frames are shown by
     #   offering     : a native backend was asked for an offer not here yet
     #   held_add     : the peer's content-add that came meanwhile, or while
-    #                  our pc was on the peer's change before it
+    #                  our pc was on the peer's change before it, or the media
+    #                  path broken (HoldForPath, any peer's)
     #   offer_due, video_due, removals, restart_due, restart_held : what
     #                  waits for the exchange under way (RenegNext)
     #

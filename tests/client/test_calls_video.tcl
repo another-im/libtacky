@@ -1943,11 +1943,67 @@ test video-native-camera-on-during-an-ice-restart {the camera turned on while an
                 j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew
             }]] ti1]
             v2_settle
+            lappend early [llength [vn_calls add-track]]
+            mockrtc::fire [vn_pc $sid] connectionState state connected
+            v2_settle
             lappend out $early [llength [vn_calls add-track]] [llength [v_events $sid <Renegotiated>]]
             c.calls hangup -sid $sid
         }
         set out
-    } -result {0 1 0 0 1 0 0 0 0 0 1 0}
+    } -result {{0 0} 1 0 {0 0} 1 0 {0 0} 0 0 {0 0} 1 0}
+
+test video-native-camera-on-while-the-path-is-broken {a camera or a screen turned on while the media path is broken is offered once the path is back, whatever the peer takes (a line added before that never sends in libwebrtc); off again meanwhile, nothing is offered; a call that ends so ends as ever} \
+    {*}$native_env -body {
+        v2_caps
+        set out {}
+        foreach {how verb presses back} {
+            two set_video 1 connected one set_video 1 connected two set_video {1 0} connected
+            two set_screen_share 1 connected two set_screen_share {1 0} connected two set_video 1 closed
+        } {
+            set sid [v2_call $how 0]
+            mockrtc::fire [vn_pc $sid] connectionState state disconnected
+            foreach on $presses {
+                c.calls $verb -sid $sid [expr {$verb eq "set_video" ? "-on" : "-enabled"}] $on
+            }
+            v2_settle
+            set row [list [llength [vn_calls add-track]]]
+            mockrtc::fire [vn_pc $sid] connectionState state $back
+            v2_settle
+            lappend row [llength [vn_calls add-track]] [llength [v_events $sid <Renegotiated>]]
+            lappend out $row
+            if {$back eq "connected"} { c.calls hangup -sid $sid }
+        }
+        lappend out [dict exists [calls_state] $sid]
+    } -result {{0 1 0} {0 1 0} {0 0 0} {0 1 0} {0 0 0} {0 0 0} 0}
+
+test video-native-peer-adds-while-the-path-is-broken {the peer's content-add while our media path is broken is answered once the path is back; taken back meanwhile, never; and where the path stays away, after HELD_PATH_MS} \
+    {*}$native_env -body {
+        v2_caps
+        set ms $::tacky_calls::HELD_PATH_MS
+        set out {}
+        try {
+            foreach {how then} {two connected one connected two removed two wait} {
+                set ::tacky_calls::HELD_PATH_MS [expr {$then eq "wait" ? 10 : 60000}]
+                set sid [v2_call $how 0]
+                mockrtc::fire [vn_pc $sid] connectionState state disconnected
+                c.conn feed [v_action $sid content-add [list [v_content responder v1]] ca1]
+                set row [list [llength [vn_calls set-remote-description]]]
+                switch -- $then {
+                    removed {
+                        c.conn feed [v_action $sid content-remove [list [j content -creator responder -name v1]] cr1]
+                        mockrtc::fire [vn_pc $sid] connectionState state connected
+                    }
+                    wait { after 60 {set ::v2_t 1}; vwait ::v2_t }
+                    default { mockrtc::fire [vn_pc $sid] connectionState state connected }
+                }
+                v2_settle
+                lappend row [llength [vn_calls set-remote-description]] [dict get [calls_state] $sid held_add]
+                lappend out $row
+                c.calls hangup -sid $sid
+            }
+        } finally { set ::tacky_calls::HELD_PATH_MS $ms }
+        set out
+    } -result {{0 1 {}} {0 1 {}} {0 0 {}} {0 1 {}}}
 
 test video-two-stopped-before-it-is-offered {the share ended while its offer is being made: the capture is let go at once and nothing of it reaches the peer} \
     {*}$native_env -body {
@@ -2201,13 +2257,40 @@ test video-two-a-tie-break-and-nothing-after {turned away with a tie-break and n
         }
     } -result {{2 3} 1 0 active}
 
-test video-two-an-ice-restart-waits {the path breaks while the screen is being added: the restart comes after the exchange and names all three contents} \
+test video-two-an-ice-restart-takes-our-add-back {the path breaks while the screen is being added, and the peer, whose path is broken too, does not answer: the add is taken back and the restart goes at once, naming the session's contents; the screen is offered again on the same track once the path is back} \
     {*}$native_env -body {
         v2_caps
         set sid [v2_call]
         v2_share $sid
         v2_mark
+        set t [v2_track $sid]
         mockrtc::fire [vn_pc $sid] connectionState state failed
+        set out [list [v_sent] [string map [list $t TRACK] [v2_media]]]
+        v2_mark
+        # The restart's offer has the screen's next line in it.
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [string map {abcd wxyz} [v2_offer [list 1 video sendrecv 9 2 "" inactive 0 3 $t sendonly 9]]]
+        c.conn feed [v_action $sid transport-info [list [j content -creator initiator -name 0 {
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew
+        }]] ti1]
+        v2_settle
+        lappend out [v_sent] [string map [list $t TRACK] [v2_media]]
+        v2_mark
+        mockrtc::fire [vn_pc $sid] connectionState state connected
+        v2_settle
+        lappend out [v2_media]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [v2_offer [list 1 video sendrecv 9 2 "" inactive 0 3 $t sendonly 9]]
+        lappend out [v_sent] [dict get [calls_state] $sid share_name]
+    } -result {{{content-remove 2}} {{republish-track TRACK} {set-remote-description answer} restart-ice {set-local-description offer}} {{transport-info {0 1}} {transport-info {0 1}}} {{republish-track TRACK} {set-remote-description answer}} {{set-local-description offer}} {{content-add 3}} 3}
+
+test video-two-an-ice-restart-waits {the path is up and silent while the screen is being added: the restart comes after the exchange and names all three contents} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_share $sid
+        v2_mark
+        c.calls RestartIce $sid
         set early [v2_media]
         v2_taken $sid
         v2_settle
@@ -2728,6 +2811,22 @@ test video-two-the-page-offers-into-a-stop-and-share {the peer stops its share a
         c.calls local_description -sid $sid -type offer -sdp [v2_offer {s1 "" inactive 0 s2 "" recvonly 9 4 screen sendonly 9}]
         lappend out [v_sent] [v_events $sid <ScreenShare>] [dict get [calls_state] $sid share_name]
     } -result {{{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a renegotiation is under way}}} {} <MediaRemote> {{audio 9 0} {video 0 s1} {video 9 s2}} {{content-accept s2} {content-add 4}} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 0 -mid s1} {<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s2}} 4}
+
+test video-two-the-page-offers-while-theirs-waits-for-the-path {the peer's content-add waits for our broken path as the page offers its screen: the page is told to offer again, its line answered rejected, and theirs is taken once the path is back} \
+    {*}$page_two_env -body {
+        set sid [v2_page_callee]
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.calls media_state -sid $sid -state disconnected
+        c.conn clear
+        set ::_emitted {}
+        v2_theirs $sid s1 initiator
+        set out [list [v_remote_sdp $sid offer]]
+        c.calls local_description -sid $sid -type offer -sdp [v2_offer {3 screen sendonly 9}]
+        lappend out [v_sent] [v_events $sid <Renegotiated>] [v_mlines [v_remote_sdp $sid answer]]
+        c.calls media_state -sid $sid -state connected
+        v2_settle
+        lappend out [v_mlines [v_remote_sdp $sid offer]] [v_events $sid <MediaRemoveScreen>]
+    } -result {{} {} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer's own change came first}}} {{audio 9 0} {video 0 3}} {{audio 9 0} {video 0 3} {video 9 s1}} {}}
 
 test video-host-offers-into-an-ice-restart {the app's offer that crosses the caller's ICE restart is no session-initiate: the app is told to offer again, its answer to the restart goes back, and its next offer is a content-add} \
     {*}[tacky_env -mock conn -capture-emit 1 -backend-client {

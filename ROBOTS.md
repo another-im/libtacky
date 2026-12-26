@@ -2526,7 +2526,9 @@ VideoSenders, CategoryField). It is off until the host says `twoVideos` in
 -media-sfu-caps (the capability of that name): a host that does not show
 the second picture must not announce it. `two` is the peer's word (its caps,
 or a disco#info per call), never a guess. ScreenStop is the only way out and takes the track
-off first. What finds the pc busy waits in RenegNext. libwebrtc's AddTrack
+off first. What finds the pc busy waits in RenegNext, and so does every new
+line while the media path is broken (PathDown): libwebrtc never sends on one
+made then, with no word about it. libwebrtc's AddTrack
 reuses a line that never sent, so a screen is added with AddTransceiver
 (video.cc AddOwnLine), and with two videos on a camera too, on a pc that has
 such a line (addTrack -own-line 1).

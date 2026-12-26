@@ -229,7 +229,11 @@ backend the call is `<Active>` again only once the peer's packets arrive,
 not when ICE merely says connected. If it connects with nothing arriving,
 the caller tries another restart. A call whose media has not come back 30
 seconds after the break fails: the peer gets a session-terminate, the
-media is closed, and the host hears `<Failed>`. Datachannel cannot restart
+media is closed, and the host hears `<Failed>`. On webrtc a camera or a
+screen turned on meanwhile is added when the path is back, unless it is
+turned off again first. A page or an app that holds the connection should
+do the same: a line Chromium's WebRTC is given while the connection state is
+`disconnected` or `failed` never sends, for as long as the line is there. Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
 
 ### Call statistics

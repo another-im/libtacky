@@ -133,6 +133,7 @@ tacky::type tacky_calls_renegotiation {
             $record set $sid held_add [lreplace $held 1 1 [calls_jingle_only $added $left]]
         } else {
             $record set $sid held_add ""
+            $record untimer $sid held
             $calls AckIq $add
         }
         return 1
@@ -164,6 +165,16 @@ tacky::type tacky_calls_renegotiation {
     # backend is still making.
     method RenegBusy {sid} {
         expr {[$record get $sid reneg] ne "" || [$record get $sid offering]}
+    }
+
+    # The media path that ran is broken (the pc is not `connected`). A line
+    # the pc takes now never sends: libwebrtc (M154) asks whether its transport
+    # may write only as it makes the line's channel, and does not tell it when
+    # an established transport may again (DtlsSrtpTransport::OnWritableState).
+    # So no content is added until the path is back (OnPcState), and a call
+    # whose path stays away ends with what waits (RestartTimedOut, MediaDead).
+    method PathDown {sid} {
+        expr {[$record get $sid answered_ts] ne "" && ![$record get $sid media_up]}
     }
 
     method OurCreator {sid} {
@@ -278,7 +289,17 @@ tacky::type tacky_calls_renegotiation {
             $self Renegotiated $sid -rejected 1 -reason [$self RenegBlocked $sid]
             return
         }
-        if {[set held [dict get $call held_add]] ne ""} {
+        set refused {}
+        set held [dict get $call held_add]
+        if {$held ne "" && ![$calls peerconnection can ownsPc]} {
+            # Theirs waits for the path (HoldForPath): ours after it.
+            if {[llength $added]} {
+                $record set $sid share_name ""
+                lappend dead {*}$added
+                set added {}
+                set refused [list -rejected 1 -reason "the peer's own change came first"]
+            }
+        } elseif {$held ne ""} {
             # The initiator's content-add came while this offer was made.
             $record set $sid held_add ""
             $self YieldNative $sid $sdp [concat $added $dead]
@@ -310,7 +331,7 @@ tacky::type tacky_calls_renegotiation {
         if {![llength $added]} {
             # Nothing for the peer to accept: a removal, or an offer that
             # changes nothing a content says.
-            $self AnswerOwnOffer $sid $sdp $dead
+            $self AnswerOwnOffer $sid $sdp $dead {*}$refused
             return
         }
         set jingle [::jinglesdp::from_sdp $sdp -creator [$self OurCreator $sid] \
@@ -481,7 +502,8 @@ tacky::type tacky_calls_renegotiation {
     }
 
     # The peer's content-add: an offer for the host, or rejected outright.
-    method HandlePeerContentAdd {stanza jingle sid from} {
+    # $late: it waited for the path as long as it may (HoldForPath).
+    method HandlePeerContentAdd {stanza jingle sid from {late 0}} {
         set contents {}
         set names {}
         foreach {name c} [jingle_contents $jingle] {
@@ -539,6 +561,11 @@ tacky::type tacky_calls_renegotiation {
             return
         }
         set why [$self RenegBlocked $sid]
+        if {$why eq "" && !$late && [$self PathDown $sid] && [$record get $sid held_add] eq ""} {
+            $record set $sid held_add [list $stanza $jingle $sid $from]
+            $self HoldForPath $sid
+            return
+        }
         # A content of a name the session has, or one that is no audio or
         # video RTP description, is nothing a call takes.
         if {$why eq ""} {
@@ -822,13 +849,56 @@ tacky::type tacky_calls_renegotiation {
         $record timer $sid next 0 [mymethod RenegNext $sid]
     }
 
+    # The peer's content-add waits for the path, HELD_PATH_MS at most: a peer
+    # whose own path broke later may wait for the answer with its ICE restart.
+    # Then it is taken as it is: its picture comes, ours on that line does not.
+    method HoldForPath {sid} {
+        if {[$record timed $sid held]} return
+        $record timer $sid held $::tacky_calls::HELD_PATH_MS [mymethod HeldLong $sid]
+    }
+
+    method HeldLong {sid} {
+        if {![$record has $sid] || [set held [$record get $sid held_add]] eq ""} return
+        $record set $sid held_add [list {*}[lrange $held 0 3] 1]
+        $self RenegNext $sid
+    }
+
+    # Our content-add the peer has not answered while the path broke: taken
+    # back, for the ICE restart to go first, and offered again once the path is
+    # up. 1 when the pc is free. The page and the app keep theirs.
+    method YieldToRestart {sid} {
+        set reneg [$record get $sid reneg]
+        if {![$calls peerconnection can ownsPc] || ![$self PathDown $sid]
+                || [$record get $sid offering] || $reneg eq "" || [dict get $reneg by] ne "us"} { return 0 }
+        $self YieldOwnAdd $sid
+        expr {[$record has $sid] && ![$self RenegBusy $sid]}
+    }
+
+    # Our screen on a line no offer that counts has yet: before an answer
+    # that lacks the line (an ICE restart's) it moves to one of the next.
+    method KeepShare {sid} {
+        set track [$record get $sid share_track]
+        if {![$calls peerconnection can ownsPc] || $track eq "" || [$record get $sid share_name] ne ""} return
+        if {[catch {$calls peerconnection media $sid republishTrack $track} err]} {
+            jlog warn "call $sid: the shared screen could not be offered again: $err"
+            $calls ScreenStop $sid
+            return
+        }
+        $record set $sid offer_due 1
+    }
+
     method RenegNext {sid} {
         if {![$record has $sid]} return
         if {[$self RenegBlocked $sid] ne ""} return
+        set down [$self PathDown $sid]
         if {[set held [$record get $sid held_add]] ne ""} {
-            $record set $sid held_add ""
-            $self HandlePeerContentAdd {*}$held
-            return
+            if {!$down || [lindex $held 4] eq "1"} {
+                $record untimer $sid held
+                $record set $sid held_add ""
+                $self HandlePeerContentAdd {*}$held
+                return
+            }
+            $self HoldForPath $sid
         }
         if {[dict size [set held [$record get $sid restart_held]]]} {
             $record set $sid restart_held {}
@@ -844,6 +914,14 @@ tacky::type tacky_calls_renegotiation {
             $record set $sid removals {}
             $self OfferRemoval $sid $names
             if {![$record has $sid] || [$self RenegBlocked $sid] ne ""} return
+        }
+        if {$down && [$calls peerconnection can ownsPc]} {
+            # No line of ours is added; one we took off may leave the pc.
+            if {[$record get $sid offer_due]
+                    && (![$record get $sid share] || [$record get $sid share_name] ne "")} {
+                $calls ScreenOffer $sid
+            }
+            return
         }
         if {[set source [$record get $sid video_due]] ne ""} {
             $record set $sid video_due ""

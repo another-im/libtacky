@@ -108,7 +108,7 @@ tacky::type tacky_calls_record {
         {offering         0      {calls peerconnection pictures} - "1 while the engine owes us an offer we asked for"}
         {offer_due        0      {calls renegotiation} -    "what waits for the exchange under way: an offer of ours"}
         {video_due        ""     {pictures renegotiation} - "the same: our picture turned on, camera or screen"}
-        {held_add         ""     renegotiation -    "the same: the initiator's content-add that crossed ours"}
+        {held_add         ""     renegotiation -    "the same: the peer's content-add; a fifth word 1 once it waited for the path long enough"}
         {removals         {}     renegotiation -    "the same: contents they took back"}
         {restart_due      0      {calls renegotiation} -    "the same: an ICE restart of ours"}
         {restart_held     {}     {calls renegotiation} -    "the same: one of theirs"}
@@ -154,6 +154,7 @@ tacky::type tacky_calls_record {
         {two "a leg waits to hear whether they take two videos"}
         {next "what waited for an exchange to end is taken up in the next turn"}
         {reneg "our content-add waits for its answer, or, lost to theirs, for their action"}
+        {held "their content-add waits for a broken path"}
         {unsaid "an opening waits for our own OMEMO list"}
         {keys* "a description waits to be sealed; each has a name of its own, two may wait at once"}
     }
