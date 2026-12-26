@@ -498,7 +498,9 @@ proc ::tacky::xmpp::session::handled {S n} {
 # returned, and an account removal or password change the user was
 # told had failed be carried out later). One the server has already
 # acknowledged is its to act on; its answer finds no handler. How many
-# were taken out. A message is taken out the same way (since 1.5.0), by the
+# were taken out, as {UNWRITTEN WRITTEN} (one number before 1.5.0): those no
+# stream was given, and those one was and the server has not acknowledged,
+# which may have arrived all the same. A message is taken out the same way (since 1.5.0), by the
 # host that will write it again another way: one queued in the clear in a
 # chat set to encryption meanwhile.
 proc ::tacky::xmpp::session::withdraw {S id {to ""}} {
@@ -983,17 +985,25 @@ proc ::tacky::xmpp::session::session::Write {S node op} {
 }
 
 # The request $id to $to (withdraw), off the pending queue and off stream
-# management's unacknowledged one; how many came off.
+# management's unacknowledged one; how many came off, {unwritten written}.
+# A replay waits in the pending queue too (sm.tcl top_op).
 proc ::tacky::xmpp::session::session::Withdraw {S id to} {
-    set n 0
+    set new 0
+    set written 0
     set keep {}
+    set top [sm::G $S top_op]
     foreach e [Get $S pending] {
-        if {[sm::IsRequest [lindex $e 0] $id $to]} { incr n; continue }
-        lappend keep $e
+        if {![sm::IsRequest [lindex $e 0] $id $to]} {
+            lappend keep $e
+        } elseif {[lindex $e 1] > $top} {
+            incr new
+        } else {
+            incr written
+        }
     }
-    if {$n} { Set $S pending $keep }
-    incr n [sm::Withdraw $S $id $to]
-    return $n
+    if {$new + $written} { Set $S pending $keep }
+    incr written [sm::Withdraw $S $id $to]
+    return [list $new $written]
 }
 
 # Send what the pending queue holds, oldest first, as far as stream

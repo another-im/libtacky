@@ -411,6 +411,64 @@ test offline-changes-encrypted-by-then \
         lappend out [::oc::sent $::oc::ROM]
     } -result {1 {- -<retract>}}
 
+foreach shown {1 0} {
+    test offline-changes-written-to-a-stream-that-died-then-encrypted-$shown \
+        "a line and a correction written in the clear to a stream that died before the server's ack, the chat put under OMEMO since: neither goes again before the archive was read, and then only what it does not show (it shows the line: $shown), sealed, under the same id" \
+        {*}$oc_env -body [string map [list @SHOWN@ $shown] {
+            ::oc::romeoKeys
+            ::oc::up
+            c omemo set_enabled -jid $::oc::ROM -value 0
+            ::oc::catchup
+            c message send -chat $::oc::ROM -body mine
+            update
+            ::oc::ack
+            c.conn clear
+            c message send -chat $::oc::ROM -body line
+            c message edit -chat $::oc::ROM -id [::oc::id mine] -body corrected
+            update
+            set went [::oc::wire $::oc::ROM]
+            set ids [::oc::ids $::oc::ROM]
+            c.conn went $ids
+            ::oc::down
+            c omemo set_enabled -jid $::oc::ROM -value 1
+            ::oc::settle
+            set out [list [::oc::sent $::oc::ROM]]
+            ::oc::up
+            lappend out [::oc::sent $::oc::ROM]
+            ::oc::catchup [if {@SHOWN@} { list [::oc::archived [lindex $went 0] 1] }]
+            ::oc::settle
+            lappend out [::oc::sent $::oc::ROM] [expr {[::oc::ids $::oc::ROM] eq [lrange $ids @SHOWN@ end]}] \
+                [lmap r [c message messagestore rows $::oc::ROM] { list [dict get $r body] [dict get $r encryption] }]
+        }] -result [if {$shown} {list {} {} - 1 {{line {}} {corrected omemo}}} else {list {} {} {- -} 1 {{corrected omemo} {line omemo}}}]
+}
+
+foreach {went back} {1 {first 👍} 0 {mine {}}} {
+    test offline-changes-refused-past-one-that-may-have-left-$went \
+        "a correction and a reaction, then, off line, newer ones, which are refused: the row goes back to the earlier ones where those were written to the stream that died ($went), else past both" \
+        {*}$oc_env -body [string map [list @WENT@ $went] {
+            ::oc::plain
+            if {!@WENT@} { ::oc::down }
+            c message edit -chat $::oc::BOB -id [::oc::id mine] -body first
+            c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F44D"
+            update
+            if {@WENT@} {
+                c.conn went [::oc::ids $::oc::BOB]
+                ::oc::down
+            }
+            c.conn clear
+            c message edit -chat $::oc::BOB -id [::oc::id first] -body second
+            c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F389"
+            update
+            foreach id [::oc::ids $::oc::BOB] {
+                c.conn feed [j message -type error -from $::oc::BOB -id $id {
+                    j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+            update
+            list [lindex [::oc::bodies $::oc::BOB] 0] [::oc::mySet $::oc::BOB]
+        }] -result $back
+}
+
 test offline-changes-of-a-message-taken-back-or-deleted \
     {a correction and a reaction of a message the user then deletes here do not leave; a retraction does, its row deleted or not} \
     {*}$oc_env -body {

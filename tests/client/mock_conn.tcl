@@ -224,9 +224,16 @@ tacky::type mock_conn {
     }
 
     # The requests the client gave up on (the real conn's `withdraw`), as
-    # {id to} in order; the mock has no queue to take them off.
+    # {id to} in order; the mock has no queue to take them off. None was
+    # written, but for the ids `went` names: to a stream that ended before
+    # the server's ack.
     variable withdrawn {}
-    method withdraw {id {to ""}} { lappend withdrawn [list $id $to]; return 1 }
+    variable wentIds {}
+    method went {ids} { set wentIds $ids }
+    method withdraw {id {to ""}} {
+        lappend withdrawn [list $id $to]
+        if {$id in $wentIds} {list 0 1} else {list 1 0}
+    }
     method get_withdrawn {} { return $withdrawn }
 
     method durable {args} { incr durables; lappend durableMarks $fed }

@@ -61,6 +61,8 @@
 #     the server reports), window (the resumption time the <enabled/> of
 #     the id held offered, in ms, "" when it named none), location (the
 #     endpoint its <enabled location/> named, "" for none: Where),
+#     top_op (the highest op written on any stream: one queued with none
+#     above it was written before, and waits to be replayed),
 #     struck {op 1 ..}
 #     (the ops of stanzas out unacknowledged when a stream error over a
 #     stanza ended a stream, StreamError)
@@ -106,7 +108,7 @@ proc ::tacky::xmpp::session::sm::Init {S} {
         enabled 0 received 0 outbound 0 newid "" max "" r_pending 0 ack_owed 0 \
         last_acked "" unrequested "" resume "" resume_sent 0 resume_refused 0 failed_h "" \
         asks {} reasked 0 \
-        pinging 0 pings {} ping_seq 0 answered {} struck {} last_op "" location "" newloc ""]
+        pinging 0 pings {} ping_seq 0 answered {} struck {} last_op "" top_op 0 location "" newloc ""]
 }
 
 # 32-bit arithmetic: whether `a` is at or ahead of `b`, and by how much.
@@ -335,6 +337,7 @@ proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
         return
     }
     P $S last_op $op
+    if {$op > [G $S top_op]} { P $S top_op $op }
     set u [G $S unrequested]
     if {$u eq ""} {
         P $S unrequested [list [liveness::Now] 1]

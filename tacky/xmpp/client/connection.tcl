@@ -867,9 +867,9 @@ tacky::type conn {
     # A request (an iq get or set, by its id and its `to`, "" for the
     # server) the host gave up on: off the session's queues, so it is not
     # written when the link returns nor replayed (session withdraw). How
-    # many came off; 0 before the first connect.
+    # many came off, {unwritten written}: the second may have arrived.
     method withdraw {id {to ""}} {
-        if {$Handle eq ""} { return 0 }
+        if {$Handle eq ""} { return {0 0} }
         return [tacky::xmpp::session::withdraw $Handle $id $to]
     }
 

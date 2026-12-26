@@ -1028,7 +1028,7 @@ test sm-r14-a-withdrawn-request-is-not-written {a request queued while no stream
     rig::connect
     set w [rig::wire]
     list $n [string match *id='q1'* $w] [string match *id='q2'* $w]
-} -result {{1 0 1} 0 1}
+} -result {{{1 0} {0 0} 1} 0 1}
 
 test sm-r15-a-withdrawn-message-is-not-written {a message queued in the clear while no stream was ready and withdrawn since (its chat was set to an encryption) is not written at the ready; one with the same id to somebody else is} -body {
     set S [rig::new]
@@ -1039,7 +1039,30 @@ test sm-r15-a-withdrawn-message-is-not-written {a message queued in the clear wh
     rig::connect
     set w [rig::wire]
     list $n [string match *first* $w] [string match *second* $w]
-} -result {1 0 1}
+} -result {{1 0} 0 1}
+
+test sm-r15-a-withdrawn-message-says-whether-it-was-written {a message no stream was given is answered apart from one written and not acknowledged, which may have arrived: while the stream is down, and when it waits for a fresh session's replay with one queued since} -body {
+    set out {}
+    foreach replay {0 1} {
+        set S [ready -autoreconnect 1 -backoff {100}]
+        foreach id {w1 w2 w3} { tacky::xmpp::session::send $S [j message -id $id -to you@example.test { j body -body $id }] }
+        rig::wire
+        drop
+        tacky::xmpp::session::send $S [j message -id q1 -to you@example.test { j body -body q1 }]
+        if {$replay} {
+            # The ready that found room for one of them alone.
+            rig::advance 100
+            set ::rig::Server(resume) failed
+            set ::rig::Server(failed_h) 0
+            tacky::xmpp::session::sm::P $S max_unacked 1
+            rig::open
+            rig::login
+        }
+        lappend out [rig::st pending] [tacky::xmpp::session::withdraw $S w3 you@example.test] \
+            [tacky::xmpp::session::withdraw $S q1 you@example.test] [tacky::xmpp::session::withdraw $S q9 you@example.test]
+    }
+    set out
+} -result {1 {0 1} {1 0} {0 0} 3 {0 1} {1 0} {0 0}}
 
 test sm-r14-a-withdrawn-request-is-not-replayed {a request out unacknowledged and then withdrawn is replayed neither by a resume nor by a fresh session, and the rest of the queue is} -body {
     set out {}
@@ -1062,7 +1085,7 @@ test sm-r14-a-withdrawn-request-is-not-replayed {a request out unacknowledged an
         lappend out [list $before $n $after [string match *id='q1'* $w] [string match *id='m1'* $w]]
     }
     set out
-} -result {{2 1 1 0 1} {2 1 1 0 1}}
+} -result {{2 {0 1} 1 0 1} {2 {0 1} 1 0 1}}
 
 test sm-r14-a-forged-answer-marks-nothing-answered {a `result` with a pending request's id from anyone but the entity asked does not mark the request answered: a fresh session still replays it (the audit of 2026-10-26 #23)} -body {
     set S [ready -autoreconnect 1 -backoff {100}]

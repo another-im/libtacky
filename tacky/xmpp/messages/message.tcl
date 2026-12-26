@@ -2516,7 +2516,10 @@ tacky::type tacky_message {
         $self RecallRows $jid
     }
     # The rows of $jid's chat that have not left and may not go as they were
-    # written, now that it is encrypted: again, as it is.
+    # written, now that it is encrypted: again, as it is. One written to a
+    # stream that ended before the server's ack may have arrived: it is not
+    # written in the clear again, and goes, under its id, once the archive
+    # has not shown it (RetryPending).
     method RecallRows {jid} {
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
@@ -2525,8 +2528,11 @@ tacky::type tacky_message {
                     || (![$sealing notOpenpgp $chatJid [dict get $msg encryption]]
                         && ([dict get $msg encryption] ne "" || ![$sealing encryptsNow $chatJid $oid]))} continue
             if {[$self IsWired $oid]} {
-                if {$Live || [catch {$client conn withdraw $oid $chatJid} n] || !$n} continue
+                if {$Live || [catch {$client conn withdraw $oid $chatJid} n]} continue
+                lassign $n unwritten written
+                if {!$unwritten && !$written} continue
                 $self ClearWired $oid
+                if {$written} continue
             } elseif {![NeverLeft $msg] && ![dict exists $Held $oid]} {
                 continue
             }

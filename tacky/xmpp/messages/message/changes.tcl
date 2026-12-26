@@ -532,17 +532,23 @@ tacky::type tacky_message_changes {
     }
 
     # The change $id taken back from the session while there is no
-    # stream: 1 when it waits again (or did), 0 when it may have left.
+    # stream: 1 when it waits again (or did) and never left; 0 when it may
+    # have, written to a stream that ended before the server's ack. That one
+    # waits again too, until the archive has said whether it went (Doubt).
     method Recall {id} {
         if {![dict exists $Wired $id]} { return 1 }
         if {[$message IsLive]
-                || [catch {$client conn withdraw $id [dict get $Wired $id to]} n] || !$n} { return 0 }
+                || [catch {$client conn withdraw $id [dict get $Wired $id to]} n]} { return 0 }
+        lassign $n unwritten written
+        if {!$unwritten && !$written} { return 0 }
         dict unset Wired $id
-        return 1
+        if {!$written} { return 1 }
+        if {[dict get $Kept $id kind] ne "react"} { dict set Doubt $id 1 }
+        return 0
     }
 
     # A chat encrypted from now on: what the session was given in the
-    # clear for it, and has not written, waits to be sealed.
+    # clear for it, and the server has not acknowledged, waits to be sealed.
     method recallClear {jid} {
         foreach {id w} $Wired {
             if {[dict get $w clear] && [SignalPeer [dict get $w to]] eq [SignalPeer $jid]} { $self Recall $id }
@@ -771,12 +777,15 @@ tacky::type tacky_message_changes {
         set old [$store ownReactions $chatJid $targetId $sender]
         # Whether the set its readers have of us went sealed (ReactionForm).
         set wasSealed [expr {[$store ownReactionSeal $chatJid $targetId $sender] ni {"" -}}]
-        # The set the peer has: one that has not left is replaced by this one.
+        # The set the peer has: one that has not left is replaced by this one,
+        # and so is one that may have, but a refusal goes back to that.
         set waiting [$self ReactionAt $chatJid $targetId]
-        if {$waiting ne "" && [$self Recall $waiting]} {
-            set old [dict get $Kept $waiting old]
-            set wasSealed [dict get $Kept $waiting sealed]
-            $self Drop $waiting
+        if {$waiting ne ""} {
+            if {[$self Recall $waiting]} {
+                set old [dict get $Kept $waiting old]
+                set wasSealed [dict get $Kept $waiting sealed]
+            }
+            if {![dict exists $Wired $waiting]} { $self Drop $waiting }
         }
         # Sealed by us until it goes in the clear (send), so that what the
         # server says in our name does not replace it.

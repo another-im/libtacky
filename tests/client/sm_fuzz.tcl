@@ -749,7 +749,7 @@ proc model::Withdraw {} {
     pump
     set n [tacky::xmpp::session::withdraw $S $id]
     dict unset iqOpen $id
-    if {$n} { dict set ::model::withdrawnAt $id 1 }
+    if {[::tcl::mathop::+ {*}$n]} { dict set ::model::withdrawnAt $id 1 }
     sim::say "host withdraws $id ($n taken off)"
 }
 
