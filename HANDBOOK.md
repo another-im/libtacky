@@ -1015,7 +1015,7 @@ Events:
 
     conn <AuthError> {acc: jid, code?: string, message?: string, relink?: bool, replaced?: bool}
     conn <Bound> {acc: jid, jid: string}
-    conn <ConnError> {acc: jid, message?: string}
+    conn <ConnError> {acc: jid, code?: string, message?: string}
     conn <Disconnected> {acc: jid, message?: string}
     conn <Features> {acc: jid, features?: string}
     conn <PowProgress> {acc: jid, difficulty: int, elapsed_ms: int, state: string, tries: int}

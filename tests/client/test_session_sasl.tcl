@@ -2598,6 +2598,26 @@ test pin-fallback-websocket-holds-the-pin-as-far-as-it-can {a TCP account pinned
     set r
 } -result {auth:SCRAM-SHA-256 {} response {} {} downgrade auth:PLAIN {} {} downgrade}
 
+test token-alone-on-the-websocket-fallback-is-retried {an account holding a FAST token alone that the resolver's host-meta fallback put on a WebSocket which cannot take it (no SASL2, or SASL2 without FAST): nothing is sent, the token is kept, and it is a transport failure with the condition token-unusable, retried; final without -autoreconnect, and on a token the server refuses there} -body {
+    set no "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism></authentication>"
+    set fast "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism><inline><fast xmlns='$NS_FAST'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication>"
+    set r {}
+    foreach {f auto} [list [mechs SCRAM-SHA-256 PLAIN] 1 $no 1 [mechs PLAIN] 0 $fast 1] {
+        arig::new -sasl2 auto -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE -autoreconnect $auto
+        framed_open
+        feats $f
+        set n [llength [out]]
+        if {$f eq $fast} { el "<failure xmlns='$NS_SASL2'><not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/></failure>" }
+        set ev [notable]
+        lappend r [list $n [lmap e $ev {
+            if {![string match *_error [dict get $e type]]} continue
+            list [dict get $e type] [dict getdef $e condition ""] [dict getdef $e relink ""]
+        }] \
+            [st state] [dict get [tacky::xmpp::session::Get $::arig::S config] -fast-token]]
+    }
+    set r
+} -result {{0 {{conn_error token-unusable {}}} waiting tok-0} {0 {{conn_error token-unusable {}}} waiting tok-0} {0 {{auth_error token-unusable 0}} disconnected tok-0} {1 {{auth_error not-authorized 1}} disconnected tok-0}}
+
 test pin-comes-before-an-unusable-token {an account holding a FAST token alone: where the offer is below its pin (no SASL2; under -sasl2 off, or on the fallback WebSocket, PLAIN where SCRAM was used) it ends with the condition downgrade, not with one that has a host ask for the password; at the pin it is token-unusable; nothing is sent} -body {
     set r {}
     foreach {which open mechs} {

@@ -1034,6 +1034,16 @@ test conn-auth-error-says-token-unusable {the session's token-unusable (a linked
         list [emitted <AuthError> -code] [c cget -fast-token]
     } -result {{TOKEN_UNUSABLE {}} only}
 
+test conn-conn-error-says-token-unusable {the same on the resolver's WebSocket fallback, which the session retries, is <ConnError> -code TOKEN_UNUSABLE; any other <ConnError> has no code} \
+    {*}$common \
+    -body {
+        c configure -autoreconnect 1 -fast-token only -fast-token-mechanism HT-SHA-256-NONE -password ""
+        c connect
+        mocksession::event [h] {type conn_error reason {cannot offer} condition token-unusable retry_in_ms 1000}
+        mocksession::event [h] {type conn_error reason {connection reset} condition "" retry_in_ms 1000}
+        lmap e $::_temitted { if {[lindex $e 1] ne "<ConnError>"} continue; lrange $e 2 end }
+    } -result {{-message {cannot offer} -code TOKEN_UNUSABLE} {-message {connection reset}}}
+
 test conn-auth-error-says-replaced {an auth error the session marks replaced (given up after streams that took this one's place) emits <AuthError> -replaced 1, any other -replaced 0 (RV26 H1)} \
     {*}$common \
     -body {

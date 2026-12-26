@@ -407,6 +407,21 @@ proc ::tacky::xmpp::session::sasl::Fail {S reason {condition ""} {relink ""}} {
     session::End $S auth $reason $condition $relink
 }
 
+# The account's FAST token, its only credential, cannot be used on this
+# stream; nothing was sent, so nothing was said against the token. On the
+# resolver's WebSocket fallback (Fallback) that is the road's fault, not the
+# account's: under -autoreconnect it ends as a transport failure, whose
+# backoff dials the XMPP ports first again. Anywhere else it is final. A
+# token the server refused never comes here (fast.tcl Rejected).
+proc ::tacky::xmpp::session::sasl::Unusable {S reason} {
+    if {[Fallback $S] && [Cfg $S -autoreconnect]} {
+        Put $S mech ""
+        session::End $S transport $reason token-unusable
+        return
+    }
+    Fail $S $reason token-unusable
+}
+
 # The server refused the authentication with CONDITION. RFC 6120 §6.5's
 # temporary-auth-failure (§6.5.12: "try again later"), aborted and
 # malformed-request say nothing against the credential: an auth backend's
@@ -1089,8 +1104,7 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
             Fail $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and signs in with RFC 6120 SASL (its modern sign-in protocol is off)" \
                 token-unusable
         } else {
-            Fail $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and the server offers none; nothing was sent" \
-                token-unusable
+            Unusable $S "authentication failed: this account holds a FAST token alone, which needs SASL2 (XEP-0388), and the server offers none; nothing was sent"
         }
         return
     }
@@ -1312,8 +1326,7 @@ proc ::tacky::xmpp::session::sasl::Start2 {S offer allowToken} {
             if {$held ne "" && !$allowToken} {
                 Fail $S "authentication failed: the FAST token for $held was refused and no password is held"
             } elseif {$held ne ""} {
-                Fail $S "authentication failed: the FAST token needs $held, which this stream cannot offer, and no password is held" \
-                    token-unusable
+                Unusable $S "authentication failed: the FAST token needs $held, which this stream cannot offer, and no password is held"
             } else {
                 Fail $S "authentication failed: no password and no FAST token"
             }

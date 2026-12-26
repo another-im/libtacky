@@ -334,7 +334,8 @@
 # It is an interruption like `waiting` for -oninterrupted's purposes.
 #
 # conn emits, besides <State>: conn <ConnError> -message (a failure being
-# retried), conn <Disconnected> -message (a final one), conn <AuthError>
+# retried; since 1.5.0 with -code TOKEN_UNUSABLE where only the WebSocket
+# fallback was reached and cannot take a linked device's token), conn <Disconnected> -message (a final one), conn <AuthError>
 # -message -relink (relink 1: the account's only credential, its FAST token,
 # was refused as dead and kept -- the device needs linking again; 0 for any
 # other refusal), conn <Features> -features (the server's post-auth feature
@@ -1453,8 +1454,14 @@ tacky::type conn {
                     set retryIn [dict get $ev retry_in_ms]
                 }
                 jlog warn "[$self Where]: $msg"
+                # The one failure of these a person can do something about:
+                # a linked device whose token the WebSocket fallback cannot
+                # take (sasl.tcl Unusable), retried in case the XMPP ports
+                # are back.
+                set code {}
+                if {[dict getdef $ev condition ""] eq "token-unusable"} { set code {-code TOKEN_UNUSABLE} }
                 if {$options(-emit) ne ""} {
-                    {*}$options(-emit) conn <ConnError> -message $msg
+                    {*}$options(-emit) conn <ConnError> -message $msg {*}$code
                 }
                 $self Interrupted $msg
             }

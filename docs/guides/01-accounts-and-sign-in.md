@@ -55,7 +55,10 @@ has `relink` set to 1; link the device again.
 The token of a link needs a server that offers SASL2. Where it offers none
 (ejabberd over WebSocket, for example), `conn <AuthError>` has the `code`
 `TOKEN_UNUSABLE` (since 1.5.0). The password is not wrong: ask for it and set
-it with `account set`, or connect another way.
+it with `account set`, or connect another way. Where only the network is in
+the way (the XMPP ports are blocked and the domain's WebSocket was tried
+instead), the same `code` comes with `conn <ConnError>`: the session goes on
+trying the ports, and the link works again once they are reachable.
 
 ### Going offline
 
