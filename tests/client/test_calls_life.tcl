@@ -319,7 +319,7 @@ foreach {name what script cells} {
             {-}
             {-}
             {-}
-            {failed {session-initiate rejected} failed finish:connectivity-error}
+            {failed {session-initiate rejected: service-unavailable} failed finish:connectivity-error}
             {-}
             {-}
         }

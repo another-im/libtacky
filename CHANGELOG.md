@@ -19,6 +19,8 @@ Fixes
 - omemo: a message in a chat switched to encryption no longer fails when reading an absent device list fails for a passing reason
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
+- calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)
+- calls: the `reason` of `<Failed>` for a refused offer names the error: `session-initiate rejected: bad-request`
 
 ## 1.5-rc3 — 2026-12-26
 

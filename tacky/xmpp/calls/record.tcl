@@ -116,6 +116,7 @@ tacky::type tacky_calls_record {
         {direct_try       0      {}     kept "which start of ours it is; one more each time one is given up"}
         {direct_acked     0      calls  -    "1 once the initiate of a direct start was acknowledged"}
         {direct_rang      {}     calls  -    "the full JIDs that rang for the <propose/> since"}
+        {direct_refused   {}     calls  kept "the full JIDs that refused one with an error"}
         {direct_proceed   ""     calls  -    "a <proceed/> that waits for that acknowledgement"}
         {answered_ts      ""     calls  -    "when media first ran, microseconds: what its length counts from"}
         {ended_ts         absent ending -    "when it ended, for a call the archive showed over"}

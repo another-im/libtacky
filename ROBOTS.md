@@ -2657,7 +2657,11 @@ a path that ends or moves such a call goes through `DropDirect`, which makes
 it a plain proposed call again, or ends in Finish, which retracts the propose
 instead of sending a finish. It goes unsealed, so it must not be a way to
 downgrade a call: `DirectForbidden` rules it out for a contact whose calls
-were sealed before or with a verified device.
+were sealed before or with a verified device. An error to the
+session-initiate (since 1.5) moves the call to the next such device, waits
+for one that rang or is asked by the `<propose/>` alone, and with none left
+(`DirectOthers`) fails it there and then; a device that ends the session with
+a session-terminate for a fault is still waited past, until the ring runs out.
 
 **Jingle has no place for an fmtp without names (2026-12-26, since 1.5, issue
 #133).** XEP-0167's schema requires `name` and `value` of a `<parameter/>`,

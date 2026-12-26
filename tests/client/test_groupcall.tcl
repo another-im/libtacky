@@ -1269,7 +1269,7 @@ test groupcall-refused-initiate-warns {a peer refusing our session is reported, 
             [lsearch -inline [gc_events] {<Warning>*}] \
             [dict get [c.groupcall status -jid $ROOM] joined]]
     } -result [list \
-        [list <PeerLeft> -jid $ROOM -nick bob -peer $BOB -sid SID -reason "session-initiate rejected"] \
+        [list <PeerLeft> -jid $ROOM -nick bob -peer $BOB -sid SID -reason "session-initiate rejected: item-not-found"] \
         [list <Warning> -jid $ROOM -reason "bob does not see you in the call; is another device of yours in this room as me?"] \
         1]
 

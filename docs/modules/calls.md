@@ -149,12 +149,14 @@ rings, and `<Active>`, `<Ended>` or `<Failed>` follow as ever. Only the media
 starts earlier, so the microphone (and the camera of a video call) opens
 while the call still rings; no sound or picture is sent before the contact
 accepts.
-A device that answers the `<propose/>` late gets the call, and a device that
-cannot take the session leaves it ringing for the others. Such a session is
-not OMEMO-verified (`encryption` is `none`), since nobody announced a device
-to seal for. So there is none with a contact whose calls were sealed before,
-or who has a device the user verified while the chat's OMEMO is on: that call
-rings out if nobody answers, and the log says why.
+A device that answers the `<propose/>` late gets the call. When a device
+refuses the session-initiate with an error, Tacky tries the contact's next
+device; when no other is ringing or left to try, the call ends at once with
+`<Failed>` and a `-reason` such as `session-initiate rejected: bad-request`.
+Such a session is not OMEMO-verified (`encryption` is `none`), since nobody
+announced a device to seal for. So there is none with a contact whose calls
+were sealed before, or who has a device the user verified while the chat's
+OMEMO is on: that call rings out if nobody answers, and the log says why.
 
 ### Frame encryption on the app's or the page's WebRTC
 

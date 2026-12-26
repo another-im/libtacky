@@ -116,7 +116,7 @@ test calls-initiate-refused-fails-the-call \
         string map [list $sid SID] [list [lrange $failed 0 2] \
             [dict get [lrange $failed 1 end] -reason] \
             [dict exists [calls_state] $sid]]
-    } -result {{<Failed> -sid SID} {session-initiate rejected} 0}
+    } -result {{<Failed> -sid SID} {session-initiate rejected: service-unavailable} 0}
 
 test calls-initiate-refused-frees-the-media \
     {the refused caller's peer connection is closed} \

@@ -80,7 +80,7 @@ test record-again-keeps-what-is-kept {a direct start given up: the call is as a 
                     || $name in {peer state direct_try}} continue
                 set name
             }]
-    } -result {peer@example.com 1 proposed 1 1 {audio_muted gateway had_video held peer_ringing sas_cert sas_cert_fp sas_nonce screen video_muted vsource} {}}
+    } -result {peer@example.com 1 proposed 1 1 {audio_muted direct_refused gateway had_video held peer_ringing sas_cert sas_cert_fp sas_nonce screen video_muted vsource} {}}
 
 test record-emptied-empties-what-goes-with-the-pc {the peer connection closed: these fields are as in a new call, and no other is touched} \
     {*}[tacky_env -mock conn -capture-emit 1 -backend-client {

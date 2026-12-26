@@ -1774,7 +1774,7 @@ tacky::type tacky_groupcall {
                 # call. The usual cause: another session of ours shares the
                 # nick and the room shows its presence, not ours -- which our
                 # own echo does not always reveal.
-                if {$reason eq "session-initiate rejected"} {
+                if {[string match "session-initiate rejected*" $reason]} {
                     set me [$client muc my_nick -jid $room]
                     $client emit groupcall <Warning> -jid $room \
                         -reason "$nick does not see you in the call; is another\

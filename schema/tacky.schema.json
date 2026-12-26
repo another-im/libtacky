@@ -5094,7 +5094,7 @@
           }
         },
         "Failed": {
-          "doc": "A call failed. Since 1.2.4 also when the media backend refuses the peer's session-accept (the call's first answer, before media connected): `reason` is `session-accept rejected: ` and the backend's words, and the peer gets a session-terminate `<failed-application/>` with the same text; before, that was a <Warning> and the call rang on.",
+          "doc": "A call failed. Since 1.2.4 also when the media backend refuses the peer's session-accept (the call's first answer, before media connected): `reason` is `session-accept rejected: ` and the backend's words, and the peer gets a session-terminate `<failed-application/>` with the same text; before, that was a <Warning> and the call rang on. `reason` is `session-initiate rejected: CONDITION` when the peer answers the offer with that stanza error (since 1.5 with the condition, and since then also, at once, for a call started without XEP-0353 that no other device of the contact may still take; before, that one rang on until <Ended>, `unanswered`).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

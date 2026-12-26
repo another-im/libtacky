@@ -1350,7 +1350,8 @@ tacky::type tacky_calls {
                 jlog inform "call $sid: an error to our session-initiate after its session-accept ignored"
                 return
             }
-            $self Finish $sid failed "session-initiate rejected" -event Failed -silent 1
+            set cond [dict get [::tacky::xmpp::stanza_error $stanza] condition]
+            $self Finish $sid failed "session-initiate rejected: $cond" -event Failed -silent 1
         }
     }
 
@@ -1950,8 +1951,12 @@ tacky::type tacky_calls {
     #   - a hangup, a <reject/>, a ring that ran out or our losing a
     #     tie-break: the direct session is ended, and the rest is as for any
     #     proposed call, the <retract/> stopping whatever rings.
-    #   - the device refusing the session-initiate with an error (it wants a
-    #     <proceed/> of its own first, say): the call waits on, as proposed.
+    #   - the device refusing the session-initiate with an error: the next
+    #     device that can be called this way is tried, one that rang or is
+    #     asked by the <propose/> alone is waited for (DirectOthers), as is
+    #     the same device when it only wants its <proceed/> first
+    #     (unexpected-request). With none of these nobody is left to answer,
+    #     and the call fails at once.
     #   - its session-terminate for a fault (it cannot take the call): the
     #     same, since a phone the push has yet to wake may (DirectRefused);
     #     for anything else, a decline, the call's end.
@@ -1986,8 +1991,9 @@ tacky::type tacky_calls {
     # whose caps have what a call needs (caps CALL_FEATURES) and DTLS-SRTP,
     # without which our description is nothing to it (caps callable), for a video
     # call one that takes video first, then the highest priority. "" when
-    # there is none, or when any device announces XEP-0353.
-    method DirectResource {bare video} {
+    # there is none, or when any device announces XEP-0353. Those in $refused
+    # said no to this call already.
+    method DirectResource {bare video {refused {}}} {
         if {[catch {$client presence resources -jid $bare} resources]} { return "" }
         set best ""
         set bestRank {}
@@ -1995,7 +2001,8 @@ tacky::type tacky_calls {
         dict for {res entry} $resources {
             set have [dict getdef $entry client features {}]
             if {$::tacky_jingle::NS_JMI in $have} { return "" }
-            if {$res eq "" || [llength [calls_lsubtract $needs $have]]} continue
+            if {$res eq "" || [llength [calls_lsubtract $needs $have]]
+                    || "[jid bare $bare]/$res" in $refused} continue
             set rank [list [expr {$video && "urn:xmpp:jingle:apps:rtp:video" in $have}] \
                 [dict getdef $entry priority 0]]
             if {$best eq "" || [lindex $rank 0] > [lindex $bestRank 0]
@@ -2061,7 +2068,8 @@ tacky::type tacky_calls {
         if {[dict get $call state] ne "proposed" || [dict get $call peer_ringing]} return
         # Their own call rings here: they know XEP-0353, announced or not.
         if {[llength [$self RingsFrom [dict get $call peer]]]} return
-        set to [$self DirectResource [dict get $call peer] [dict get $call video_local]]
+        set to [$self DirectResource [dict get $call peer] [dict get $call video_local] \
+            [dict get $call direct_refused]]
         if {$to eq ""} return
         set why [$self DirectForbidden [dict get $call peer]]
         if {$why ne ""} {
@@ -2132,9 +2140,41 @@ tacky::type tacky_calls {
             if {$proceed ne ""} { $self DirectProceeds $sid $proceed $from }
             return
         }
-        jlog inform "call $sid: $from refused the session started directly ([lindex [xsearch $stanza error * -gather tag] 0])"
+        set cond [dict get [::tacky::xmpp::stanza_error $stanza] condition]
+        jlog inform "call $sid: $from refused the session started directly ($cond)"
+        $record set $sid direct_refused [linsert [$record get $sid direct_refused] end $from]
+        # Our own word for no answer (iq.tcl) is no refusal either: the ring
+        # is as good as over by then.
+        if {$proceed eq "" && $cond ni {unexpected-request remote-server-timeout}
+                && ![$self DirectOthers $sid]} {
+            $self Finish $sid failed "session-initiate rejected: $cond" -event Failed -silent 1
+            return
+        }
         if {![$self DropDirect $sid ""]} return
-        if {$proceed ne ""} { $self HandleJmiProceed $proceed $sid $from }
+        if {$proceed ne ""} {
+            $self HandleJmiProceed $proceed $sid $from
+        } elseif {$cond ni {unexpected-request remote-server-timeout}} {
+            $self DirectStart $sid
+        }
+    }
+
+    # Whether another device of the contact's than those that refused the
+    # session may still take the call: one rang, or one online announces
+    # XEP-0353 and so has the <propose/>, can be started directly as well, or
+    # has not said its features yet (DirectStart then waits or starts).
+    method DirectOthers {sid} {
+        set call [$record get $sid]
+        if {[dict get $call peer_ringing]} { return 1 }
+        set bare [jid bare [dict get $call peer]]
+        set refused [dict get $call direct_refused]
+        if {[$self DirectUnknown $bare]
+                || [$self DirectResource $bare [dict get $call video_local] $refused] ne ""} { return 1 }
+        if {[catch {$client presence resources -jid $bare} resources]} { return 0 }
+        dict for {res entry} $resources {
+            if {$::tacky_jingle::NS_JMI in [dict getdef $entry client features {}]
+                    && "$bare/$res" ni $refused} { return 1 }
+        }
+        return 0
     }
 
     # A <proceed/> during a direct start: 1 when the call goes on from it as

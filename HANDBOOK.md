@@ -2762,7 +2762,7 @@ Events:
 - `<ConferenceInfo>`: The peer of a call announced itself a mixer or not (its session-initiate, session-accept or a session-info), or sent new conference information (XEP-0298); the whole merged state.
 - `<Encryption>`: A call's encryption was established.
 - `<Ended>`: A call ended. Since 1.2.21 also for a call this device never rang (no \<Incoming\> before it): one the archive shows came within the last ring and was taken by another device of ours (outcome other_device; since 1.3.0-rc2 one it declined, live or in the archive, has outcome declined, its history row reason other_device) or taken back by the caller (missed), read when the device was off the stream when it came; a host whose push rang for that sid stops ringing.
-- `<Failed>`: A call failed. Since 1.2.4 also when the media backend refuses the peer's session-accept (the call's first answer, before media connected): `reason` is `session-accept rejected: ` and the backend's words, and the peer gets a session-terminate `<failed-application/>` with the same text; before, that was a \<Warning\> and the call rang on.
+- `<Failed>`: A call failed. Since 1.2.4 also when the media backend refuses the peer's session-accept (the call's first answer, before media connected): `reason` is `session-accept rejected: ` and the backend's words, and the peer gets a session-terminate `<failed-application/>` with the same text; before, that was a \<Warning\> and the call rang on. `reason` is `session-initiate rejected: CONDITION` when the peer answers the offer with that stanza error (since 1.5 with the condition, and since then also, at once, for a call started without XEP-0353 that no other device of the contact may still take; before, that one rang on until \<Ended\>, `unanswered`).
 - `<Incoming>`: A call is ringing here. One call at a time: a propose while any call is up (a group call's legs included) never rings; it is rejected with `busy` and reaches the host as `<Ended>` with outcome `missed`. Since 1.3.0 also an XEP-0482 invite to a direct Jingle session (\<invite\>\<jingle sid/\>\</invite\>, its row a `call_invite` with `sid` and no room), arriving live in a 1:1 chat: `accept` answers it with XEP-0482's \<accept/\> (no \<proceed/\>) and takes the session-initiate with that sid from the JID the invite names (else its sender), `reject` with \<reject/\>, and the inviter's \<retract/\> ends it missed; one arriving while a call is up is stored and does not ring.
 - `<MediaAddScreen>`: Share a screen on an SFU publisher that is up (the remote media backend; since 1.3.0): ask the user for one (getDisplayMedia), add it as one more send-only video track whose msid track id is `screen` (the cid the call's server was told), then report the new offer with local_description. A MatrixRTC call's or a MUX voice channel's groupcall set_screen_share. Since 1.5.0 on a call's pc too, of a page that said `twoVideos` in -media-sfu-caps (calls set_screen_share beside the camera): one more sendonly transceiver (addTransceiver, never addTrack, which would take the line that brings the peer's screen), its section marked a=content:slides, or its msid track id `screen`, in the reported offer.
 - `<MediaAddVideo>`: Add the camera to an SFU publisher opened without video (the remote media backend; since 1.3.0): send-only, then report the new offer with local_description. The camera turned on mid-call in a MatrixRTC call joined without it: it is announced to the call's server, and on in \<State\>, once that offer carries it. A page that cannot (getUserMedia refused) reports media_failed for the sid instead, and the camera stays off with a groupcall \<Warning\>.
@@ -2945,12 +2945,14 @@ rings, and `<Active>`, `<Ended>` or `<Failed>` follow as ever. Only the media
 starts earlier, so the microphone (and the camera of a video call) opens
 while the call still rings; no sound or picture is sent before the contact
 accepts.
-A device that answers the `<propose/>` late gets the call, and a device that
-cannot take the session leaves it ringing for the others. Such a session is
-not OMEMO-verified (`encryption` is `none`), since nobody announced a device
-to seal for. So there is none with a contact whose calls were sealed before,
-or who has a device the user verified while the chat's OMEMO is on: that call
-rings out if nobody answers, and the log says why.
+A device that answers the `<propose/>` late gets the call. When a device
+refuses the session-initiate with an error, Tacky tries the contact's next
+device; when no other is ringing or left to try, the call ends at once with
+`<Failed>` and a `-reason` such as `session-initiate rejected: bad-request`.
+Such a session is not OMEMO-verified (`encryption` is `none`), since nobody
+announced a device to seal for. So there is none with a contact whose calls
+were sealed before, or who has a device the user verified while the chat's
+OMEMO is on: that call rings out if nobody answers, and the log says why.
 
 ### Frame encryption on the app's or the page's WebRTC
 

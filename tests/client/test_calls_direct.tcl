@@ -587,11 +587,11 @@ test calls-direct-start-proceed-crossing-a-refusal {refused for want of a procee
         list [d_sent] [d_state $sid]
     } -result {{{session-initiate peer@example.com/pc}} {proceeded peer@example.com/pc 0}}
 
-test calls-direct-start-refused-with-an-error-waits-on {the device refuses the session-initiate with an error: the call stays proposed and a later proceed is taken} \
+test calls-direct-start-refused-for-want-of-a-proceed-waits-on {the device refuses the session-initiate as one it never agreed to: it knows the propose, so the call stays proposed and its later proceed is taken} \
     {*}$direct_env -body {
         d_online $D_PC $D_CALLS
         set sid [d_direct]
-        d_ack service-unavailable
+        d_ack unexpected-request
         set waiting [d_state $sid]
         d_wait 60
         set quiet [d_sent]
@@ -599,6 +599,105 @@ test calls-direct-start-refused-with-an-error-waits-on {the device refuses the s
         d_offer $sid
         list $waiting $quiet [d_sent] [d_state $sid] [lsearch [d_events] <Failed>]
     } -result {{proposed peer@example.com 0} {} {{session-initiate peer@example.com/pc}} {proceeded peer@example.com/pc 0} -1}
+
+# The end the host is told: event, reason.
+proc d_end {} {
+    lmap e [calls_events] {
+        if {[lindex $e 0] ni {<Failed> <Ended>}} continue
+        list [lindex $e 0] [dict getdef [lrange $e 1 end] -reason ""]
+    }
+}
+
+test calls-direct-start-refused-ends-at-once {the only device refuses the session-initiate with an error (Psi's bad-request for an offer it cannot read), whichever: the call fails there and then with the condition as its reason, the peer connection closed, the propose retracted, one row; nothing more goes to the device and the ring is over} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS
+        d_online peer@example.com/text urn:xmpp:receipts
+        lmap cond {bad-request service-unavailable not-acceptable resource-constraint item-not-found} {
+            set sid [d_direct]
+            set ::_emitted {}
+            d_ack $cond
+            set out [list [d_end] [d_sent] [d_state $sid] [llength [mockrtc::calls close-peer]] [d_rows]]
+            d_wait 60
+            lassign $out end sent state closed rows
+            if {[d_sent] ne $sent} { error "more was sent: [d_sent]" }
+            list $end $sent $state [lindex $rows 0]
+        }
+    } -result [lmap cond {bad-request service-unavailable not-acceptable resource-constraint item-not-found} {
+        list [list [list <Failed> "session-initiate rejected: $cond"]] {{retract peer@example.com}} gone {failed out}
+    }]
+
+test calls-direct-start-refused-tries-the-next-device {the best device refuses and another can be called the same way: that one gets a session of its own at once; it refuses as well, and the call fails then} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS 5
+        d_online $D_PHONE $D_CALLS 1
+        set sid [d_direct]
+        d_ack bad-request
+        d_offer $sid
+        set second [list [d_sent] [d_state $sid] [d_end]]
+        set ::d_initiate [d_last_iq session-initiate]
+        c.conn clear
+        d_ack not-acceptable
+        list $second [d_sent] [d_state $sid] [d_end] [d_rows]
+    } -result {{{{session-initiate peer@example.com/phone}} {proposed peer@example.com/phone 1} {}} {{retract peer@example.com}} gone {{<Failed> {session-initiate rejected: not-acceptable}}} {{failed out}}}
+
+test calls-direct-start-refused-the-next-device-takes-it {the second device tried takes the call: one row, ended by the hangup} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS 5
+        d_online $D_PHONE $D_CALLS 1
+        set sid [d_direct]
+        d_ack bad-request
+        d_offer $sid
+        set ::d_initiate [d_last_iq session-initiate]
+        d_ack
+        d_accept $sid $D_PHONE
+        set taken [d_state $sid]
+        mockrtc::fire [dict get [calls_state] $sid pc] connectionState state connected
+        c.calls hangup -sid $sid
+        list $taken [d_end] [d_rows]
+    } -result {{proceeded peer@example.com/phone 2} {{<Ended> {}}} {{ended out}}}
+
+foreach {name what setup before} {
+    rings {rang for the propose} {} {c.conn feed [calls_jmi_in ringing $sid $D_PHONE]}
+    announces {announces XEP-0353 and came online since, so the propose reaches it} {}
+        {d_online $D_PHONE [list {*}$D_CALLS $D_JMI]}
+    unresolved {has not said its features yet} {} {d_unresolved $D_PHONE [list {*}$D_CALLS $D_JMI]}
+} {
+    test calls-direct-start-refused-waits-for-one-that-$name "the device refuses, but another $what: the call waits for it, and its proceed is taken" \
+        {*}$direct_env -body [string map [list @BEFORE@ $before] {
+            d_online $D_PC $D_CALLS
+            set sid [d_direct]
+            @BEFORE@
+            c.conn clear
+            d_ack bad-request
+            set waiting [list [d_sent] [d_state $sid] [d_end]]
+            c.conn feed [calls_jmi_in proceed $sid $D_PHONE]
+            list $waiting [d_state $sid]
+        }] -result {{{} {proposed peer@example.com 0} {}} {proceeded peer@example.com/phone 0}}
+}
+
+test calls-direct-start-error-after-the-accept {an error to the session-initiate after the device's session-accept, and errors to the candidates after that, end nothing} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS
+        set sid [d_direct]
+        d_accept $sid $D_PC
+        d_ack bad-request
+        mockrtc::fire [dict get [calls_state] $sid pc] iceCandidate \
+            candidate "candidate:1 1 UDP 2122317823 192.0.2.5 5000 typ host" mid audio
+        set ::d_initiate [d_last_iq transport-info]
+        d_ack item-not-found
+        list [d_end] [d_state $sid]
+    } -result {{} {proceeded peer@example.com/pc 2}}
+
+test calls-direct-start-error-to-a-candidate {before the accept, an error to a candidate alone is no refusal of the session} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS
+        set sid [d_direct 1]
+        mockrtc::fire [dict get [calls_state] $sid pc] iceCandidate \
+            candidate "candidate:1 1 UDP 2122317823 192.0.2.5 5000 typ host" mid audio
+        set ::d_initiate [d_last_iq transport-info]
+        d_ack item-not-found
+        list [expr {$::d_initiate ne ""}] [d_end] [d_state $sid]
+    } -result {1 {} {proposed peer@example.com/pc 1}}
 
 test calls-direct-start-late-reject {the phone turns the propose away after the direct start: declined everywhere, the PC's session ended} \
     {*}$direct_env -body {
