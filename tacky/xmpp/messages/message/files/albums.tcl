@@ -243,8 +243,10 @@ tacky::type tacky_message_albums {
 
     # An album in the clear, none of its files up yet, whose contact was asked
     # about once more and shows OMEMO now: it goes encrypted, in the form
-    # send_album gives one in such a chat.
+    # send_album gives one in such a chat. A room's is not turned: one that
+    # became private meanwhile fails it (next).
     method encrypted {chatJid row} {
+        if {[IsRoomChatJid $chatJid]} return
         if {[dict get $row encryption] ne "" || ![$message sealing encryptsNow $chatJid [dict get $row own_id]]} return
         foreach att [dict getdef $row attachments {}] { if {[dict getdef $att url ""] ne ""} return }
         if {[catch {$client omemo EnvelopeAlone $chatJid} alone] || !$alone} {
