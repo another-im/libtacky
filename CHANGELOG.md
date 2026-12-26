@@ -78,6 +78,11 @@ Fixes
 - calls: where the server binds another JID than the account was added by, a call taken while the store is locked reaches the history, and the messages of that time are kept for the unlock
 - calls: in a group call on a slow server, two sides calling each other at once no longer warn of another device of yours in the room
 - calls: a camera or a screen turned on in a voice call while its connection is lost is seen once it is back; it was never seen in that call, also after off and on. A page or an app that holds the connection itself has to wait with its offer until it is `connected` again
+- calls: camera and screen together: both ending their shares at the same moment no longer leaves a later screen of one of them unseen by the other
+- calls: camera and screen together: a screen stopped and shared again at once, or shared as the call finds a new path, is no longer refused for the rest of the call
+- calls: camera and screen together: a share taken back at the moment the other side starts one no longer leaves an empty screen in the call or keeps the other from being seen
+- calls: a camera turned on while the call finds a new path comes on after it, instead of being refused
+- calls: a camera pressed several times quickly in a voice call is on or off as the last press said, and the other side is told when it is off
 - calls: camera and screen together: a screen the other side starts and ends at once no longer takes the place of its camera's picture
 - calls: camera and screen together, on the page: a screen stopped and shared again before its first offer was reported is no longer turned away by the other side
 - calls: camera and screen together, on the page: a share offered at the moment the other side stops its screen and shares again is no longer ended; `<Renegotiated>` with `rejected` tells the page to offer it again
@@ -95,11 +100,6 @@ Fixes
 Changes since 1.5.0-rc2. Versions are named 1.5-rc3, 1.5, 1.5-1 from here on.
 
 Closed issues
-- calls: camera and screen together: both ending their shares at the same moment no longer leaves a later screen of one of them unseen by the other
-- calls: camera and screen together: a screen stopped and shared again at once, or shared as the call finds a new path, is no longer refused for the rest of the call
-- calls: camera and screen together: a share taken back at the moment the other side starts one no longer leaves an empty screen in the call or keeps the other from being seen
-- calls: a camera turned on while the call finds a new path comes on after it, instead of being refused
-- calls: a camera pressed several times quickly in a voice call is on or off as the last press said, and the other side is told when it is off
 - calls: a call with Psi 2.0 in an OMEMO chat connects (#135)
 - calls: ending a screen share with no camera to open ends the picture on the other side too (#139)
 - history: a device of yours older than 1.4 is named once, by `<DeviceOutdated>` (#81)

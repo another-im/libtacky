@@ -451,6 +451,12 @@ keep the call tier's device key ungated. Then:
 
 A store that was never split works as before.
 
+### From 1.4, and back
+
+1.5 opens a store of 1.4.6 as it is, and 1.4.6 opens it again afterwards: same
+device, same trust, what waited to be sent is sent.
+Take a copy of the store first all the same.
+
 ## Requests, replies, events
 
 A request is a module, a method, the arguments and an optional token:
