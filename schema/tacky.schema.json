@@ -7150,7 +7150,7 @@
         },
         "set_mute": {
           "kind": "request",
-          "doc": "Our microphone off or on in the call (since 1.3.0). In a Muji call every leg tells its participant with XEP-0167's <mute/> or <unmute/> for its audio (calls set_mute), a leg that comes up later starting muted; in a MatrixRTC call the call's server is told (LiveKit's mute of our microphone's track, which stays published), so the others' clients show us muted. A media backend that owns the microphone stops sending it; a host or page that owns its own track follows <State>'s `muted`. Nothing outside a call we are in.",
+          "doc": "Our microphone off or on in the call (since 1.3.0). In a Muji call every leg tells its participant with XEP-0167's <mute/> or <unmute/> for its audio (calls set_mute), a leg that comes up later starting muted; in a MatrixRTC call the call's server is told (LiveKit's mute of our microphone's track, which stays published), so the others' clients show us muted. A media backend that owns the microphone stops sending it; a host or page that owns its own track follows <State>'s `muted`. Nothing outside a call we are in; set while a voice channel's join is asked, the call begins so (since 1.5.0).",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -11627,7 +11627,7 @@
       },
       "events": {
         "Moved": {
-          "doc": "The component moved us out of the voice channel of our call (a moderator's move): groupcall <Left> for it, and, when `to` is a channel of the same room, a join of that channel follows (groupcall <Joined>, or <Warning> and <Left>).",
+          "doc": "The component moved us out of the voice channel of our call (a moderator's move): groupcall <Left> for it, and, when `to` is a channel of the same room, a join of that channel follows (groupcall <Joined>, or <Warning> and <Left>). Since 1.5.0 that call begins as the old one stood: microphone, deafening and camera that were off stay off (<State>), a shared screen ends.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -381,6 +381,9 @@ tacky::type tacky_matrixrtc {
     method Pending {} { return {} }
     method MuteHook {jid on} {}
     method MuteChanged {jid on} {}
+    # Join makes the session at once: nothing is set before one.
+    method AskedMute {jid on} {}
+    method AskedVideo {jid on} {}
 
     # The members who declined our ring, at the gateway; whether we are
     # deafened, and whose sound we turned off for ourselves, by their

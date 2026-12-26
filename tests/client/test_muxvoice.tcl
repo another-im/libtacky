@@ -771,6 +771,149 @@ test muxvoice-a-move-past-the-grace-after-the-sfu-removed-us-is-not-followed \
         }
     } -result {0 0 0}
 
+# What a call's media began with: the microphone's gain at its attach and
+# every one set after, whether the last <State> before the attach said it
+# muted, how the microphone and the camera were announced, whether a camera
+# was opened, and <State>'s mute, deafening and camera now.
+proc began_note {cmd op} {
+    if {[lindex $cmd 1] ne "AttachAudio" || [lindex $cmd 3] ne "audio"} return
+    lappend ::began [dict getdef [lindex [emitted <State>] end] -muted ""]
+}
+proc began_mark {} {
+    set ::began {}
+    set ::began_at [list [llength [mockmedia::log]] [llength [::vc::lk::calls session add_track]]]
+    trace add execution ::mockmedia::Op enter began_note
+}
+proc began {jid} {
+    trace remove execution ::mockmedia::Op enter began_note
+    lassign $::began_at m a
+    set gains {}
+    set cams 0
+    foreach e [lrange [mockmedia::log] $m end] {
+        switch -- [lindex $e 0] {
+            AttachAudio { if {[lindex $e 2] eq "audio"} { lappend gains [dict get [lrange $e 3 end] -input-volume] } }
+            SetAudioVolume { lappend gains [dict get [lrange $e 2 end] -volume] }
+            AttachVideoSender { incr cams }
+        }
+    }
+    set said [lmap o [lrange [::vc::lk::calls session add_track] $a end] {
+        set o [lrange $o 1 end]
+        list [dict get $o -cid] [dict getdef $o -muted 0]
+    }]
+    set st [lindex [c groupcall get -jid $jid] 0]
+    list [expr {[llength $gains] ? [::tcl::mathfunc::max {*}$gains] : "none"}] $::began $said $cams \
+        [dict get $st muted] [dict get $st voice self_deaf] [dict get $st camera]
+}
+proc move_to {from to} {
+    c.conn feed [j message -from $from -to user@test.example.com/res -type headline {
+        j moved -ns $::NS -to $to -by occ-mod
+    }]
+    pump
+}
+proc sfu_in {} {
+    ::vc::sfu [dict create type Joined sid PA-me identity $::ME ice_servers {} participants {}]
+    pump
+}
+proc last_state {} { lmap c [dict get [Payload [asked state]] children] { dict get $c tag } }
+
+test muxvoice-a-move-keeps-the-microphone-muted \
+    {moved while muted, the new call begins muted: the microphone attached at no gain, <State> saying it before, announced muted, <self-mute/> said; again when the SFU's removal came before the <moved/>, and through a second move before the first one's token came} \
+    {*}$vc_env -body {
+        set r {}
+        foreach way {plain removed twice} {
+            joined
+            c groupcall set_mute -jid $VC -enabled 1
+            pump
+            if {$way eq "removed"} { ::vc::sfu [dict create type Leave action DISCONNECT]; pump }
+            began_mark
+            if {$way eq "twice"} {
+                set on [dict get $::handlers join]
+                on join {apply {{iq p} { return hold }}}
+                move_to $VC $VC2
+                on join $on
+                move_to $VC2 $VC
+                sfu_in
+                lappend r [began $VC] [last_state]
+            } else {
+                move_to $VC $VC2
+                sfu_in
+                lappend r [began $VC2] [last_state]
+                c groupcall leave -jid $VC2
+                pump
+            }
+        }
+        set r
+    } -result [lrepeat 3 {0.0 1 {{audio 1}} 0 1 0 0} self-mute]
+
+test muxvoice-a-move-keeps-the-deafening \
+    {moved while deafened, the new call begins deafened and muted, nobody's sound subscribed, and the undeafen there puts the microphone back as it was before the deafen: on, or left muted} \
+    {*}$vc_env -body {
+        set r {}
+        foreach was {0 1} {
+            joined
+            if {$was} { c groupcall set_mute -jid $VC -enabled 1 }
+            c muxvoice set_deafen -jid $VC -enabled 1
+            pump
+            began_mark
+            move_to $VC $VC2
+            sfu_in
+            lappend r [began $VC2] [last_state]
+            c muxvoice set_deafen -jid $VC2 -enabled 0
+            pump
+            set st [lindex [c groupcall get -jid $VC2] 0]
+            lappend r [dict get $st muted] [dict get $st voice self_deaf] [last_state]
+            c groupcall leave -jid $VC2
+            pump
+        }
+        set r
+    } -result {{0.0 1 {{audio 1}} 0 1 1 0} {self-mute self-deaf} 0 0 {} {0.0 1 {{audio 1}} 0 1 1 0} {self-mute self-deaf} 1 0 self-mute}
+
+test muxvoice-a-move-opens-no-camera-that-was-off \
+    {a call entered with the camera, turned off, then moved: no camera is opened where the backend can add one later, and where it cannot the video goes muted; a camera that was on goes on} \
+    {*}$vc_env -body {
+        set r {}
+        foreach {adds on} {1 0 0 0 1 1} {
+            mockmedia::reset
+            mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate $adds]
+            ::tacky::media open mock
+            joined {} 1
+            if {!$on} { c groupcall set_video -jid $VC -on 0 }
+            pump
+            began_mark
+            move_to $VC $VC2
+            sfu_in
+            lappend r [began $VC2]
+            c groupcall leave -jid $VC2
+            pump
+        }
+        set r
+    } -match glob -result {{*.* 0 {{audio 0}} 0 0 0 0} {*.* 0 {{audio 0} {video 1}} 1 0 0 0} {*.* 0 {{audio 0} {video 0}} 1 0 0 1}}
+
+test muxvoice-what-is-turned-off-before-the-token-comes-starts-off \
+    {set_mute and set_video while the <join/> is unanswered, and set_mute just before the SFU's JoinResponse, count: the call begins so} \
+    {*}$vc_env -body {
+        set on [dict get $::handlers join]
+        on join {apply {{iq p} { return hold }}}
+        c groupcall join -jid $VC -video 1
+        pump
+        c groupcall set_mute -jid $VC -enabled 1
+        c groupcall set_video -jid $VC -on 0
+        began_mark
+        Reply [asked join] [{*}$on [asked join] ""]
+        pump
+        sfu_in
+        set r [list [began $VC]]
+        c groupcall leave -jid $VC
+        pump
+        on join $on
+        c groupcall join -jid $VC
+        pump
+        began_mark
+        c groupcall set_mute -jid $VC -enabled 1
+        sfu_in
+        lappend r [began $VC]
+    } -result {{0.0 1 {{audio 1} {video 1}} 1 1 0 0} {0.0 1 {{audio 1}} 0 1 0 0}}
+
 test muxvoice-an-invite-with-voice-is-a-call-row-naming-the-channel \
     {an XEP-0482 invite with <voice channel/> is a call_invite row with voice and room the channel, and joining from it goes to the channel's <join/>} \
     {*}$vc_env -body {

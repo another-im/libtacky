@@ -62,6 +62,8 @@
 #   LeavePending JID       leave with no session yet (a token still asked)
 #   MuteHook JID ON        before our mute changes (an error refuses it)
 #   MuteChanged JID ON     after it changed
+#   AskedMute JID ON       our mute, our camera, set with no session yet
+#   AskedVideo JID ON      (a token still asked): how the call is to begin
 #   GetKeys                the call JIDs the type knows beyond its sessions
 #   AskedKeys              those of a join under way that has no session yet
 #   StateExtra JID ST      the type's fields of a GroupcallState
@@ -988,6 +990,13 @@ tacky::type::macro livekit_engine {ns} {
         # The frame E2EE, the type's (JoinE2ee): 0 when the call cannot go
         # on (it has left already).
         if {![$self JoinE2ee $jid $e $me]} return
+        # A host or a page that owns the microphone and the camera opens
+        # them by <State>'s `muted` and `camera`: told before its pcs.
+        if {[dict exists $Dirty $jid]} {
+            tacky::clock after cancel [dict get $Dirty $jid]
+            $self FlushState $jid
+            if {![dict exists $Sess $jid]} return
+        }
         set s [dict get $Sess $jid]
         set sealed [expr {[dict get $s e2ee] ni {"" none}}]
         set pcs {}
@@ -1028,7 +1037,7 @@ tacky::type::macro livekit_engine {ns} {
         # calls.tcl attaches a 1:1 call's (AttachMedia, AttachVideoSender).
         set camera [dict get $Sess $jid camera]
         Publish [list $self MediaCatch $jid] $pub [dict get $s video] $camera \
-            [$self MicOpts] [$self CameraFor $jid] [$self CameraLayers]
+            [$self MicOpts [dict get $Sess $jid muted]] [$self CameraFor $jid] [$self CameraLayers]
         if {![$self E2eeOrFail bind $jid $pub audio -direction send]} return
         # A microphone muted while joining starts muted (SetMute).
         if {[dict get $Sess $jid muted]} { $self MicGain $jid $pub 0 }
@@ -1080,8 +1089,9 @@ tacky::type::macro livekit_engine {ns} {
     }
 
     # The microphone's and the speakers' attachAudio options: the host's
-    # preferred devices and gains, as calls.tcl's AttachMedia has them.
-    method MicOpts {} {
+    # preferred devices and gains, as calls.tcl's AttachMedia has them. MUTED:
+    # the microphone opens at no gain, where the gain is ours to set again.
+    method MicOpts {{muted 0}} {
         set backend [$client cget -owner]
         set opts {}
         foreach {opt kind} {-input capture -output playback} {
@@ -1091,6 +1101,9 @@ tacky::type::macro livekit_engine {ns} {
         }
         foreach {opt kind} {-input-volume capture -output-volume playback} {
             if {![catch {$backend audio get_volume -kind $kind} v]} { lappend opts $opt $v }
+        }
+        if {$muted && ![catch {::tacky::media capability audioVolume} can] && $can} {
+            dict set opts -input-volume 0.0
         }
         return $opts
     }
@@ -2379,8 +2392,8 @@ tacky::type::macro livekit_engine {ns} {
         array set opts {-jid "" -on 1}
         array set opts $args
         set jid [Bare $opts(-jid)]
-        if {![dict exists $Sess $jid]} return
         set on [expr {$opts(-on) ? 1 : 0}]
+        if {![dict exists $Sess $jid]} { $self AskedVideo $jid $on; return }
         set pc [$self Pc $jid pub]
         if {[dict get $Sess $jid adding] ne ""} {
             # The camera being added (AddCamera): what it comes up as.
@@ -2594,8 +2607,8 @@ tacky::type::macro livekit_engine {ns} {
         array set opts {-jid "" -enabled 1}
         array set opts $args
         set jid [Bare $opts(-jid)]
-        if {![dict exists $Sess $jid]} return
         set on [expr {$opts(-enabled) ? 1 : 0}]
+        if {![dict exists $Sess $jid]} { $self AskedMute $jid $on; return }
         if {[dict get $Sess $jid muted] == $on} return
         # The type may refuse (MuteHook raises) and hears of it (MuteChanged).
         $self MuteHook $jid $on

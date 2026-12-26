@@ -542,7 +542,8 @@ tacky::type tacky_muxvoice {
     # while in its call (a member who left is named on <PeerLeft>).
     variable Seen {}
     # channel JID -> our call before and while the SFU holds it: {state
-    # asking|joined video V ours O identity ID muted M deaf D hand H gen N}
+    # asking|joined video V camera C ours O identity ID muted M deaf D hand H
+    # gen N ?muted_before_deaf B?}
     variable Calls {}
     # The joins given up before their answer, gen -> {jid J pub P} (P our
     # public key in the <join/>), and the tokens such joins were given,
@@ -550,8 +551,9 @@ tacky::type tacky_muxvoice {
     # that nobody uses them (GiveBack).
     variable GivenUp {}
     variable Given {}
-    # channel JID -> {at MS video V}: our call there that the SFU ended
-    # (not our leave), for a <moved/> arriving after it (MOVED_GRACE_MS).
+    # channel JID -> {at MS stand S}: our call there that the SFU ended
+    # (not our leave), for a <moved/> arriving after it (MOVED_GRACE_MS);
+    # S what was on and off in it (Standing).
     variable Ended {}
     # channel JID -> {mode M room R}: the strongest frame encryption the
     # channel was seen with (pairwise; none is no pin), and its room, kept
@@ -1421,7 +1423,7 @@ tacky::type tacky_muxvoice {
     method LeaveDone {jid s reason} {
         if {$reason ne "left" && [dict exists $Calls $jid]} {
             dict set Ended $jid [dict create at [tacky::clock milliseconds] \
-                video [dict getdef [dict get $Calls $jid] video 0]]
+                stand [$self Standing $jid]]
         } else {
             dict unset Ended $jid
         }
@@ -1488,6 +1490,36 @@ tacky::type tacky_muxvoice {
         if {![dict exists $Calls $jid]} return
         dict set Calls $jid muted $on
         $self SendVoiceState $jid
+    }
+
+    # No session yet: how the call is to begin (OnJoinAnswer).
+    method AskedMute {jid on} {
+        if {[dict exists $Calls $jid]} { dict set Calls $jid muted $on }
+    }
+
+    method AskedVideo {jid on} {
+        if {![dict exists $Calls $jid]} return
+        dict set Calls $jid camera $on
+        if {$on} { dict set Calls $jid video 1 }
+    }
+
+    # What is on and off in our call in JID, in it or still asking, as
+    # Join's STAND takes it: the microphone, the sound (and the microphone
+    # as it was before the deafen), the camera. A shared screen is not in
+    # it: a call starts without one.
+    method Standing {jid} {
+        set c [dict get $Calls $jid]
+        set st [dict filter $c key video camera muted deaf muted_before_deaf]
+        if {[dict exists $Sess $jid]} {
+            set s [dict get $Sess $jid]
+            foreach k {video camera muted deaf} { dict set st $k [dict get $s $k] }
+            if {[dict get $s adding] ne ""} {
+                # The camera on its way into the call (AddCamera).
+                dict set st video 1
+                dict set st camera [dict get $s adding]
+            }
+        }
+        return $st
     }
 
     method ServerMuted {jid} {
@@ -1885,8 +1917,9 @@ tacky::type tacky_muxvoice {
     }
 
     # ALLOW 1: the user chose to join below the channel's pinned frame
-    # encryption (JoinVerb's -allow_downgrade).
-    method Join {jid video ours verb {allow 0}} {
+    # encryption (JoinVerb's -allow_downgrade). STAND: how a call we were
+    # moved out of stood (Standing), over VIDEO: this one begins so.
+    method Join {jid video ours verb {allow 0} {stand {}}} {
         if {[dict exists $Calls $jid] || [dict exists $Sess $jid]} return
         if {!$Native} { ::tacky::core::build::refuse "groupcall $verb" livekit }
         if {[set why [$client calls Blocked]] ne ""} { $self Refuse $verb $why }
@@ -1900,8 +1933,8 @@ tacky::type tacky_muxvoice {
                 $self LeaveVerb -jid $other
             }
         }
-        dict set Calls $jid [dict create state asking video $video ours $ours identity "" \
-            muted 0 deaf 0 hand 0 gen [incr Seq] verb $verb allow $allow]
+        dict set Calls $jid [dict merge [dict create state asking video $video camera $video ours $ours \
+            identity "" muted 0 deaf 0 hand 0 gen [incr Seq] verb $verb allow $allow] $stand]
         set known [dict getdef $Info $jid {}]
         # A `none` is asked again: an admin may have turned encryption on.
         if {$known ne "" && [dict get $known info e2ee] ne "none" && [tacky::clock milliseconds] - [dict get $known at] < $INFO_TTL_MS} {
@@ -2028,6 +2061,10 @@ tacky::type tacky_muxvoice {
         dict set Calls $jid identity $identity
         dict set Calls $jid state joined
         set video [dict get $c video]
+        set camera [dict get $c camera]
+        # The camera off, and a backend that can add it later: no camera is
+        # opened for the join.
+        if {!$camera && [$self AddsTracks]} { set video 0 }
         dict set Sess $jid [dict create jid $jid chat $jid room "" \
             state joining gen A video $video ours [dict get $c ours] \
             focus [dict create gen A livekit_service_url $url alias ""] jwt "" sfu "" \
@@ -2035,9 +2072,9 @@ tacky::type tacky_muxvoice {
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} key_last -1 sent_to {} held_keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} lost {} pub_busy 0 sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb [dict get $c verb] sid "" \
-            camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
+            camera $camera adding "" muted [dict get $c muted] got_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
-            screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} listen_off {} \
+            screen {} sharing {} screens {} lktracks {} track_src {} deaf [dict get $c deaf] audio_sids {} listen_off {} \
             watch {} watch_told {} screen_sids {} gated {} screen_last {}]
         $self Touch $jid
         if {[dict get $c ours]} {
@@ -2212,14 +2249,15 @@ tacky::type tacky_muxvoice {
         if {$from eq "" || [catch {jid norm $from} from] || [jid resource $from] ne ""} {
             return 1
         }
-        set video 0
-        if {[$self InCallOrAsking $from]} {
-            if {[dict exists $Sess $from]} { set video [dict get $Sess $from video] }
+        # What was off in it stays off in the next: a microphone muted, or
+        # muted by the deafen, is not opened to a channel others chose.
+        if {[dict exists $Calls $from]} {
+            set stand [$self Standing $from]
             dict unset Ended $from
             $self LeaveVerb -jid $from
         } elseif {[dict exists $Ended $from]
                 && [tacky::clock milliseconds] - [dict get $Ended $from at] <= [V MOVED_GRACE_MS]} {
-            set video [dict get $Ended $from video]
+            set stand [dict get $Ended $from stand]
             dict unset Ended $from
         } else {
             return 1
@@ -2231,7 +2269,7 @@ tacky::type tacky_muxvoice {
                 && [jid domain $to] eq [jid domain $from]
                 && [$self RoomOfChannel $to] eq [$self RoomOfChannel $from]} {
             $client emit muxvoice <Moved> -acc $acc -jid $from -to $to -by $by
-            if {[catch {$self Join $to $video 0 join} err]} {
+            if {[catch {$self Join $to [dict get $stand video] 0 join 0 $stand} err]} {
                 jlog inform "muxvoice: the move to $to not followed: $err"
             }
         } else {
