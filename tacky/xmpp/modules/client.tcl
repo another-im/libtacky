@@ -87,6 +87,8 @@ tacky::type tacky_client {
     # A walk from a stamp alone (a cursor with no archive id) starts this
     # far before it, as message.tcl's does from its anchor.
     typevariable CALL_WALK_MARGIN_US [expr {5 * 60 * 1000000}]
+    # A time no archived message has (CallWalkAhead).
+    typevariable CALL_WALK_NEVER 2100-01-01T00:00:00Z
 
     # `disco info` is the wire name; snit reserves `info` on every
     # instance, so the module's method is describe, as tacky/xmpp/client/client.tcl does for
@@ -1708,7 +1710,8 @@ tacky::type tacky_client {
     # the session is reachable at its bare JID only from this presence
     # on, and a call proposed to it before (XEP-0353, to the bare JID)
     # goes to the archive or the offline store and never rings
-    # (tests/integration/test_calls.tcl).
+    # (tests/integration/test_calls.tcl). The call tier, whose walk follows
+    # the presence, asks the archive ahead of it for nothing (CallWalkAhead).
     method InitialPresence {} {
         $self WritePresence [$presence ownStanza]
     }
@@ -1764,6 +1767,7 @@ tacky::type tacky_client {
             $iq defer {jabber:iq:roster urn:xmpp:carbons:2 urn:xmpp:mam:2 urn:xmpp:blocking}
             try {
                 $bus publish <Ready>
+                $self CallWalkAhead
                 $self InitialPresence
             } finally {
                 $iq release
@@ -3394,15 +3398,44 @@ tacky::type tacky_client {
         set CallRosterTold 0
         set CallWalking 0
         set CallWalkShort 0
-        set jid [jid bare $options(-jid)]
-        if {[catch {::tacky::callinbox::can_seal $cs $jid} ok] || !$ok} return
-        lassign [::tacky::callinbox::cursor $cs $jid] after ts
-        if {$after eq "" && $ts eq ""} return
+        set from [$self CallWalkFrom]
+        if {![llength $from]} return
+        lassign $from after ts
         set run [incr WalkRun]
         set WalkSealed 0
         set CallWalking 1
         $self emit message <CatchupStarted> -jid ""
         $self CallInboxWalkPage $run $after $ts 1
+    }
+
+    # Where this session's walk starts, {id stamp}, {} where there is none
+    # to be: the tier, the key or the cursor is missing.
+    method CallWalkFrom {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "call" || $cs eq ""} { return {} }
+        set jid [jid bare $options(-jid)]
+        if {[catch {::tacky::callinbox::can_seal $cs $jid} ok] || !$ok} { return {} }
+        set from [::tacky::callinbox::cursor $cs $jid]
+        if {[lindex $from 0] eq "" && [lindex $from 1] eq ""} { return {} }
+        return $from
+    }
+
+    # Ahead of the initial presence, where a walk is to follow it: a query
+    # of the archive nothing matches. Prosody keeps its offline store back
+    # from a session that has asked the archive (InitialPresence); without
+    # it the store came whole at every locked start, messages the open app
+    # had long filed among them, each told again. The walk itself stays
+    # behind the presence, so that what the server takes in before the
+    # presence is in the walk and what comes after it is live. No walk, no
+    # query: the offline store is then the only one to bring them.
+    method CallWalkAhead {} {
+        if {[catch {
+            if {[llength [$self CallWalkFrom]]} {
+                $mam query -max 1 -start $CALL_WALK_NEVER -command [list apply {{result} {}}]
+            }
+        } err]} {
+            jlog warn "call tier: the archive was not asked ahead of the presence: $err" -obj $self
+        }
     }
 
     method CallInboxWalkPage {run after ts page} {

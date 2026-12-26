@@ -1715,6 +1715,111 @@ test walk-nothing-without-a-cursor \
         list [walktest_query $c] [closetest_events message <CatchupStarted>] [walktest_cursor alice@example.com]
     } -result {{} {} {{} {}}}
 
+# Prosody at a fresh session of alice's call tier, as mod_mam and mod_offline
+# have it: what the client writes is taken in order. OFFLINE and what comes
+# before the presence is in the offline store, given whole at the presence
+# unless the session has asked the archive before it; AFTER is what the
+# archive holds past the cursor. LATE, one more message, comes to the server
+# ahead of the first archive query (0), of the presence (1), of the walk (2)
+# or of nothing any more (3); $refuse, the condition the walk is refused
+# with, or "". Messages are {archive-id stamp message}. Returns what was
+# asked and said, in order.
+proc prosody_session {offline after late when {refuse ""}} {
+    set c [t client alice@example.com]
+    $c conn clear
+    callstate_ready alice@example.com
+    set archive $after
+    set asked 0
+    set online 0
+    set seen {}
+    set live {{c m} {
+        lassign $m id stamp msg
+        set msg [dict replace $msg children [concat [dict get $msg children] [list \
+            [j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id $id] \
+            [j delay -ns urn:xmpp:delay -from example.com -stamp $stamp]]]]
+        $c conn feed $msg
+    }}
+    set comes {{} {
+        upvar 1 archive archive offline offline online online late late c c live live
+        lappend archive $late
+        if {$online} { apply $live $c $late } else { lappend offline $late }
+    }}
+    foreach st [$c conn get_written] {
+        if {[xsearch $st query -ns urn:xmpp:mam:2 -get node] ne ""} {
+            lassign [walktest_bounds $st] from start
+            set walk [expr {![string match 2100-* $start]}]
+            if {$walk ? $when == 2 : $when == 0} { apply $comes; set when - }
+            set asked 1
+            lappend seen [expr {$walk ? "walk" : "ahead"}]
+            if {!$walk} {
+                walktest_page $c $st {}
+            } elseif {$refuse ne ""} {
+                walktest_refuse $c $st $refuse
+            } else {
+                walktest_answer $c $st [concat {*}$archive]
+            }
+        } elseif {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq ""} {
+            if {$when in {0 1}} { apply $comes; set when - }
+            set online 1
+            lappend seen presence
+            if {!$asked} { foreach m $offline { apply $live $c $m } }
+        }
+    }
+    if {$when in {2 3}} { apply $comes }
+    return $seen
+}
+
+proc prosody_msg {id secs} {
+    list $id [clock format [expr {[clock seconds] + $secs}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1] \
+        [walktest_msg peer@example.com/phone alice@example.com m$id $id]
+}
+
+foreach {when where} {
+    0 "before the session asks anything"
+    1 "between the first query and the presence"
+    2 "between the presence and the walk"
+    3 "after the walk"
+} {
+    test walk-the-archive-is-asked-before-the-presence-$when \
+        "a call-tier session with a walk to make asks the archive once ahead of its presence, for nothing, and walks behind it: a server that gives its offline store at the presence to a session that has not asked (Prosody) does not tell again what the open app filed long ago, and each message that came since is told once, one that comes $where too" \
+        {*}$tiers_env -body [string map [list WHEN $when] {
+            closetest_open $K1 $K2
+            walktest_full_with_cursor
+            t storage close_main
+            closetest_capture
+            set seen [prosody_session [list [prosody_msg old -7200] [prosody_msg missed 5]] \
+                [list [prosody_msg missed 5]] [prosody_msg late 9] WHEN]
+            list $seen [lsort [lmap e [closetest_events notify <Sealed>] { dict get $e -server_id }]]
+        }] -result {{ahead presence walk} {late missed}}
+}
+
+test walk-no-walk-leaves-the-offline-store-to-bring-them \
+    {with no cursor the call tier asks the archive nothing, before its presence either, and what the server's offline store then brings is told} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set seen [prosody_session [list [prosody_msg missed -5]] {} [prosody_msg late 9] 1]
+        list $seen [lmap e [closetest_events notify <Sealed>] { dict get $e -server_id }]
+    } -result {presence {missed late}}
+
+test walk-refused-behind-a-withheld-offline-store-goes-on-at-the-next-session \
+    {the walk refused after the server kept its offline store back moves no cursor, what comes live is told all the same, and the next session's walk tells the rest, each once} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set missed [prosody_msg missed 5]
+        set late [prosody_msg late 9]
+        prosody_session [list $missed] [list $missed] $late 3 internal-server-error
+        set first [lmap e [closetest_events notify <Sealed>] { dict get $e -server_id }]
+        set cursor [lindex [walktest_cursor alice@example.com] 0]
+        set seen [prosody_session [list $missed] [list $missed $late] [prosody_msg next 12] 3]
+        list $first $cursor $seen [lmap e [closetest_events notify <Sealed>] { dict get $e -server_id }]
+    } -result {late a0 {ahead presence walk} {late missed next}}
+
 test walk-nothing-on-a-resumed-stream \
     {a resumed call-tier stream walks nothing: the server kept what it owed it} \
     {*}$tiers_env -body {
