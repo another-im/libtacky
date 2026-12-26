@@ -3364,6 +3364,7 @@ tacky::type tacky_chatmail {
         if {[dict getdef $j gid ""] ne ""} { lappend hdrs Secure-Join-Group [dict get $j gid] }
         $self SendStep $sender $hdrs $signerKey
         dict set j step auth-sent
+        dict unset j failed
         dict set j key [binary encode base64 $signerKey]
         $self Put join/$sender $j
         $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step request-with-auth -role joiner \
@@ -3642,7 +3643,8 @@ tacky::type tacky_chatmail {
             return ""
         }
         if {[dict get [$self Peer $addr] verified_key] ne "" || [$self Get contact/$addr] ne ""} { return approve }
-        if {[$self Awaited $addr]} { return wait }
+        # (After an answer by another key the user is asked.)
+        if {[$self Awaited $addr] && ![dict getdef [$self Get join/$addr] failed 0]} { return wait }
         return ""
     }
     # An exchange ended, well or not: the subscribes that waited for it.
@@ -3652,9 +3654,16 @@ tacky::type tacky_chatmail {
     #
     # Whether a key of ADDR is on its way: a SecureJoin with them is under
     # way, ours (join/<addr>) or theirs by an invite of ours they asked by.
+    # Whether our join with ADDR may still bring a key. An answer by another
+    # key (`failed`) ends none: anybody can send one, and the genuine one
+    # still counts; but no message waits for that longer than KEY_WAIT_S.
+    method JoinRuns {addr} {
+        set j [$self Get join/$addr]
+        expr {$j ne "" && (![dict getdef $j failed 0]
+            || [dict getdef $j at 0] + $::tacky::xmpp::client::chatmail::KEY_WAIT_S > [tacky::clock seconds])}
+    }
     method Awaited {addr} {
-        # A join that failed brings none.
-        if {[dict exists $St join/$addr] && ![dict getdef [$self Get join/$addr] failed 0]} { return 1 }
+        if {[$self JoinRuns $addr]} { return 1 }
         foreach k [dict keys $St invite/*] {
             foreach who [dict keys [dict getdef [$self Get $k] asked {}]] {
                 if {[lindex $who 0] eq $addr} { return 1 }
@@ -3704,7 +3713,7 @@ tacky::type tacky_chatmail {
         if {$row eq "" || [dict get $row fail_reason] ne "key"} { return "" }
         set st [$self Peer $addr]
         set j [$self Get join/$addr]
-        if {$j ne "" && ![dict getdef $j failed 0]} {
+        if {[$self JoinRuns $addr]} {
             set k [::tacky::xmpp::chatmail::autocrypt key $st]
             if {$k ne "" && [string toupper [Fpr [dict get $k key]]] eq [string toupper [dict get $j fpr]]} { return "" }
             return wait

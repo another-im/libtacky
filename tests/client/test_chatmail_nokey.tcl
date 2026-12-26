@@ -151,7 +151,7 @@ test nokey-with-the-module-off-nothing-is-written-either \
     } -result {1 {MESSAGE CARRIER_OFF} 0}
 
 test nokey-a-waiting-message-leaves-with-the-joins-key-alone \
-    {while the join with bob runs, another key turns up for his address (a header in the clear, which anybody on the way can write): the waiting message does not leave with it; when the join ends it leaves, encrypted to the key the code named; and where the join failed with that other key in hand the message fails, saying so} \
+    {while the join with bob runs, another key turns up for his address (a header in the clear, which anybody on the way can write): the waiting message does not leave with it; when the join ends it leaves, encrypted to the key the code named; and where the join failed and its time has run out, with that other key in hand, the message fails, saying so} \
     {*}$::nk::common -body {
         ::nk::joining
         c message send -chat [::nk::bob] -body "one"
@@ -169,11 +169,32 @@ test nokey-a-waiting-message-leaves-with-the-joins-key-alone \
         set planted [expr {[::tacky::xmpp::chatmail::autocrypt key [c chatmail Peer bob@example.org]] ne ""}]
         set held [list [lrange [lindex [::nk::rows] 0] 0 2] [::nk::wrote]]
         # The join fails: an answer signed by another key than the code's.
-        c chatmail Put join/bob@example.org [dict replace [c chatmail Get join/bob@example.org] failed 1]
+        c chatmail Put join/bob@example.org [dict replace [c chatmail Get join/bob@example.org] failed 1 \
+            at [expr {[clock seconds] - 172801}]]
         c chatmail Pump [::nk::bob]
         ::mf::pump
         set r [lindex [c message messagestore rows [::nk::bob]] 0]
         list $planted $held [dict get $r server_status] [string match "*did not finish*" [dict getdef $r fail_text ""]] [::nk::wrote]
     } -result {1 {{one pending key} {0 0}} failed 1 {0 0}}
+
+test nokey-a-wrong-answer-ends-no-join \
+    {while the join with bob runs, an answer in his name by another key: the host is told of the mismatch, the message written before it and one written after it go on waiting; bob's own answer ends the join, both leave for his key; and a join is failed no more once the code's key answered} \
+    {*}$::nk::common -body {
+        ::nk::joining
+        c message send -chat [::nk::bob] -body "one"
+        ::mf::pump
+        set other [::tacky::openpgp keygen Bob bob@example.org]
+        set ::_emitted {}
+        c chatmail InviterAnswered bob@example.org [c chatmail Get join/bob@example.org] [dict get $other fpr] [dict get $other public]
+        c message send -chat [::nk::bob] -body "two"
+        ::mf::pump
+        set out [list [lmap e [::mf::events chatmail <SecureJoin>] { dict get $e -reason }] \
+            [dict get [c chatmail contact -jid [::nk::bob]] joining] [lmap r [::nk::rows] { lrange $r 0 1 }]]
+        ::nk::joined
+        lappend out [lmap r [::nk::rows] { lindex $r 3 }] [lindex [::nk::wrote] 0]
+        c chatmail Put join/x@example.org [dict create fpr AA inv i auth a gid "" group "" addrs {} step requested at [clock seconds] failed 1]
+        c chatmail InviterAnswered x@example.org [c chatmail Get join/x@example.org] AA [dict get $other public]
+        lappend out [dict get [c chatmail contact -jid [::mf::contact c x@example.org]] joining]
+    } -result {key_mismatch failed {{one pending} {two pending}} {openpgp openpgp} 0 auth-sent}
 
 cleanupTests
