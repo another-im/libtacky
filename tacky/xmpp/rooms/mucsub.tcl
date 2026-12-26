@@ -46,6 +46,9 @@ if 0 {
     is the truth: after each connect's domain walk (search <Services>) the
     module asks every conference service of the domain for the account's
     subscriptions and replaces its rows on that service with the answer.
+    A room's moderator may subscribe anybody, unasked, so one it lists that
+    nothing else of the account speaks for is no room of ours yet: it comes
+    as an invitation (Unasked).
 
     A subscription follows our nick: joined under another nick than the
     subscription's, or after a nick change of ours in the room, the room
@@ -100,6 +103,12 @@ tacky::type tacky_mucsub {
     variable Unknown -array {}
     typevariable UNKNOWN_ASK_SECS 300
     typevariable UNKNOWN_HELD_MAX 100
+    # Rooms a service lists for us that nothing else of ours names (Wanted):
+    # room -> {nick N events {...} asked 0|1}, asked 1 once the user was
+    # (Judge). Before that a bookmark may still come, UNASKED_WAIT_MS long.
+    variable Unasked -array {}
+    variable UnaskedTimer ""
+    typevariable UNASKED_WAIT_MS 10000
 
     option -client -readonly yes
 
@@ -116,10 +125,13 @@ tacky::type tacky_mucsub {
         }
         # A subscription follows our nick in the room (FollowNick).
         $client bus subscribe $self muc:<NickChanged> [mymethod OnNickChanged]
+        # What may speak for a room listed for us.
+        foreach ev {bookmarks:<Changed> muc:<Joined>} { $client bus subscribe $self $ev [mymethod OnMaybeWanted] }
     }
 
     destructor {
         catch {$client bus unsubscribe $self}
+        if {$UnaskedTimer ne ""} { tacky::clock after cancel $UnaskedTimer }
     }
 
     # -- the store ----------------------------------------------------------
@@ -138,8 +150,10 @@ tacky::type tacky_mucsub {
     method Put {room nick events} {
         $self Load
         set Subs($room) [dict create nick $nick events $events]
-        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] mucsub $room $Subs($room)]]
+        unset -nocomplain Unasked($room)
+        [$client store] commit [list \
+            [::tacky::core::storage::op_module_put_text [$client account_id] mucsub $room $Subs($room)] \
+            [::tacky::core::storage::op_module_delete [$client account_id] mucsub no:$room]]
         $client emit mucsub <Changed> -jid $room
     }
 
@@ -358,6 +372,7 @@ tacky::type tacky_mucsub {
         if {$events eq ""} { set events $asked }
         $self Put $room $nick $events
         $client emit mucsub <Subscribed> -jid $room -nick $nick -events $events
+        $self ReadUnknown $room
         Answer $command ""
     }
 
@@ -447,11 +462,13 @@ tacky::type tacky_mucsub {
 
     # The rows on each answering service become its answer: a room it no
     # longer lists is unsubscribed (reason server), one it lists that we
-    # did not have (another device subscribed) is subscribed.
+    # did not have (another device subscribed) is subscribed, once something
+    # else of the account speaks for it (Wanted).
     method Replace {answers} {
         $self Load
         foreach {service rows} $answers {
             set listed {}
+            set refused {}
             foreach row $rows {
                 set room [dict get $row jid]
                 dict set listed $room 1
@@ -462,6 +479,13 @@ tacky::type tacky_mucsub {
                 if {$nick eq "" && $had ne ""} { set nick [dict get $had nick] }
                 if {$had ne "" && [dict get $had nick] eq $nick
                         && [dict get $had events] eq $events} continue
+                set wanted [expr {$had ne "" || [$self Wanted $room]}]
+                if {!$wanted || [info exists Unasked($room)]} {
+                    set asked [expr {[info exists Unasked($room)] && [dict get $Unasked($room) asked]}]
+                    set Unasked($room) [dict create nick $nick events $events asked $asked]
+                    if {$wanted} { $self Take $room } elseif {$asked} { lappend refused $room } else { $self JudgeSoon }
+                    continue
+                }
                 $self Put $room $nick $events
                 if {$had eq ""} {
                     $client emit mucsub <Subscribed> -jid $room -nick $nick -events $events
@@ -473,7 +497,94 @@ tacky::type tacky_mucsub {
                     $self Gone $room server
                 }
             }
-            if {[$client has message]} { $client message DropUnlisted $service [dict keys $listed] }
+            foreach room [array names Unasked] {
+                if {![dict exists $listed $room] && [string equal -nocase [jid domain $room] $service]} {
+                    $self Unheld $room
+                    unset Unasked($room)
+                }
+            }
+            if {[$client has message]} { $client message DropUnlisted $service [dict keys [dict remove $listed {*}$refused]] }
+        }
+    }
+
+    # Whether anything but a service's list says that $room is a room of
+    # ours: we are in it, joining or subscribing to it, or have it bookmarked;
+    # its lines are here; it is a MUX service's, whose subscriptions come of
+    # our membership, or of a gateway we are registered with. And whoever
+    # lets strangers in has them all.
+    method Wanted {room} {
+        if {![$client has message] || [info exists Subscribing($room)]
+                || [$client message strangers door messages_from_strangers]
+                || [$client message IsKnownRoom $room] || [$client message messagestore roomSpoke $room?join]
+                || [$client ask of keepsNick $room] || [$self IsKnownMux $room]
+                || [$client ask of mayBeOurs $room]} { return 1 }
+        expr {![catch {$client roster transportUser $room} gateway] && $gateway}
+    }
+
+    method OnMaybeWanted {args} {
+        foreach room [array names Unasked] {
+            if {![catch {$self Wanted $room} yes] && $yes} { $self Take $room }
+        }
+    }
+
+    method JudgeSoon {} {
+        if {$UnaskedTimer eq ""} { set UnaskedTimer [tacky::clock after $UNASKED_WAIT_MS [mymethod Judge]] }
+    }
+
+    # Nothing has spoken for them: the user is asked, as by an invitation of
+    # the room's, once. Another device of ours may have subscribed with no
+    # word of it anywhere, so none is ended, nor passed over in silence.
+    method Judge {} {
+        set UnaskedTimer ""
+        $self OnMaybeWanted
+        foreach room [array names Unasked] {
+            if {[dict get $Unasked($room) asked]} continue
+            dict set Unasked($room) asked 1
+            $self Unheld $room
+            if {[$client has message]} { $client message unlisted drop [jid domain $room] [$self ListedOn [jid domain $room]] }
+            if {[$client muc RequestPending $room]
+                    || [[$client store] module_get_text [$client account_id] mucsub no:$room] ne ""} continue
+            jlog inform "mucsub: we are subscribed to $room and nothing here says that we asked to be: told as an invitation"
+            set invite [j message -from $room -to [$client bare] -id [new_wire_id] {
+                j x -ns http://jabber.org/protocol/muc#user { j invite }
+            }]
+            $client muc OnInvite $invite [lindex [xsearch $invite x] 0] 1
+        }
+    }
+
+    # The rooms of $service whose archived events may still be wanted.
+    method ListedOn {service} {
+        lmap room [concat [array names Subs] [lmap r [array names Unasked] {
+            if {[dict get $Unasked($r) asked]} continue
+            set r
+        }]] {
+            if {[jid domain $room] ne $service} continue
+            set room
+        }
+    }
+
+    method Take {room} {
+        set row $Unasked($room)
+        $self Put $room [dict get $row nick] [dict get $row events]
+        $client emit mucsub <Subscribed> -jid $room -nick [dict get $row nick] -events [dict get $row events]
+        $self ReadUnknown $room
+    }
+
+    # What was held of the room is let go of.
+    method Unheld {room} {
+        if {![info exists Unknown($room)]} return
+        set n [llength [dict get $Unknown($room) held]]
+        unset Unknown($room)
+        if {$n} { $client message HeldOver $n 1 }
+    }
+
+    # muc/invites.tcl: the user turned the room's invitation down.
+    method Declined {room} {
+        if {[$self subscribed -jid $room]} return
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text [$client account_id] mucsub no:$room 1]]
+        if {[info exists Unasked($room)]} {
+            $client iq request -type set -to $room -payload [j unsubscribe -ns $NS] \
+                -command [mymethod OnGoneUnsubscribed $room]
         }
     }
 
@@ -627,6 +738,14 @@ tacky::type tacky_mucsub {
                     jlog debug "mucsub: event from '$from' before its subscribe result: dropped"
                     return 1
                 }
+            } elseif {$room ne "" && [info exists Unasked($room)]} {
+                if {$unsubscribed} {
+                    $self Unheld $room
+                    unset Unasked($room)
+                } elseif {![dict get $Unasked($room) asked]} {
+                    $self HoldUnknown $room $stanza
+                }
+                return 1
             } elseif {$room ne "" && !$unsubscribed && [$self OnUnknown $room $stanza]} {
                 return 1
             } else {
@@ -663,13 +782,26 @@ tacky::type tacky_mucsub {
         set service [jid domain $room]
         if {[jid username $room] eq ""
                 || (![$self IsOurService $service] && ![$self IsKnownMux $room])} { return 0 }
-        if {![info exists Unknown($room)]} {
-            set Unknown($room) [dict create at 0 asking 0 held {} over 0]
+        if {[info exists Unknown($room)] && ![dict get $Unknown($room) asking]
+                && [tacky::clock seconds] - [dict get $Unknown($room) at] < $UNKNOWN_ASK_SECS} { return 0 }
+        if {![info exists Unknown($room)]} { set Unknown($room) $NothingHeld }
+        if {![dict get $Unknown($room) asking]} {
+            jlog inform "mucsub: an event from $room, which our subscriptions do not list; asking $service"
+            dict set Unknown($room) asking 1
+            dict set Unknown($room) at [tacky::clock seconds]
+            $client iq request -type get -to $service -payload [j subscriptions -ns $NS] \
+                -command [mymethod OnUnknownListed $room $service]
         }
+        $self HoldUnknown $room $stanza
+        return 1
+    }
+
+    typevariable NothingHeld {at 0 asking 0 held {} over 0}
+
+    method HoldUnknown {room stanza} {
+        if {![info exists Unknown($room)]} { set Unknown($room) $NothingHeld }
         set u $Unknown($room)
         set held 0
-        if {![dict get $u asking]
-                && [tacky::clock seconds] - [dict get $u at] < $UNKNOWN_ASK_SECS} { return 0 }
         if {[llength [dict get $u held]] < $UNKNOWN_HELD_MAX} {
             dict lappend u held $stanza
             set held 1
@@ -677,21 +809,13 @@ tacky::type tacky_mucsub {
             # Past the cap the event is lost: said once when it starts, and
             # counted for the service's answer.
             if {![dict getdef $u over 0]} {
-                jlog warn "mucsub: $UNKNOWN_HELD_MAX events of $room held while $service is asked; later ones are dropped"
+                jlog warn "mucsub: $UNKNOWN_HELD_MAX events of $room held while [jid domain $room] is asked; later ones are dropped"
             }
             dict set u over [expr {[dict getdef $u over 0] + 1}]
-        }
-        if {![dict get $u asking]} {
-            jlog inform "mucsub: an event from $room, which our subscriptions do not list; asking $service"
-            dict set u asking 1
-            dict set u at [tacky::clock seconds]
-            $client iq request -type get -to $service -payload [j subscriptions -ns $NS] \
-                -command [mymethod OnUnknownListed $room $service]
         }
         set Unknown($room) $u
         # (It raises when the store fails, and the event comes again.)
         if {$held} { $client message HeldCopy }
-        return 1
     }
 
     # message.tcl HoldUnlisted: our archive has an event of $room, which our
@@ -703,7 +827,7 @@ tacky::type tacky_mucsub {
         set service [jid domain $room]
         if {![$self IsOurService $service] && ![$self IsKnownMux $room]
                 && ![$client ask of mayBeOurs $room]} { return 0 }
-        set u [if {[info exists Unknown($room)]} {set Unknown($room)} else {dict create at 0 asking 0 held {} over 0}]
+        set u [if {[info exists Unknown($room)]} {set Unknown($room)} else {string cat $NothingHeld}]
         set now [tacky::clock seconds]
         if {![dict get $u asking] && $now - [dict get $u at] >= $UNKNOWN_ASK_SECS} {
             # One question a service: its answer lists every room.
@@ -762,14 +886,27 @@ tacky::type tacky_mucsub {
             $client message HeldOver [llength $held] 0
             return -options $opts $err
         }
+        if {[info exists Unasked($room)] && ![dict get $Unasked($room) asked]} {
+            # Not known yet whether we asked for it (Judge).
+            dict set Unknown($room) held $held
+            return
+        }
         if {![$self subscribed -jid $room]} {
             $client message HeldOver [llength $held] 1
-            jlog warn "mucsub: $service does not list $room among our subscriptions;\
+            jlog warn "mucsub: $service does not list $room among our subscriptions, or it is not of our asking;\
                 [llength $held] event(s) of it dropped"
             return
         }
-        unset Unknown($room)
         if {$over} { $client message HeldOver 0 0 }
+        dict set Unknown($room) held $held
+        $self ReadUnknown $room
+    }
+
+    # What was held of a room that is ours after all.
+    method ReadUnknown {room} {
+        if {![info exists Unknown($room)]} return
+        set held [dict get $Unknown($room) held]
+        unset Unknown($room)
         foreach st $held {
             if {[catch {$client message ReadHeld [mymethod OnMessage $st]} err]} {
                 jlog warn "mucsub: a held event of $room: $err"

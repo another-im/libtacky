@@ -10877,7 +10877,7 @@
       }
     },
     "mucsub": {
-      "doc": "ejabberd's MUC/Sub (urn:xmpp:mucsub:0, https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/): a user subscribes to a room and is sent its messages without joining it (no presence), so the room's messages reach the user's own archive and push, which is what always-on groups need on ejabberd. The subscriptions are kept in the account's store and reconciled with the server's list after each connect's domain walk; a room's events are believed only from a room in that list, and its messages are filed as the room's as if joined.",
+      "doc": "ejabberd's MUC/Sub (urn:xmpp:mucsub:0, https://docs.ejabberd.im/developer/xmpp-clients-bots/extensions/muc-sub/): a user subscribes to a room and is sent its messages without joining it (no presence), so the room's messages reach the user's own archive and push, which is what always-on groups need on ejabberd. The subscriptions are kept in the account's store and reconciled with the server's list after each connect's domain walk; a room's events are believed only from a room in that list, and its messages are filed as the room's as if joined. A room's moderator can subscribe anybody: since 1.5.0 a room the server lists that nothing else of the account names (no bookmark, not joined, no line of it here, no gateway's or MUX service's room) comes as an invitation instead, `muc <Invite>` with `request` 1 and a row to answer with `muc accept_invite` or `muc decline_invite`, unless messages_from_strangers is on.",
       "scope": "account",
       "tcl": ["tacky/xmpp/rooms/mucsub.tcl"],
       "methods": {

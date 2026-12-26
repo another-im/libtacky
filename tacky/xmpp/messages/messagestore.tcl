@@ -231,7 +231,7 @@ tacky::type tacky_messagestore {
         }
         inviterows {
             inviteAt setInvite setInviteState invitesToRoom invitesById newestInvite
-            pendingInvite onlyDeclinedInvites pendingRoomInvites roomInvites inviteRows redactInvite
+            pendingInvite onlyDeclinedInvites roomSpoke pendingRoomInvites roomInvites inviteRows redactInvite
             selfInviteChats onlySelfInvites onlyRoomChatRows selfChallengeChats
             plainChatsOfRooms selfInviteRowsOf
         }

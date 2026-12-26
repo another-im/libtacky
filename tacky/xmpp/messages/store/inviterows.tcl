@@ -95,6 +95,13 @@ tacky::type tacky_messagestore_inviterows {
         return 0
     }
 
+    # Whether the room chat $chatJid holds a line of the room, no invitation
+    # to it and no notice.
+    method roomSpoke {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND invite_room='' AND notice='' LIMIT 1}
+    }
+
     # Whether everything $chatJid holds is invitations turned down: a room
     # we were only ever invited to, and said no.
     method onlyDeclinedInvites {chatJid} {

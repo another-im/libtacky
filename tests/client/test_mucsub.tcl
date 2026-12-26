@@ -779,6 +779,95 @@ test mucsub-ask-for-a-room-our-archive-has-an-event-of \
         lappend out [c mucsub subscribed -jid $ROOM]
     } -result {1 1 0 1 1}
 
+# A room's moderator may subscribe anybody (ejabberd process_iq_mucsub), so
+# with strangers kept out a listed room is ours once something of ours says so.
+set ms_shut [tacky_env -mock conn -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+} -bound-jid user@test.example.com/res -extra-setup {
+    ms_stub; ms_listen
+    mock_rename ::tacky_message_strangers door door.real
+    mock_proc ::tacky_message_strangers door {key} { return 0 }
+} -extra-cleanup {
+    ms_unstub
+    mock_rename ::tacky_message_strangers door {}
+    mock_rename ::tacky_message_strangers door.real door
+}]
+proc ms_invites {} {
+    lmap r [c message messagestore invitesToRoom $::ROOM] { lindex $r 1 }
+}
+proc ms_walked {rows} {
+    ms_walk
+    ms_result [ms_iq_to $::SERVICE subscriptions $::NS] { j #as-is [ms_rows $rows] }
+}
+proc ms_unsubscribes {} {
+    llength [lmap st [c.conn get_written] {
+        if {[xsearch $st -get @to] ne $::ROOM || [xsearch $st unsubscribe -ns $::NS] eq ""} continue
+        set st
+    }]
+}
+
+test mucsub-a-subscription-nobody-of-ours-asked-for-is-an-invitation \
+    {a room listed for us that nothing of ours names is not subscribed: its messages are not read, its occupants stay strangers, and the user is asked once, over later lists too; turned down, it is ended at the room and not asked about again} \
+    {*}$ms_shut \
+    -body {
+        tacky::clock freeze
+        ms_walked [list $ROOM hag messages]
+        c.conn feed [ms_event $ROOM messages [ms_groupchat "user: look"]]
+        set out [list [c mucsub subscribed -jid $ROOM] [llength [ms_invites]]]
+        tacky::clock advance 10000
+        c.conn feed [ms_event $ROOM messages [ms_groupchat "more"]]
+        update idletasks
+        lappend out [c mucsub subscribed -jid $ROOM] [llength [ms_invites]] [llength $::ms_calls] \
+            [c message strangers isStranger $ROOM [j message -type chat -from $ROOM/x { j body -body hi }]]
+        c mucsub subscriptions
+        ms_result [last_written] { j #as-is [ms_rows [list $::ROOM hag messages]] }
+        tacky::clock advance 10000
+        lappend out [llength [ms_invites]] [ms_unsubscribes]
+        set row [lindex [dict get [c message messagestore get latest $ROOM?join] messages] end]
+        c muc decline_invite -chat $ROOM?join -id [dict get $row id]
+        lappend out [ms_unsubscribes]
+        c mucsub subscriptions
+        ms_result [last_written] { j #as-is [ms_rows [list $::ROOM hag messages]] }
+        tacky::clock advance 10000
+        lappend out [llength [ms_invites]] $::ms_events
+    } -result {0 0 0 1 0 1 1 0 1 0 {}}
+
+test mucsub-a-listed-room-is-ours-by-a-bookmark-that-comes-later \
+    {a new device reads the subscriptions before the bookmarks: the room's events wait, and are read in order once the bookmark is in; no invitation is made of it} \
+    {*}$ms_shut \
+    -body {
+        tacky::clock freeze
+        ms_walked [list $ROOM hag messages]
+        c.conn feed [ms_event $ROOM messages [ms_groupchat one]]
+        c.conn feed [ms_event $ROOM messages [ms_groupchat two]]
+        set out [list [c mucsub subscribed -jid $ROOM] [llength $::ms_calls]]
+        c bookmarks item -jid $ROOM -name Coven
+        update idletasks
+        tacky::clock advance 10000
+        lappend out [c mucsub subscribed -jid $ROOM] [llength [ms_invites]] \
+            [lmap call $::ms_calls { xsearch [lindex $call 3] body -get body }]
+    } -result {0 0 1 0 {one two}}
+
+foreach {what vouch} {
+    "bookmarked" { c bookmarks item -jid $ROOM -name Coven }
+    "with a line of it here" {
+        c message messagestore store [list [dict create timestamp 1000000 chat_jid $ROOM?join from_jid $ROOM/x \
+            body old server_id s0 own_id "" raw_xml ""]]
+    }
+    "of a gateway we are registered with" { c roster StoreItem [j item -jid $SERVICE -subscription both] }
+    "on a MUX service" { c mux KeepChannel $ROOM [dict create room $ROOM kind text] }
+} {
+    test "mucsub-a-listed-room-[string map {{ } -} $what]-is-subscribed" \
+        "a room another device subscribed to, $what: taken from the list at once" \
+        {*}$ms_shut \
+        -body {
+            eval $vouch
+            ms_walked [list $ROOM hag messages]
+            list [c mucsub subscribed -jid $ROOM] [llength [ms_invites]]
+        } -result {1 0}
+}
+
 proc ms_log {record} { lappend ::ms_log [dict get $record -text] }
 
 test mucsub-unknown-room-overflow-is-said \

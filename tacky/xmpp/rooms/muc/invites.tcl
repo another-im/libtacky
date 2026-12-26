@@ -339,6 +339,8 @@ tacky::type tacky_muc_invites {
             $self decline -jid [dict get $invite room] -to $to -reason $opts(-reason)
         }
         {*}$store setInviteState $chatJid $ts declined
+        # (it may stand for a subscription somebody made for us)
+        if {$relayed} { catch {$client mucsub Declined [dict get $invite room]} }
         if {$relayed && [{*}$store onlyDeclinedInvites $chatJid]} {
             {*}$store clearChat $chatJid
             $client chats Forget $chatJid
