@@ -11,10 +11,8 @@ set dir [file dirname [info script]]
 package ifneeded tacky::core::wire 0.1 [list source [file join $dir wire.tcl]]
 package ifneeded tacky::core::storage 0.1 [list source [file join $dir storage.tcl]]
 package ifneeded tacky::core::keyring 0.2 [list source [file join $dir keyring.tcl]]
-# `tacky::core::net` is the C extension's alone (socket and tls). Until
-# 2026-10-08 this index also registered a Tcl package of that name
-# (net/net.tcl and net/http.tcl, the HTTP engine), now the library
-# tacky/http (`tacky::http`, its own pkgIndex.tcl).
+# `tacky::core::net` (socket and tls) is the C extension's alone and is not
+# listed here; HTTP is the library tacky/http, with its own pkgIndex.tcl.
 # What this build carries (build.tcl): the end-to-end encryption protocols
 # built in, since 1.3.0.
 package ifneeded tacky::core::build 0.1 [list source [file join $dir build.tcl]]

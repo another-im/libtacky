@@ -1,7 +1,8 @@
 # tacky::core::child (tacky/core/child.tcl): the link to a child process in
 # JSON lines, against children that answer, die, hang, flood, answer twice and
 # write what is no line; its bounds, its orderly stop, and that nothing of a
-# link is left behind.
+# link is left behind. The children are scripts written here; beside tclsh they
+# need /bin/sh alone.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::core::child
