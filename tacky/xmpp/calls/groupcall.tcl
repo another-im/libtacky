@@ -1788,8 +1788,11 @@ tacky::type tacky_groupcall {
                 # A peer that refuses our session does not see us in the
                 # call. The usual cause: another session of ours shares the
                 # nick and the room shows its presence, not ours -- which our
-                # own echo does not always reveal.
-                if {[string match "session-initiate rejected*" $reason]} {
+                # own echo does not always reveal. Not a conflict: that is ours
+                # losing to one of theirs it crossed (Tie-breaks), whose own
+                # initiate may come after the refusal.
+                if {[string match "session-initiate rejected*" $reason]
+                        && $reason ne "session-initiate rejected: conflict"} {
                     set me [$client muc my_nick -jid $room]
                     $client emit groupcall <Warning> -jid $room \
                         -reason "$nick does not see you in the call; is another\

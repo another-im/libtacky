@@ -30,6 +30,7 @@ Fixes
 - calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)
 - conn: a linked device on a network that blocks the XMPP ports keeps trying and signs in once they are reachable; it stopped for good
 - calls: where the server binds another JID than the account was added by, a call taken while the store is locked reaches the history, and the messages of that time are kept for the unlock
+- calls: in a group call on a slow server, two sides calling each other at once no longer warn of another device of yours in the room
 
 ## 1.5-rc3 — 2026-12-26
 

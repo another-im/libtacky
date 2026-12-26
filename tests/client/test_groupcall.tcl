@@ -1273,6 +1273,28 @@ test groupcall-refused-initiate-warns {a peer refusing our session is reported, 
         [list <Warning> -jid $ROOM -reason "bob does not see you in the call; is another device of yours in this room as me?"] \
         1]
 
+test groupcall-a-lost-tie-break-warns-of-no-other-device {our session-initiate refused as the loser of two that crossed (conflict), before theirs is here: no <Warning> of another device, and theirs is taken} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111]]]
+        c.groupcall join -allow_clear 1 -jid $ROOM
+        gc_echo_preparing
+        gc_answer_extdisco
+        mockmedia::drive localDescription [gc_pc_of [gc_sid_of bob]] [gc_offer_sdp] offer
+        foreach w [c.conn get_written] {
+            if {[xsearch $w jingle -ns urn:xmpp:jingle:1 -get @action] eq "session-initiate"} {
+                set id [xsearch $w -get @id]
+            }
+        }
+        c.conn feed [j iq -type error -from $BOB -to user@test.example.com/res -id $id {
+            j error -type cancel {
+                j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j tie-break -ns urn:xmpp:jingle:errors:1
+            }
+        }]
+        c.conn feed [gc_session_initiate bob-sid $BOB $ROOM]
+        list [llength [lsearch -all [gc_events] {<Warning>*does not see you*}]] [lmap row [c.calls list] { dict get $row sid }]
+    } -result {0 bob-sid}
+
 # -- Leaving ---------------------------------------------------------------------
 
 test groupcall-leave {leave clears our presence before hanging up, and reports it} \
