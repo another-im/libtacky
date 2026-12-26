@@ -72,6 +72,7 @@ tacky::type tacky_calls_renegotiation {
     # content-remove (§7.2.6): the content's media stops both ways. A
     # session left with no content is void and is terminated.
     method HandleContentRemove {stanza jingle sid} {
+        if {[$self DropHeldAdd $sid $stanza $jingle]} return
         set names {}
         foreach {- c} [jingle_contents $jingle] {
             set name [$calls KnownContent $sid $c]
@@ -115,6 +116,26 @@ tacky::type tacky_calls_renegotiation {
         }
         if {[llength $names]} { $self OfferRemoval $sid $names }
         $calls ApplyLocalMedia $sid
+    }
+
+    # The peer takes back contents of an add of its that is held here
+    # (held_add): 1, and only what is left of the add is still to be answered.
+    method DropHeldAdd {sid stanza jingle} {
+        set held [$record get $sid held_add]
+        if {$held eq ""} { return 0 }
+        lassign $held add added
+        set refs [$calls ContentRefs $jingle]
+        set left [$calls ContentRefs $added]
+        if {![llength $refs] || [llength [calls_lsubtract $refs $left]]} { return 0 }
+        $calls AckIq $stanza
+        set left [lmap ref [calls_lsubtract $left $refs] {lindex $ref 1}]
+        if {[llength $left]} {
+            $record set $sid held_add [lreplace $held 1 1 [calls_jingle_only $added $left]]
+        } else {
+            $record set $sid held_add ""
+            $calls AckIq $add
+        }
+        return 1
     }
 
     # The session stands: its pc is up with both descriptions on it.

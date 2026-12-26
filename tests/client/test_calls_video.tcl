@@ -2573,6 +2573,35 @@ test video-two-the-initiators-add-during-its-restart {the initiator's content-ad
         list $early [v_sent] [dict get [lindex [c.calls list] 0] peer_screen]
     } -result {{{} {{set-remote-description offer} {set-local-description answer}}} {{transport-info 0} {content-accept s1}} s1}
 
+# The peer takes back a content-add held here.
+proc v2_held_back {contents} {
+    v2_caps
+    set sid [v2_callee]
+    c.calls set_screen_share -sid $sid -enabled 1
+    set t [v2_track $sid]
+    v2_mark
+    c.conn feed [v_action $sid content-add $contents]
+    v2_remove $sid s1 initiator
+    mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 $t sendonly 9]]
+    mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {s1 "" recvonly 9 v1 "" sendrecv 9}]
+    list [v2_error cr1] [v_sent] [dict exists [lindex [c.calls list] 0] peer_screen]
+}
+proc v2_their_screen {} {
+    set c [v_content initiator s1 CC:DD [j category -ns urn:xmpp:jingle:apps:category:0 -name slides]]
+    dict set c attrs senders initiator
+    return $c
+}
+
+test video-two-taken-back-while-held {the peer takes back the screen it offered while our offer was being made, held here: it is not accepted later, and stands in the way of no other} \
+    {*}$native_env -body {
+        v2_held_back [list [v2_their_screen]]
+    } -result {{} {{content-add 1}} 0}
+
+test video-two-half-taken-back-while-held {the same with its camera in the one content-add: the camera alone is taken} \
+    {*}$native_env -body {
+        v2_held_back [list [v2_their_screen] [v_content initiator v1 CC:DD]]
+    } -result {{} {{content-accept v1} {session-info {}}} 0}
+
 test video-two-camera-lost-to-theirs-comes-again {our camera's content-add gives way to the initiator's action, and the camera is offered again after it} \
     {*}$native_env -body {
         v2_caps
