@@ -698,6 +698,29 @@ tacky_test oauth-finish-new-account-keeps-the-route {an oauth_pending begun with
             [wait_call tacky account get -acc e@example.com -field proxy]
     } -result {1 0 0 e@example.com socks5://127.0.0.1:1}
 
+tacky_test oauth-new-account-dials-the-websocket-address {oauth_begin for an account not made yet with -websocket_url: the discovery dial is handed the address, ejabberd's page is looked for on its origin first, and the account made has it, from the sign-in under way as from its oauth_pending; an account that exists dials its own} \
+    {*}$flow \
+    -body {
+        set ws ws://127.0.0.1:$::_port/websocket
+        dict set ::_routes /oauth/authorization_token [list "200 OK" $::ejabberd_page]
+        set out {}
+        foreach {jid carried} {o@example.com 0 p@example.com 1} {
+            set h [begin $jid -redirect_uri http://127.0.0.1:9/callback -websocket_url $ws]
+            array set cfg [mocksession::config $h]
+            discover_ejabberd $h
+            set pending [dict get $::_begin oauth_pending]
+            set state [dict get $::_begin state]
+            if {$carried} { forget $jid http://127.0.0.1:9/callback }
+            wait_call tacky account oauth_finish -acc $jid {*}[if {$carried} {list -oauth_pending $pending}] \
+                -url "http://127.0.0.1:9/callback?access_token=TOK&token_type=bearer&scope=sasl_auth&state=$state"
+            lappend out [expr {$cfg(-url) eq $ws}] [string match "http://127.0.0.1:$::_port/*" [dict get $::_begin url]] \
+                [expr {[wait_call tacky account get -acc $jid -field websocket_url] eq $ws}]
+        }
+        set h [begin o@example.com -websocket_url wss://other.example/ws]
+        array set cfg [mocksession::config $h]
+        lappend out [expr {$cfg(-url) eq $ws}]
+    } -result {1 1 1 1 1 1 1}
+
 tacky_test oauth-pending-refusals {oauth_pending that is not one, another account's, one whose state the redirect does not carry, or one naming a token endpoint the HTTP refuses, signs nobody in and sends no code} \
     {*}$flow \
     -body {

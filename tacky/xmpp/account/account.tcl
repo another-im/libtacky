@@ -51,7 +51,7 @@
 # tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
 #                            ?-redirect_uri R? ?-client_id C? ?-authorization_endpoint URL?
 #                            -command $cb ?-onerror $ecb?
-#                            ?-proxy socks5://...? ?-tor 0|1? ?-i2p 0|1?
+#                            ?-proxy socks5://...? ?-tor 0|1? ?-i2p 0|1? ?-websocket_url wss://...?
 #   learns the account's authorization server and answers {url state flow
 #   redirect_uri oauth_pending}: the URL for the host to open in a browser,
 #   the sign-in for a host restarted before the browser comes back to carry
@@ -1768,7 +1768,7 @@ tacky::type tacky_account {
         if {$uri eq ""} { set uri $LibtackyHome }
         array set o [list -command "" -onerror "" -client_name $name \
             -client_uri $uri -redirect_uri urn:ietf:wg:oauth:2.0:oob \
-            -client_id "" -authorization_endpoint "" -proxy "" -tor "" -i2p ""]
+            -client_id "" -authorization_endpoint "" -proxy "" -tor "" -i2p "" -websocket_url ""]
         array set o $args
         if {$o(-authorization_endpoint) ne ""} {
             set why [tacky_http_url_refusal $o(-authorization_endpoint)]
@@ -1787,12 +1787,14 @@ tacky::type tacky_account {
         # -tor and -i2p `add` would take, carried through the sign-in -- the
         # discovery dial, every HTTPS request of it, and the row oauth_finish
         # makes -- so that nothing of it goes around the proxy the user
-        # asked for. An account's own row outranks them.
+        # asked for; and the -websocket_url `add` would take (since 1.5.0),
+        # dialled and stored the same way. An account's own row outranks them.
         set via [$self OAuthVia $jid $row [array get o]]
         if {$row ne ""} {
             set endpoint [$self endpointOptions $row]
         } else {
-            set endpoint [list -connect-host [$options(-owner) cget -connect-host] \
+            set endpoint [list -url [dict get $via websocket_url] \
+                -connect-host [$options(-owner) cget -connect-host] \
                 -port [$options(-owner) cget -connect-port] -proxy [dict get $via route]]
         }
         set OAuth($jid) [dict create seq $d conn $d timer "" \
@@ -1830,7 +1832,8 @@ tacky::type tacky_account {
             # for the one this process never had, or replaces the one it has.
             set p [OAuthPendingDecode $jid $o(-oauth_pending)]
             set p [dict merge $p [$self OAuthVia $jid [$self Row $jid] \
-                [list -proxy [dict get $p proxy] -tor [dict get $p tor] -i2p [dict get $p i2p]]]]
+                [list -proxy [dict get $p proxy] -tor [dict get $p tor] -i2p [dict get $p i2p] \
+                    -websocket_url [dict get $p websocket_url]]]]
             $self OAuthDrop $jid
             set OAuth($jid) $p
         }
@@ -1876,7 +1879,7 @@ tacky::type tacky_account {
             }
             unset OAuth($jid)
             $self OAuthGranted $jid [dict merge [dict create token_endpoint "" client_id "" client_secret ""] \
-                    [dict filter $p key proxy tor i2p route]] \
+                    [dict filter $p key proxy tor i2p websocket_url route]] \
                 $o(-command) $o(-onerror) [dict create access_token [dict get $got access_token]]
             return ""
         }
@@ -1897,7 +1900,7 @@ tacky::type tacky_account {
             # A new account dials as the sign-in did (OAuthVia).
             set route {}
             if {$row eq ""} {
-                foreach k {proxy tor i2p} {
+                foreach k {proxy tor i2p websocket_url} {
                     if {[dict getdef $p $k ""] ne ""} { lappend route -$k [dict get $p $k] }
                 }
             }
@@ -2127,7 +2130,7 @@ tacky::type tacky_account {
         set OAuth($jid) [dict create seq $d flow code verifier $verifier state $state \
             token_endpoint [dict get $st token_endpoint] client_id $clientId \
             client_secret $clientSecret redirect_uri [dict get $st redirect_uri] \
-            {*}[dict filter $st key proxy tor i2p route]]
+            {*}[dict filter $st key proxy tor i2p websocket_url route]]
         if {[dict get $st command] ne ""} {
             {*}[dict get $st command] [dict create url $url state $state flow code \
                 redirect_uri [dict get $st redirect_uri] \
@@ -2148,10 +2151,9 @@ tacky::type tacky_account {
         if {$given ne ""} { return [list $given] }
         set out {}
         set row [$self Row $jid]
-        if {$row ne "" && [dict get $row websocket_url] ne ""} {
-            if {[regexp {^(wss?)://([^/?#]+)} [dict get $row websocket_url] -> scheme hostport]} {
-                lappend out [expr {$scheme eq "wss" ? "https" : "http"}]://$hostport/oauth/authorization_token
-            }
+        set ws [dict get [expr {$row ne "" ? $row : $OAuth($jid)}] websocket_url]
+        if {[regexp {^(wss?)://([^/?#]+)} $ws -> scheme hostport]} {
+            lappend out [expr {$scheme eq "wss" ? "https" : "http"}]://$hostport/oauth/authorization_token
         }
         set domain [jid domain $jid]
         lappend out https://$domain/oauth/authorization_token https://$domain:5443/oauth/authorization_token
@@ -2225,7 +2227,7 @@ tacky::type tacky_account {
         set url $endpoint
         append url [expr {[string first ? $url] >= 0 ? "&" : "?"}] [join $query &]
         set OAuth($jid) [dict create seq $d flow implicit state $state \
-            redirect_uri [dict get $st redirect_uri] {*}[dict filter $st key proxy tor i2p route]]
+            redirect_uri [dict get $st redirect_uri] {*}[dict filter $st key proxy tor i2p websocket_url route]]
         jlog inform "OAuth: ejabberd's authorization page is $endpoint" -acc $jid
         if {[dict get $st command] ne ""} {
             {*}[dict get $st command] [dict create url $url state $state flow implicit \
@@ -2278,15 +2280,15 @@ tacky::type tacky_account {
         return {}
     }
 
-    # oauth_begin's -proxy, -tor and -i2p (ARGS, an `array get`) for $jid,
-    # checked as `add` checks them: {proxy P tor T i2p I route R}, R the
-    # route they make ("" for none, and for an account that has a ROW,
-    # whose own route the sign-in takes).
+    # oauth_begin's -proxy, -tor, -i2p and -websocket_url (ARGS, an `array
+    # get`) for $jid, checked as `add` checks them: {proxy P tor T i2p I
+    # websocket_url W route R}, R the route they make ("" for none), all ""
+    # for an account that has a ROW, whose own the sign-in takes.
     method OAuthVia {jid row argv} {
-        set via [dict create proxy "" tor "" i2p "" route ""]
+        set via [dict create proxy "" tor "" i2p "" websocket_url "" route ""]
         if {$row ne ""} { return $via }
         set fields {}
-        foreach k {proxy tor i2p} {
+        foreach k {proxy tor i2p websocket_url} {
             set v [dict getdef $argv -$k ""]
             dict set via $k $v
             if {$v ne ""} { lappend fields -$k $v }
@@ -2445,8 +2447,9 @@ tacky::type tacky_account {
     # when it comes back (OAuthPendingDecode).
     proc OAuthPendingEncode {jid p} {
         set kv [list acc [jid bare $jid]]
-        foreach k {flow state verifier token_endpoint client_id client_secret redirect_uri proxy tor i2p} {
-            if {[dict exists $p $k] && ($k ni {proxy tor i2p} || [dict get $p $k] ne "")} {
+        foreach k {flow state verifier token_endpoint client_id client_secret redirect_uri
+                proxy tor i2p websocket_url} {
+            if {[dict exists $p $k] && ($k ni {proxy tor i2p websocket_url} || [dict get $p $k] ne "")} {
                 lappend kv $k [dict get $p $k]
             }
         }
@@ -2476,9 +2479,9 @@ tacky::type tacky_account {
             if {[dict getdef $m $k ""] eq ""} { error "oauth_pending names no $k" }
             dict set p $k [dict get $m $k]
         }
-        # The route it was begun with (oauth_begin's -proxy, -tor, -i2p),
-        # checked again by the caller (OAuthVia).
-        foreach k {proxy tor i2p} { dict set p $k [dict getdef $m $k ""] }
+        # The route and the WebSocket it was begun with (oauth_begin's -proxy,
+        # -tor, -i2p, -websocket_url), checked again by the caller (OAuthVia).
+        foreach k {proxy tor i2p websocket_url} { dict set p $k [dict getdef $m $k ""] }
         if {$flow eq "code"} {
             dict set p client_secret [dict getdef $m client_secret ""]
             set why [tacky_http_url_refusal [dict get $p token_endpoint]]

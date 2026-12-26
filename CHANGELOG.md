@@ -8,6 +8,7 @@ For the host application
 - omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
 - calls: the `reason` of `<Failed>` for a refused offer names the error: `session-initiate rejected: bad-request`
 - calls: `<VideoPreviewEnded>` tells when our self-view ends while the call goes on; a host that captures by itself has to stop its camera
+- account: `oauth_begin` takes an optional `websocket_url` for an account not made yet, as `add` does: a domain without host-meta no longer waits 15 s
 
 Security
 - calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)
