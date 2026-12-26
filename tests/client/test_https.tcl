@@ -263,12 +263,12 @@ proc redirect_to {loc {code 302}} {
 # ===========================================================================
 # The package and the command surface (this suite's first half)
 
-test http-package-is-tcl {tacky::http 0.2 is the Tcl package, the handle API's four commands, bulk and the three verbs in ::tacky::http} -body {
+test http-package-is-tcl {tacky::http 0.2 is the Tcl package, the handle API's four commands, bulk, carries_secret and the three verbs in ::tacky::http} -body {
     set public [lmap c [info commands ::tacky::http::*] {
         expr {[string is lower [string index [namespace tail $c] 0]] ? $c : [continue]}
     }]
     list [package present tacky::http] [expr {[info procs ::tacky::http::start] ne ""}] \
-        [expr {[lsort $public] eq [lsort {::tacky::http::open ::tacky::http::start ::tacky::http::cancel ::tacky::http::close ::tacky::http::bulk ::tacky::http::get ::tacky::http::post ::tacky::http::put}]}]
+        [expr {[lsort $public] eq [lsort {::tacky::http::open ::tacky::http::start ::tacky::http::cancel ::tacky::http::close ::tacky::http::bulk ::tacky::http::carries_secret ::tacky::http::get ::tacky::http::post ::tacky::http::put}]}]
 } -result {0.2 1 1}
 
 test http-tackytls-is-lazy {the package loads without tacky::core and an http transfer never asks for it} -body {
@@ -1485,6 +1485,18 @@ test https-exception-keeps-json-secrets-home {over such a certificate a JSON bod
         expr {[err $d] eq $refused ? "refused" : [status $d]}
     }
 } -result {refused refused 200}
+
+test https-exception-keeps-a-secret-file-home {over such a certificate a file body the spec calls secret ends the transfer with nothing of it sent; the same file unspoken for, and over a pin, goes ahead} -constraints tlsServer -setup reset -body {
+    set sha [dict get [run [list url [surl /hello]]] certificate sha256]
+    set exc [list [dict create host localhost ignore_until [expr {[clock seconds] + 60}] ignore_sha256 $sha]]
+    set pin [list [dict create host localhost sha256 $sha]]
+    set refused "the server's certificate is accepted only by an exception; no credential is sent over it"
+    set f [tmpfile secret.bin opaque]
+    lmap {method overrides secret} [list PUT $exc 1 POST $exc 1 PUT $exc 0 PUT $pin 1] {
+        set d [run [list method $method url [surl /echo] tls_overrides $overrides path $f secret_body $secret]]
+        list [expr {[err $d] eq $refused ? "refused" : [status $d]}] [llength [progress_of $::H $::last]]
+    }
+} -result {{refused 0} {refused 0} {200 1} {200 1}}
 
 test https-other-failures-carry-no-certificate {a failure that is not a certificate has no report} -constraints tlsServer -setup reset -body {
     set d [srun [list url [surl /truncate]]]

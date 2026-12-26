@@ -36,8 +36,10 @@
 # before a byte of the request goes out, with EXCEPTION_ONLY. A credential
 # is what this exchange would send of the caller's Authorization,
 # Proxy-Authorization and Cookie headers (they go to the origin only,
-# request.tcl), or a text body that is a secret (redirect.tcl's SecretBody:
-# the spec's `secret_body`, the SSO broker's code exchange, a refresh). This is
+# request.tcl), or a body that is a secret (redirect.tcl's SecretBody: the
+# spec's `secret_body`, for a file body too, or a text with an OAuth secret:
+# the SSO broker's code exchange, a refresh). It is judged at every exchange,
+# so a redirect's as well, and through a proxy as without one. This is
 # the XMPP session's rule (session/sasl.tcl, R3), which keeps such a
 # stream to channel-bound mechanisms; HTTP has no channel binding, so it
 # keeps the credential home. A request without one goes ahead, as a
@@ -194,7 +196,7 @@ proc ::tacky::http::ExceptionOnly {chan} {
 
 # Whether the exchange in progress of T would send a credential: one of
 # CREDENTIAL_HEADERS among the caller's headers that go to this URL (the
-# origin's only), or a text body that is a secret.
+# origin's only), or a body that is a secret.
 proc ::tacky::http::CarriesCredential {t} {
     variable CREDENTIAL_HEADERS
     if {[SameOrigin [Get $t origin] [Get $t cur]]} {
@@ -202,5 +204,5 @@ proc ::tacky::http::CarriesCredential {t} {
             if {[string tolower $name] in $CREDENTIAL_HEADERS} { return 1 }
         }
     }
-    expr {[Get $t body_kind] eq "bytes" && [SecretBody [Get $t secret_body] [Get $t text]]}
+    expr {[Get $t body_kind] ne "none" && [SecretBody [Get $t secret_body] [Get $t text]]}
 }

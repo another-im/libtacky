@@ -74,7 +74,7 @@ test http-redirect-oauth-secrets-stay-home {a text body carrying an OAuth secret
             [hop https://h/t 307 POST bytes /t2 text $text]
     }
     lappend out [hop https://h/t 303 POST bytes https://o/t text code=1] \
-        [hop https://h/t 308 PUT file https://o/t text code=1]
+        [hop https://h/t 308 PUT file https://o/t]
 } -result {{redirect refused: https://o/t} {https://h/t2 POST bytes} {redirect refused: https://o/t} {https://h/t2 POST bytes} {redirect refused: https://o/t} {https://h/t2 POST bytes} {redirect refused: https://o/t} {https://h/t2 POST bytes} {https://o/t POST bytes} {https://h/t2 POST bytes} {https://o/t POST bytes} {https://h/t2 POST bytes} {https://o/t POST bytes} {https://h/t2 POST bytes} {https://o/t GET none} {https://o/t PUT file}}
 
 test http-redirect-json-secrets-stay-home {a JSON body with an OAuth secret's name in an object at any depth, however its letters are written, stays with its origin; the names as values or in other names, and other text, go anywhere} -body {
@@ -85,11 +85,28 @@ test http-redirect-json-secrets-stay-home {a JSON body with an OAuth secret's na
     } { lindex [hop https://h/t 307 POST bytes https://o/t text $text] 0 }
 } -result {redirect redirect redirect redirect redirect redirect https://o/t https://o/t https://o/t https://o/t}
 
+test http-carries-secret-reads-every-letter-escaped {each of the four names is one with all its letters written as \u00XX, in either case of the hex; with one letter another it is none} -body {
+    lmap name {code code_verifier refresh_token client_secret} {
+        lmap fmt {%02x %02X} {
+            set esc [join [lmap c [split $name ""] { string cat {\u00} [format $fmt [scan $c %c]] }] ""]
+            list [::tacky::http::carries_secret "\{\"a\":\[\{\"$esc\" : 1\}\]\}"] \
+                [::tacky::http::carries_secret "\{\"a\":\[\{\"x$esc\" : 1\}\]\}"]
+        }
+    }
+} -result {{{1 0} {1 0}} {{1 0} {1 0}} {{1 0} {1 0}} {{1 0} {1 0}}}
+
 test http-redirect-a-body-said-to-be-secret-stays-home {the spec's secret_body keeps any text body with its origin; the hop that drops the body goes on} -body {
     list [hop https://h/t 307 POST bytes https://o/t text opaque secret_body 1] \
         [hop https://h/t 307 POST bytes /t2 text opaque secret_body 1] \
         [hop https://h/t 302 POST bytes https://o/t text opaque secret_body 1]
 } -result {{redirect refused: https://o/t} {https://h/t2 POST bytes} {https://o/t GET none}}
+
+test http-redirect-a-file-said-to-be-secret-stays-home {the spec's secret_body keeps a file body with its origin too; a file nobody spoke for goes anywhere} -body {
+    list [hop https://h/t 307 PUT file https://o/t secret_body 1] \
+        [hop https://h/t 307 PUT file /t2 secret_body 1] \
+        [hop https://h/t 302 POST file https://o/t secret_body 1] \
+        [hop https://h/t 307 PUT file https://o/t]
+} -result {{redirect refused: https://o/t} {https://h/t2 PUT file} {https://o/t GET none} {https://o/t PUT file}}
 
 test http-redirect-the-origin-is-the-first-request {a secret may come back to the origin after a hop away} -body {
     hop https://o/t 307 POST bytes https://h/back origin https://h/t text code=1

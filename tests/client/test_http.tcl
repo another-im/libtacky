@@ -127,6 +127,7 @@ proc srv_read {ch} {
         /local* {
             srv_reply $ch "302 Found" [list Location http://localhost:$::_port/ok] ""
         }
+        /hold* { return }
         /slow* {
             puts -nonewline $ch "HTTP/1.1 200 OK\r\nContent-Length: 100000000\r\nConnection: close\r\n\r\nstart"
             flush $ch
@@ -206,6 +207,42 @@ test http-upload-follows-a-redirect-only-within-its-origin {an upload redirected
             [lindex $other 0] [string match "redirect refused: http://localhost:*/put-other" [lindex $other 1]] \
             [lmap s $::_seen {lindex $s 1}]
     } -result {ok 201 1 error 1 {/same /put-after /other}}
+
+test http-upload-with-a-secret-goes-within-its-origin {an upload of a secret, said or seen, is repeated within its origin and refused at a redirect to another, with nothing sent there} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        set src [makeFile opaque secret-up.txt]
+        set out [lmap more [list {-data opaque -secret_body 1} {-data code=x} [list -path $src -secret_body 1]] {
+            lmap path {/same /other} {
+                set ::_seen {}
+                call upload -id s1 -url http://127.0.0.1:$::_port$path {*}$more
+                set r [answer]
+                list [lindex $r 0] [string match "redirect refused: http://localhost:*" [lindex $r 1]] [llength $::_seen]
+            }
+        }]
+        srv_stop $srv
+        removeFile secret-up.txt
+        list $out [scratch_left] \
+            [catch {http upload -id s2 -url http://127.0.0.1:1/ -data x -secret_body maybe -command list} m] $m
+    } -result {{{{ok 0 2} {error 1 1}} {{ok 0 2} {error 1 1}} {{ok 0 2} {error 1 1}}} 0 1 {http upload: -secret_body must be a boolean}}
+
+test http-upload-scratch-file-is-the-users-and-goes-with-the-upload {the scratch file of -data is readable by the user alone, and is gone once the upload is cancelled, fails to connect or cannot be started, and when its bytes cannot be written} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        set dir [file join [[the_backend] cget -cache-dir] http]
+        call upload -id c1 -url http://127.0.0.1:$::_port/hold -data code=x
+        until {[llength $::_seen] == 1}
+        set files [glob -nocomplain -directory $dir *]
+        set mode [lmap f $files { string range [file attributes $f -permissions] end-2 end }]
+        http cancel -id c1
+        set out [list [answer] [scratch_left]]
+        srv_stop $srv
+        call upload -id c2 -url http://127.0.0.1:$::_port/put -data code=x
+        lappend out [lindex [answer] 0] [scratch_left]
+        lappend out [catch {http upload -id c3 -url http://127.0.0.1:1/ -data code=x -command list -headers {A "b\nc"}}] [scratch_left]
+        lappend out [catch {http upload -id c4 -url http://127.0.0.1:1/ -data "code=\u0416" -secret_body 1 -command list}] [scratch_left]
+        list $mode {*}$out
+    } -result {600 {error cancelled} 0 error 0 1 0 1 0}
 
 test http-upload-refuses-what-it-cannot-send {an upload needs an id and exactly one of -path and -data, a readable file, PUT or POST, and data within the bound} \
     {*}$plainEnv -body {
@@ -895,6 +932,46 @@ test http-https-request-of-no-account-uses-the-installations-answers {a request 
         list [lindex $refused 0] [dict get $ev -host] [lindex $r 0] [dict get [lindex $r 1] status] \
             [dict get [lindex $r 1] body]
     } -result {error localhost ok 200 {hello over tls}}
+
+test http-upload-keeps-a-secret-off-an-excepted-certificate {over a certificate only the user's exception let through, an upload whose -data carries an OAuth secret, in a form or in JSON, or that is said to be one, -path's file too, fails as `http request` does with nothing sent and no scratch file left; any other goes up, a file nobody spoke for whatever is in it, and over a pin all do} \
+    -constraints tlsServer {*}$plainEnv -body {
+        call request -method GET -url [surl /hello]
+        answer
+        set sha [dict get [lindex [emitted setting <CertificateUntrusted>] end] -sha256]
+        [the_backend] setting ignore_certificate_errors -host localhost
+        set src [makeFile refresh_token=r secret-up.txt]
+        set big [string repeat x 200000]
+        set cases [list \
+            {-data grant_type=authorization_code&code=x} \
+            {-data {{"a":[{"client_secret":"x"}]}}} \
+            [list -data [encoding convertto utf-8 "\uFEFF{\"code\":1}"]] \
+            [list -data $big&code=x] \
+            {-data opaque -secret_body 1} \
+            [list -path $src -secret_body 1] \
+            {-data opaque} \
+            {-data {{"grant_type":"code"}}} \
+            [list -data $::BIN] \
+            [list -path $src]]
+        set refused "the server's certificate is accepted only by an exception; no credential is sent over it"
+        set go {{} {
+            upvar cases cases refused refused
+            set n 0
+            lmap case $cases {
+                set id e[incr n]-[incr ::_round]
+                call upload -id $id -method POST -url [surl /echo] {*}$case
+                set r [answer]
+                if {[lindex $r 1] eq $refused} { string cat refused [llength [progress_of $id]] } else { dict get [lindex $r 1] status }
+            }
+        }}
+        set over [apply $go]
+        call request -method POST -url [surl /echo] -body code=x
+        lappend over [expr {[answer] eq [list error $refused]}]
+        [the_backend] setting trust_certificate -host localhost -sha256 $sha
+        set pinned [apply $go]
+        [the_backend] setting untrust_certificate -host localhost
+        removeFile secret-up.txt
+        list $over $pinned [scratch_left]
+    } -result {{refused0 refused0 refused0 refused0 refused0 refused0 200 200 200 200 1} {200 200 200 200 200 200 200 200 200 200} 0}
 
 if {[info exists tlsPipe]} { catch {close $tlsPipe} }
 file delete $tlsCert

@@ -21,7 +21,7 @@
 #            (the caller judges it), the body as text, a mebibyte at most.
 #   tacky http upload   -id ID -url U ?-method PUT|POST? (-path FILE | -data BYTES)
 #       ?-headers {...}? ?-type MIME? ?-timeout_ms MS? ?-acc JID?
-#       -command CB ?-onerror ECB?
+#       ?-secret_body 0|1? -command CB ?-onerror ECB?
 #         -> {status N body TEXT url U}
 #   tacky http download -id ID -url U ?-path FILE? ?-max_bytes N? ?-headers {...}?
 #       ?-timeout_ms MS? ?-acc JID? ?-auto 0|1? ?-from JID? ?-occupant_id ID?
@@ -116,12 +116,15 @@
 #   (when -type is empty); the header itself is the client's to write.
 # - Under a certificate only an exception of the account's let through (a
 #   pin does not count), a request or upload that would send a credential
-#   (an Authorization, Proxy-Authorization or Cookie header, or a text
+#   (an Authorization, Proxy-Authorization or Cookie header, or a
 #   body that is a secret: -secret_body, or one with an OAuth secret, the
 #   SSO broker's code exchange) fails with "the
 #   server's certificate is accepted only by an exception; no credential is
 #   sent over it" before any of it goes out: tacky/http's exception rule,
-#   the session's own (session/sasl.tcl, R3).
+#   the session's own (session/sasl.tcl, R3). An upload's -data is looked at
+#   whole, up to its bound, as the UTF-8 text a request's -body goes out as
+#   (issue #165). The file of its -path never is, whatever its size: a host
+#   that puts a secret up from a file says -secret_body 1.
 
 tacky::type tacky_http {
     option -owner -default ""
@@ -202,8 +205,9 @@ tacky::type tacky_http {
 
     method upload {args} {
         array set o [$self Options upload {-method PUT -url "" -path "" -data ""
-            -headers {} -type "" -timeout_ms 0 -acc "" -id ""} $args]
+            -headers {} -type "" -timeout_ms 0 -acc "" -id "" -secret_body 0} $args]
         if {$o(-id) eq ""} { error "http upload: -id is required" }
+        if {![string is boolean -strict $o(-secret_body)]} { error "http upload: -secret_body must be a boolean" }
         $self Check upload o
         $self TypeFromHeaders o
         if {$o(-method) ni {PUT POST}} { error "http upload: -method must be PUT or POST" }
@@ -225,6 +229,12 @@ tacky::type tacky_http {
             if {[string length $o(-data)] > $DATA_BOUND} {
                 error "http upload: -data is over $DATA_BOUND bytes; name a -path"
             }
+            # Judged here, where the bytes are still at hand: the transfer
+            # gets a file, and does not read it.
+            if {!$o(-secret_body)} {
+                set o(-secret_body) [::tacky::http::carries_secret \
+                    [encoding convertfrom -profile replace utf-8 $o(-data)]]
+            }
             set scratch [$self Scratch $o(-data)]
             set src $scratch
         }
@@ -234,6 +244,7 @@ tacky::type tacky_http {
                 [expr {$o(-timeout_ms) == 0}] \
                 -method $o(-method) -url $o(-url) -file $src -headers $o(-headers) \
                 -type $o(-type) -timeout [$self Deadline $o(-timeout_ms)] -acc $o(-acc) \
+                -secret-body $o(-secret_body) \
                 -redirect-allowed [list tacky_http_same_origin $o(-url)]
         } err opts]} {
             if {$scratch ne ""} { catch {file delete -- $scratch} }
@@ -392,7 +403,8 @@ tacky::type tacky_http {
     }
 
     # A file of ours for bytes that cross the wire: under the cache
-    # directory when there is one, the system's temporary one otherwise.
+    # directory when there is one, the system's temporary one otherwise; the
+    # user's alone (0600), and gone again when the bytes cannot be written.
     method Scratch {bytes} {
         set dir ""
         catch {set dir [$options(-owner) cget -cache-dir]}
@@ -403,9 +415,15 @@ tacky::type tacky_http {
         } else {
             set ch [file tempfile path]
         }
-        fconfigure $ch -translation binary
-        puts -nonewline $ch $bytes
-        close $ch
+        try {
+            fconfigure $ch -translation binary
+            puts -nonewline $ch $bytes
+            close $ch
+        } on error {err opts} {
+            catch {close $ch}
+            catch {file delete -- $path}
+            return -options $opts $err
+        }
         return $path
     }
 

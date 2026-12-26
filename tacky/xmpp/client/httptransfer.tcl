@@ -91,7 +91,9 @@
 # backend's: -public and an account's proxy refused, the redirect judged by
 # the caller from done's `url`.
 #
-# -secret-body 1 says -body is a secret (tacky/http's `secret_body`): kept
+# -secret-body 1 says the body is a secret, -body or the -file of a PUT or
+# POST (tacky/http's `secret_body`; without it a -body is looked at for an
+# OAuth secret, a -file never): kept
 # from a redirect's other origin and from a certificate only an exception let
 # through. Only the builtin backend can keep that: elsewhere the host's fetch
 # makes the request by its own rules.

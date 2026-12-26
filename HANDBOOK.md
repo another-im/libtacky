@@ -2572,7 +2572,7 @@ The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- o
     http request {method: string, url: string, acc?: jid, body?: string, headers?: {string: string},
                   id?: string, proxy?: string, secret_body?: bool, timeout_ms?: int, type?: string}   -> HttpRequestReply
     http upload {id: string, url: string, acc?: jid, data?: base64, headers?: {string: string},
-                 method?: string, path?: string, timeout_ms?: int, type?: string}   -> HttpUploadReply
+                 method?: string, path?: string, secret_body?: bool, timeout_ms?: int, type?: string}   -> HttpUploadReply
 
     HttpDownloadReply = {data: base64, path: string, size: int, status: int, url: string,
                          resumed?: int, ...}
@@ -7413,6 +7413,13 @@ The handle API:
       How many transfers of every handle are moving a file's bytes now
       (a file body going up, a body coming down into a file): what the
       XMPP sessions ask before they judge a probe's silence.
+
+  tacky::http::carries_secret TEXT                     -> 0|1
+      Whether a body carries one of OAuth's secrets (code, code_verifier,
+      refresh_token, client_secret), as a form's field or a JSON object's
+      member at any depth: what makes a text body a secret by itself. For
+      a caller that sends the text as a file (`path`), which is not read:
+      it says the answer in the spec's `secret_body`.
 ```
 
 HANDLE is a name (https1, https2, ...), never reused. An unknown or closed handle is BAD_HANDLE for start, cancel and close.
@@ -7466,7 +7473,7 @@ The one-call verbs (verbs.tcl), over one process-wide handle opened on first use
 
 CB is called once as `{*}CB DONE`, DONE the done dict above (a download to a file with `path` added); -progress as `{*}CB {received N total N}`. IDs are https-1, https-2, ...
 
-The TLS plug. For an https URL the dialled socket is handed to the handle's -tls command as `{*}CMD CHAN -servername HOST ?-cafile PEM? ?-pin SHA256? ?-ignore-until EPOCH? ?-ignore-sha256 SHA256?` (from the tls_overrides entry of the host being dialled), which answers the channel to speak HTTP/1.1 over from then on: CHAN itself, with TLS stacked in place, as tacky::core::net::tls::import does, or a new channel. A channel tacky::core::net::tls knows has its handshake driven here, so a refusal is reported with its reason and its certificate; any other plug's channel is taken as ready and does its handshake inside the first reads and writes. A plug that raises ends the transfer with "https: MESSAGE". Over a tacky::core::net::tls channel whose certificate passed only by the user's exception (`-ignore-sha256` until `-ignore-until`, the one leaf the user was shown, unverified; a pin does not count), a request that would send a credential (an Authorization, Proxy-Authorization or Cookie header, or a text body that is a secret) ends with "the server's certificate is accepted only by an exception; no credential is sent over it" before any of it goes out, as the XMPP session keeps to channel-bound mechanisms on such a stream (connect.tcl).
+The TLS plug. For an https URL the dialled socket is handed to the handle's -tls command as `{*}CMD CHAN -servername HOST ?-cafile PEM? ?-pin SHA256? ?-ignore-until EPOCH? ?-ignore-sha256 SHA256?` (from the tls_overrides entry of the host being dialled), which answers the channel to speak HTTP/1.1 over from then on: CHAN itself, with TLS stacked in place, as tacky::core::net::tls::import does, or a new channel. A channel tacky::core::net::tls knows has its handshake driven here, so a refusal is reported with its reason and its certificate; any other plug's channel is taken as ready and does its handshake inside the first reads and writes. A plug that raises ends the transfer with "https: MESSAGE". Over a tacky::core::net::tls channel whose certificate passed only by the user's exception (`-ignore-sha256` until `-ignore-until`, the one leaf the user was shown, unverified; a pin does not count), a request that would send a credential (an Authorization, Proxy-Authorization or Cookie header, or a body that is a secret) ends with "the server's certificate is accepted only by an exception; no credential is sent over it" before any of it goes out, as the XMPP session keeps to channel-bound mechanisms on such a stream (connect.tcl).
 
 Plain http goes only to this machine (127.0.0.0/8, ::1, localhost): any other host, by the spec's URL or a redirect's, ends the transfer with "plain http only to this machine: URL", never dialled (url.tcl).
 
@@ -7511,7 +7518,7 @@ with them. tests/http/test_http_parallel.tcl holds the library to this:
 several downloads and uploads of a few MiB at once, plain and TLS, under a
 heartbeat that fails the suite when the loop is ever kept for 50 ms.
 
-Commands: `tacky::http::bulk`, `tacky::http::cancel`, `tacky::http::close`, `tacky::http::get`, `tacky::http::open`, `tacky::http::post`, `tacky::http::put`, `tacky::http::start`
+Commands: `tacky::http::bulk`, `tacky::http::cancel`, `tacky::http::carries_secret`, `tacky::http::close`, `tacky::http::get`, `tacky::http::open`, `tacky::http::post`, `tacky::http::put`, `tacky::http::start`
 
 ## tacky::core::storage (tacky/core)
 

@@ -32,7 +32,7 @@ any number of **transfers** at once, each started by `start` with a
 | `url` | `https://...`, or `http://...` to this machine only |
 | `path` | a GET's sink file; a PUT's or POST's body file |
 | `body`, `type` | a text body (sent as UTF-8) and its Content-Type |
-| `secret_body` | `1`: the text body is a secret (a sign-in code, a token): a redirect repeats it within its origin only, and it is not sent over a certificate only an exception let through. Without it, the same holds for a form or JSON body carrying one of OAuth's (`code`, `code_verifier`, `refresh_token`, `client_secret`) |
+| `secret_body` | `1`: the body, a text or a file, is a secret (a sign-in code, a token): a redirect repeats it within its origin only, and it is not sent over a certificate only an exception let through. Without it, the same holds for a form or JSON text carrying one of OAuth's (`code`, `code_verifier`, `refresh_token`, `client_secret`); a file is not read for one, `carries_secret TEXT` answers for a caller that has its text |
 | `headers` | `{NAME VALUE ...}`, sent to the URL's origin only |
 | `timeout_ms` | one deadline for the whole transfer, redirects included (0: none) |
 | `max_bytes` | the most a response body may be (0: none) |
@@ -93,7 +93,7 @@ request that would send a credential ends, after the handshake and before
 any of it goes out, with `the server's certificate is accepted only by an
 exception; no credential is sent over it`. A credential is an
 `Authorization`, `Proxy-Authorization` or `Cookie` header among those this
-exchange sends (the origin's only), or a text body that is a secret
+exchange sends (the origin's only), or a body that is a secret
 (`secret_body`, the SSO code exchange, a refresh). It is the XMPP session's rule, which
 keeps such a stream to channel-bound mechanisms; HTTP has none, so the
 credential stays home. A request without one goes ahead.

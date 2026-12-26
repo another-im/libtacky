@@ -1,5 +1,12 @@
 # Changes
 
+## 1.5 — unreleased
+
+Changes since 1.5-rc3.
+
+Security
+- http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
+
 ## 1.5-rc3 — 2026-12-26
 
 Changes since 1.5.0-rc2. Versions are named 1.5-rc3, 1.5, 1.5-1 from here on.

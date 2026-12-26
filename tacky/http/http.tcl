@@ -40,6 +40,13 @@
 #       (a file body going up, a body coming down into a file): what the
 #       XMPP sessions ask before they judge a probe's silence.
 #
+#   tacky::http::carries_secret TEXT                     -> 0|1
+#       Whether a body carries one of OAuth's secrets (code, code_verifier,
+#       refresh_token, client_secret), as a form's field or a JSON object's
+#       member at any depth: what makes a text body a secret by itself. For
+#       a caller that sends the text as a file (`path`), which is not read:
+#       it says the answer in the spec's `secret_body`.
+#
 # HANDLE is a name (https1, https2, ...), never reused. An unknown or closed
 # handle is BAD_HANDLE for start, cancel and close.
 #
@@ -105,7 +112,7 @@
 # tacky::core::net::tls channel whose certificate passed only by the
 # user's exception (`-ignore-sha256` until `-ignore-until`, the one leaf the user was shown, unverified; a pin does not count), a request that
 # would send a credential (an Authorization, Proxy-Authorization or Cookie
-# header, or a text body that is a secret) ends with "the server's
+# header, or a body that is a secret) ends with "the server's
 # certificate is accepted only by an exception; no credential is sent over
 # it" before any of it goes out, as the XMPP session keeps to channel-bound
 # mechanisms on such a stream (connect.tcl).

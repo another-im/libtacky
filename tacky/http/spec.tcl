@@ -14,11 +14,13 @@
 #                    held in memory); a PUT's or POST's body file
 #   body             a PUT's or POST's body as text, sent as UTF-8
 #   type             the Content-Type of a body
-#   secret_body      1: the text body is a secret (a sign-in code, a token):
+#   secret_body      1: the body is a secret (a sign-in code, a token):
 #                    repeated within the origin only (redirect.tcl) and not
 #                    sent over a certificate only an exception let through
-#                    (connect.tcl). 0 (the default): only when it carries
-#                    one of OAuth's secrets, in a form or in JSON
+#                    (connect.tcl). 0 (the default): only when it is a text
+#                    that carries one of OAuth's secrets, in a form or in
+#                    JSON; a file body is not read for one, so a caller that
+#                    has its text asks carries_secret (http.tcl)
 #   headers          {NAME VALUE ...} for the origin only (request.tcl)
 #   timeout_ms       one deadline for the whole transfer, redirects
 #                    included; 0 is none
