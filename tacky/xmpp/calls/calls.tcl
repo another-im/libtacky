@@ -3608,7 +3608,8 @@ tacky::type tacky_calls {
 
     # Our screen in a new local offer: {sdp added dead}, its section marked
     # a=content:slides, share_name learnt, and the added sections that bring
-    # nothing (a screen taken off since, its line inactive) left out as dead.
+    # nothing (a screen taken off since, its line inactive, on a native pc also
+    # before it was ever offered) left out as dead.
     method ScreenInOffer {sid sdp added} {
         set call [$record get $sid]
         set native [$peerconnection can ownsPc]
@@ -3630,7 +3631,7 @@ tacky::type tacky_calls {
                 set ours [expr {$track eq "screen" || "slides" in [split [string range \
                     [lsearch -inline [dict get $s lines] a=content:*] 10 end] ,]}]
             }
-            if {[dict exists $call contents $mid] && "a=inactive" in [dict get $s lines]} {
+            if {"a=inactive" in [dict get $s lines] && ($native || [dict exists $call contents $mid])} {
                 lappend dead $mid
             } elseif {$ours && [dict get $call share] && $found eq ""
                     && [dict get $call share_track] ne ""} {

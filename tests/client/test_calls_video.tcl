@@ -2602,6 +2602,19 @@ test video-two-half-taken-back-while-held {the same with its camera in the one c
         v2_held_back [list [v2_their_screen] [v_content initiator v1 CC:DD]]
     } -result {{} {{content-accept v1} {session-info {}}} 0}
 
+test video-two-a-line-never-offered-and-given-up {our screen gave way to theirs and was stopped before it was offered again: the line made for that offer, inactive, adds nothing} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee_share]
+        v2_theirs $sid s1 initiator
+        c.calls set_screen_share -sid $sid -enabled 0
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {s1 "" recvonly 9}]
+        v2_settle
+        v2_mark
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer {s1 "" recvonly 9 2 "" inactive 9}]
+        list [v_sent] [v_mlines [vn_remote_sdp answer]]
+    } -result {{} {{audio 9 0} {video 9 s1} {video 0 2}}}
+
 test video-two-camera-lost-to-theirs-comes-again {our camera's content-add gives way to the initiator's action, and the camera is offered again after it} \
     {*}$native_env -body {
         v2_caps
