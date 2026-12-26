@@ -65,7 +65,7 @@ tacky::type tacky_matrix_devicetrust {
     # -sendertrustcmd for `encryption matrix`): blocked, or unverified on a
     # user who is verified, by the master key or by a device (UserVerified):
     # one a send would give no key to.
-    method senderUntrusted {fromJid fp} {
+    method senderUntrusted {fromJid fp {occupant ""}} {
         if {$fp eq ""} { return 0 }
         # Every device/ row of that ed25519 key: where two devices are
         # of one key, which of them wrote is not known, and one that is not

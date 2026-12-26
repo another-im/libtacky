@@ -111,21 +111,58 @@ test chatmail-first-contact-then-encrypted {
         [dict get [c chatmail contact -jid [::mf::bobJid]] source]
 } -result {0 1 {} 1 1 {hello ann} {hi bob} openpgp 1 autocrypt}
 
-test chatmail-a-key-not-verified-by-securejoin-marks-the-row {
-    a row of an encrypted mail signed by a key bob only learned from Autocrypt is served untrusted_sender 1 (RowToDict); once SecureJoin verified ann the same row is not (review r13p2 M4)
+test chatmail-the-known-key-marks-no-row {
+    a row signed by the first key seen of a contact the user has written to is served without untrusted_sender, as after SecureJoin; before the user wrote to them, by a new key until it is accepted (then the old one's rows), and unsigned it is served with it
 } {*}$::mf::common -body {
     ::mf::hello
     set chat [::mf::annJid]
-    set ts [dict get [::mf::last e $chat] timestamp]
-    set before [lindex [e message messagestore get ids $chat [list $ts]] 0]
-    set code [::mf::classic [dict get [c chatmail invite] code]]
+    set marks [list apply {{chat} {
+        lmap r [::mf::rowsOf e $chat] {
+            if {[dict get $r own_id] ne "" || [dict get $r encryption] ne "openpgp"} continue
+            dict getdef [e message messagestore RowToDict $r] untrusted_sender 0
+        }
+    }} $chat]
+    set mail [list apply {{chat key sign text} {
+        set id Mr.[binary encode hex [::tacky::crypto::random 11]]@example.net
+        set o [dict create from {addr ann@example.net} to bob@example.org msgid $id text $text]
+        if {$key ne ""} { dict set o autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@example.net $key] }
+        set ct [::tacky::openpgp encrypt [dict get [::tacky::xmpp::chatmail compose $o] message] -to [list [e ox public]] \
+            {*}[if {$sign ne ""} {list -sign $sign}]]
+        e conn feed [j message -type chat -from $chat -to bob@example.org -id $id {
+            j mail -ns https://ns.another.im/mail/0 -id $id -from ann@example.net { j encrypted -body [binary encode base64 $ct] }
+        }]
+        ::mf::pump
+    }} $chat]
+    set out [list [{*}$marks]]
+    # As if bob had never written to her.
+    oo::objdefine e.message.messagestore { method hasOwn {jid} { return 0 } }
+    lappend out [{*}$marks]
+    oo::objdefine e.message.messagestore { deletemethod hasOwn }
+    {*}$mail "" "" unsigned
+    set new [::tacky::openpgp keygen Ann ann@example.net]
+    {*}$mail [dict get $new public] [dict get $new secret] "new phone"
+    lappend out [{*}$marks]
+    e chatmail accept_key -jid $chat -fpr [dict get $new fpr]
+    lappend out [{*}$marks]
+} -result {0 1 {0 1 1} {1 1 0}}
+
+test chatmail-in-a-room-the-known-key-is-its-members {
+    a row in a group's room is trusted by the known key of the member who wrote it: not by another member's, though verified, nor where the row names no author
+} {*}$::mf::common -body {
+    ::mf::hello
+    set room [c chatmail create_group -name Team -members [list [::mf::bobJid]]]
     ::mf::pump
-    e chatmail join -code $code
+    c message send -chat $room?join -body "for the team"
     ::mf::pump
-    set after [lindex [e message messagestore get ids $chat [list $ts]] 0]
-    list [dict get $before encryption] [dict getdef $before untrusted_sender 0] \
-        [dict get [e chatmail contact -jid $chat] verified] [dict getdef $after untrusted_sender 0]
-} -result {openpgp 1 1 0}
+    set theirs [e chatmail RoomJid [c chatmail GidOf $room]]?join
+    e message send -chat $theirs -body "agreed"
+    ::mf::pump
+    set r [::mf::last c $room?join]
+    set k [::tacky::openpgp keygen Carol carol@example.org]
+    c chatmail Verify carol@example.org [dict get $k public] [clock seconds]
+    list [dict get $r body] [dict get $r occupant_id] [dict getdef [c message messagestore RowToDict $r] untrusted_sender 0] \
+        [lmap o {mail:carol@example.org mail:bob@example.org ""} { c chatmail senderUntrusted $room/Bob pgp:[dict get $k fpr] $o }]
+} -result {agreed mail:bob@example.org 0 {0 1 1}}
 
 test chatmail-our-row-is-confirmed-by-the-gateways-receipt {
     the gateway's XEP-0184 receipt for the Message-ID marks our row received
@@ -381,8 +418,8 @@ test chatmail-securejoin-into-a-group {
         [lsearch -inline [lmap e [::mf::events chatmail <SecureJoin>] { list [dict get $e -role] [dict get $e -step] [dict get $e -group] }] {joiner done *}]
 } -result {1 abcdefghijk@delta.example.org {ann@example.net bob@example.org} {ann@example.net bob@example.org} Team 1 {joiner done abcdefghijk}}
 
-test chatmail-untrusted-sender-until-securejoin {
-    a signed mail from a sender not verified, and an unsigned one, are untrusted_sender in the row a host gets; after SecureJoin a signed mail from that sender is not; our own row is not
+test chatmail-an-unsigned-mail-is-untrusted {
+    an unsigned mail is untrusted_sender in the row a host gets; one signed by the key of a sender written to is not, before SecureJoin and after; our own row is not
 } {*}$::mf::common -body {
     ::mf::hello
     set dict [list apply {{cl chat} { $cl message messagestore RowToDict [::mf::last $cl $chat] }}]
@@ -409,7 +446,7 @@ test chatmail-untrusted-sender-until-securejoin {
     dict set after body [dict get [::mf::last e [::mf::annJid]] body]
     list $signed [dict get $unsignedRow body] [dict getdef $unsignedRow untrusted_sender 0] \
         [dict getdef $ownRow untrusted_sender 0] [dict get $after body] [dict getdef $after untrusted_sender 0]
-} -result {1 unsigned 1 0 {verified now} 0}
+} -result {0 unsigned 1 0 {verified now} 0}
 
 # ---- a malicious gateway ------------------------------------------------------
 

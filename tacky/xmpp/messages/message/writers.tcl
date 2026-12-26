@@ -82,7 +82,8 @@ if 0 {
       Vouches BARE             1 for a sender it knows (IsStranger)
       Admitted NODE TS {CHAT IDS CLOCK}  1 when a stranger's archived message
                                was one of a group's, and is filed there
-      senderUntrusted FROM FP  1, 0, or "" when it is no signer of its own
+      senderUntrusted FROM FP OCCUPANT  1, 0, or "" when it is no signer of
+                               its own
 
     A chat it ever sealed (`mark`, kept in the store) takes nothing
     in the clear when the module is off, or does not know the chat for its

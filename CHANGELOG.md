@@ -17,6 +17,7 @@ For the host application
 - calls: `<VideoPreviewEnded>` tells when our self-view ends while the call goes on; a host that captures by itself has to stop its camera
 - account: `oauth_begin` takes an optional `websocket_url` for an account not made yet, as `add` does: a domain without host-meta no longer waits 15 s
 - conn: `<ConnError>` has the `code` `TOKEN_UNUSABLE` when a linked device reached only the server's WebSocket, which cannot take its token
+- deltachat: `untrusted_sender` is 0 for a message signed by the key known as its sender's: verified, accepted, or the first one seen of a contact the user has written to; it was 1 until SecureJoin. It is 1 for one unsigned, by a new key, or in a group by a key known only from the group. No event tells when the first message to a contact changes it: read the page again
 
 Security
 - omemo: a message is marked `untrusted_sender` when the trust in its sender's device cannot be read, as with the other encryptions

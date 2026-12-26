@@ -319,7 +319,7 @@ tacky::type tacky_messagestore_dress {
     # trust, and whether what the row says of its encryption holds yet.
     method Trust {} {
         upvar 1 d d
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
@@ -337,11 +337,12 @@ tacky::type tacky_messagestore_dress {
             dict set d encryption_shown unknown
         }
         # An OpenPGP row: trusted only when signed by a key message's
-        # SenderUntrusted vouches for (sender_fp pgp:<fpr>); an unsigned one
-        # is untrusted.
+        # SenderUntrusted vouches for (sender_fp pgp:<fpr>), in a room as the
+        # occupant's; an unsigned one is untrusted.
         if {[dict get $d encryption] eq "openpgp"
                 && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
-                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
+                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp] \
+                        [dict getdef $d occupant_id ""]])} {
             dict set d untrusted_sender 1
         }
     }

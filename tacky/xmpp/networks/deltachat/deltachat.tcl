@@ -2250,7 +2250,6 @@ tacky::type tacky_chatmail {
         foreach k {verified_key public_key gossip_key} {
             if {[dict get $st $k] eq $key} { dict set st $k "" }
         }
-        set VerifiedFprs ""
         jlog inform "chatmail: a stored key of $addr that does not parse was dropped"
         $self SavePeer $addr $st
     }
@@ -2679,34 +2678,25 @@ tacky::type tacky_chatmail {
             "" urn:xmpp:sfs:0
     }
 
-    # Whether a row's signer is not the contact's verified key (messagestore
-    # RowToDict through message.tcl SenderUntrusted). In a room, whose rows
-    # name an occupant, whether it is nobody's verified key: whose nick it is
-    # was checked as the mail was opened (M1). "" for a sender of no mail
-    # chat.
-    method senderUntrusted {fromJid fp} {
+    # Whether a row's signer is not the key known as its sender's (KnownKey:
+    # verified, accepted, or the first one of somebody written to), for
+    # messagestore's rows through message.tcl SenderUntrusted. In a group's
+    # room the sender is the member OCCUPANT names (Open, carrier_author); a
+    # key known by the group's word alone is trusted by nobody. "" for a
+    # sender of no mail chat.
+    method senderUntrusted {fromJid fp {occupant ""}} {
         if {![string match pgp:* $fp]} { return "" }
         set fpr [string range $fp 4 end]
         if {[Bare $fromJid] eq [$client bare]} { return [expr {$fpr ne [$client ox fingerprint]}] }
         set addr [$self AddrOf $fromJid]
-        if {$addr ne ""} {
-            set v [$self VerifiedFpr $addr]
-            return [expr {$v eq "" || $v ne $fpr}]
+        if {$addr eq ""} {
+            if {[$self GidOf $fromJid] eq ""} { return "" }
+            if {$fpr eq [$client ox fingerprint]} { return 0 }
+            if {![string match mail:* $occupant]} { return 1 }
+            set addr [string range $occupant 5 end]
         }
-        if {[$self GidOf $fromJid] eq ""} { return "" }
-        if {$fpr eq [$client ox fingerprint]} { return 0 }
-        if {$VerifiedFprs eq ""} {
-            set VerifiedFprs [dict create "" ""]
-            foreach k [dict keys $St peer/*] {
-                if {[dict getdef [$self Get $k] verified_key ""] eq ""} continue
-                set a [string range $k 5 end]
-                dict set VerifiedFprs [$self VerifiedFpr $a] $a
-            }
-        }
-        expr {![dict exists $VerifiedFprs $fpr]}
+        expr {[$self KnownKey $addr] ne $fpr}
     }
-    # Every verified fingerprint, worked out once ("" when it is to be again).
-    variable VerifiedFprs ""
 
     # ================================================================ groups
 
@@ -3424,7 +3414,6 @@ tacky::type tacky_chatmail {
         if {$at ne ""} { dict set st step_at $at }
         $self SavePeer $addr $st
         $self Put who/[Fpr $key] $addr
-        set VerifiedFprs ""
         $self Later SubscribesAgain
         $self AdoptGroups $addr
         if {$old ne "" && $old ne [Fpr $key]} {

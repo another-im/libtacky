@@ -2116,8 +2116,9 @@ tacky::type tacky_message {
     # Whether an OMEMO row's sender device is not trusted now, for
     # messagestore's RowToDict (-sendertrustcmd): omemo's word, the bare JID
     # of a 1:1 sender (a room's row names an occupant, which omemo looks
-    # past).
-    method SenderUntrusted {fromJid fp} {
+    # past). OCCUPANT the row's occupant id, for a carrier whose rooms' rows
+    # name their author there.
+    method SenderUntrusted {fromJid fp {occupant ""}} {
         # A Matrix row opened with a session restored from the key backup
         # (eventsin.tcl FpOf): its sender is vouched for by
         # nothing.
@@ -2128,7 +2129,7 @@ tacky::type tacky_message {
         # or openpgp.tcl's to vouch for, nobody's while both are off.
         if {[string match pgp:* $fp]} {
             foreach mod [$writers carriers] {
-                if {[catch {$client $mod senderUntrusted $fromJid $fp} r]} { return 1 }
+                if {[catch {$client $mod senderUntrusted $fromJid $fp $occupant} r]} { return 1 }
                 if {$r ne ""} { return $r }
             }
             set r [$client ask of untrusted pgp $fromJid $fp]

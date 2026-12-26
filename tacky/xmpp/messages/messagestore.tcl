@@ -99,7 +99,8 @@ tacky::type tacky_messagestore {
     option -invitecmd -default ""
     # Optional: the command prefix that says whether an OMEMO row's sender
     # device is one the user does not trust now ({*}$cmd $fromJid $senderFp
-    # -> 0|1, omemo.tcl's senderUntrusted): Message.untrusted_sender, read
+    # -> 0|1, omemo.tcl's senderUntrusted; for an OpenPGP row its occupant
+    # id is a third word): Message.untrusted_sender, read
     # when the row is served, so a trust decision made since counts.
     option -sendertrustcmd -default ""
     # CHAT TS -> 1 for a row of ours whose encryption is not decided yet

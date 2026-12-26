@@ -40,8 +40,11 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   addresses (`addrs`).
 - Invite and Join: `chatmail invite` gives a code and a link to show as a
   QR code; `chatmail join` takes one scanned or pasted. Both sides end up
-  verified (`<Verified>`), which is the lock on their messages; before
-  that a row says `untrusted_sender`. A code
+  verified (`<Verified>`), told by `verified` of `chatmail contact`. A row says
+  `untrusted_sender` when it is not signed by the key known as its sender's: the
+  verified one, one accepted, or the first one seen of somebody the user has
+  written to. So a contact's messages lose the mark with the first message to
+  them, read again. A code
   works for anyone who scans it for 7 days; `invite` again makes a new one.
   A group's code from an app that leaves out the invite number is refused
   (`{CHATMAIL REFUSED v3}`).
