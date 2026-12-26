@@ -213,6 +213,14 @@ tacky::type tacky_tune {
         expr {$from eq [$self Me] || [$self Notify]}
     }
 
+    # A tune's uri as a host may be given it: a web page's, else "". A
+    # javascript:, file: or data: one, which a host's link view could run or
+    # open, is none.
+    proc WebUri {uri} {
+        if {[regexp -nocase {^https?://\S+$} $uri]} { return $uri }
+        return ""
+    }
+
     # The tune dict a <tune/> carries, "" for none.
     proc ParseTune {node} {
         set st [dict create artist "" length 0 rating 0 source "" title "" track "" uri ""]
@@ -232,6 +240,7 @@ tacky::type tacky_tune {
                 }
                 default {
                     set v [string range $v 0 [expr {$MaxText - 1}]]
+                    if {$k eq "uri"} { set v [WebUri $v] }
                 }
             }
             dict set st $k $v
@@ -258,6 +267,8 @@ tacky::type tacky_tune {
         if {$st eq ""} { return $e }
         dict set e active 1
         foreach k $FIELDS { dict set e $k [dict get $st $k] }
+        # (One kept by an earlier version, or our own, too.)
+        dict set e uri [WebUri [dict get $st uri]]
         dict set e received [expr {$at * 1000}]
         return $e
     }

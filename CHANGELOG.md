@@ -24,6 +24,7 @@ Security
 - matrix: a file forwarded, or a sticker sent, to an encrypted Matrix chat leaves no copy in the clear in the cache folder; those of earlier versions are deleted at the start. Its `path` is empty: it shows by its `url`
 - geoloc: a reader taken off with `set_allowed` while the connection was lost is taken off when it comes back; they could go on reading the location until the next sign-in
 - nick: a nickname a contact publishes is cleaned of control, direction and invisible characters and cut at 256 characters, as one carried by a message is
+- tune: the `uri` of a tune is an http or https one, else empty
 - matrix: keys of messages from before a device was linked go to a device of the user's own, and are asked of one, only where codes were compared; trust taken back ends that until a new comparison, cross-signed or not
 - sync: the keys that open older messages, kept for the user's other devices, are sealed to and taken from only those whose codes were compared
 - matrix: with `olm_enabled` 0 the first message of a gateway's encrypted chat no longer goes to the gateway in the clear: it is asked first whether the chat is encrypted, and a chat once known so takes nothing in the clear

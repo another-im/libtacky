@@ -3294,7 +3294,7 @@
         "source": {"type": "string", "required": true, "doc": "The album or other collection, '' for none."},
         "title": {"type": "string", "required": true, "doc": "The title, '' for none."},
         "track": {"type": "string", "required": true, "doc": "The track number or other identifier in the source, '' for none."},
-        "uri": {"type": "string", "required": true, "doc": "A URI about the track or artist, '' for none."}
+        "uri": {"type": "string", "required": true, "doc": "A web page about the track or artist, '' for none; since 1.5.0 an http or https one alone."}
       }
     },
     "UploadSlot": {

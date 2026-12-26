@@ -195,6 +195,22 @@ test tune-malformed-input {a bad length or rating reads as 0, an oversized text 
             [dict get [c tune get -jid bob@example.com] active]
     } -result {0 0 1024 0}
 
+test tune-only-a-web-page-is-a-tunes-uri {of a contact's tune's uri only an http or https one reaches the host, in <Changed> and in get; a tune of another alone is none; one kept by an earlier version is not told either} \
+    {*}$tune_common -body {
+        set ::uris {}
+        tacky listen tune <Changed> {apply {{ev} { lappend ::uris [dict get $ev -uri] }}}
+        set out {}
+        foreach uri {javascript:alert(1) file:///etc/passwd data:text/html,x "https://a.example/ b" HTTPS://a.example/x http://a.example/y} {
+            c.conn feed [tune_push alice@example.com [tune_node [list title $uri uri $uri]]]
+            lappend out [dict get [c tune get -jid alice@example.com] uri]
+        }
+        c.conn feed [tune_push bob@example.com [tune_node {uri javascript:alert(1)}]]
+        lappend out [dict get [c tune get -jid bob@example.com] active]
+        set kept [dict create artist A length 0 rating 0 source "" title "" track "" uri file:///etc/passwd]
+        lappend out [dict get [::tacky_tune::Entry bob@example.com $kept 1] uri]
+        list $out $::uris
+    } -result {{{} {} {} {} HTTPS://a.example/x http://a.example/y 0 {}} {{} {} {} {} HTTPS://a.example/x http://a.example/y}}
+
 test tune-empty-retract-stranger {an empty <tune/> and a retraction say none; a stranger's tune is dropped} \
     {*}$tune_common -body {
         c.conn feed [tune_push alice@example.com [tune_node {title A}]]
