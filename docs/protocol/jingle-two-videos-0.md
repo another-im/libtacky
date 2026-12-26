@@ -71,9 +71,13 @@ In a group call the leg puts the screen in the camera's place instead.
 
 One exchange runs at a time. When two content-adds cross, the session's
 initiator wins (XEP-0166 §7.2.16): it answers the other's with `<conflict/>`
-and `<tie-break/>` and goes on with its own. The responder drops its own,
-answers the initiator's, and sends its own again afterwards. A content-add
-that meets an ICE restart is answered the same way. All of this is between
+and `<tie-break/>` and goes on with its own. The responder drops its own
+and, where the tie-break has not come yet, says so with a content-remove: an
+initiator that took its change back meanwhile would accept what is dropped.
+An initiator that did not has no such content and answers `<bad-request/>`,
+which the responder ignores. The responder then answers the initiator's and
+sends its own again afterwards. A responder's content-add that meets an ICE
+restart is answered with the tie-break too. All of this is between
 two entities that have the feature; with any other nothing of libtacky's
 Jingle changed.
 

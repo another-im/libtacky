@@ -754,6 +754,12 @@ tacky::type tacky_calls_renegotiation {
         set reneg [$record get $sid reneg]
         $record untimer $sid reneg
         $record set $sid reneg ""
+        # Not turned away yet: a peer that took its own change back before ours
+        # came has nothing for ours to lose to, and accepts what is dropped here.
+        if {![dict get $reneg lost]} {
+            $calls SendContentAction $sid content-remove \
+                [lmap name [dict get $reneg names] {list [$self OurCreator $sid] $name ""}]
+        }
         if {[$calls peerconnection can ownsPc]} {
             $self YieldNative $sid [dict get $reneg offer] [dict get $reneg names]
             return

@@ -2120,7 +2120,7 @@ proc v2_after_theirs {sid t} {
 }
 set V2_AFTER {{{republish-track TRACK} {set-remote-description answer} {set-remote-description offer} {set-local-description answer}} 1 {{content-accept s1} {content-add 2}} 1 s1 {{audio 9 0} {video 0 1} {video 9 s1}} {{audio 9 0} {video 9 s1} {video 9 2}} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s1}}}
 
-test video-two-crossing-theirs-first {both add at once, the call theirs, their content-add read before the tie-break of ours: theirs is taken, ours offered again after it without a new pick} \
+test video-two-crossing-theirs-first {both add at once, the call theirs, their content-add read before the tie-break of ours: ours is said to be dropped, theirs is taken, ours offered again after it without a new pick} \
     {*}$native_env -body {
         v2_caps
         set sid [v2_callee_share]
@@ -2129,7 +2129,7 @@ test video-two-crossing-theirs-first {both add at once, the call theirs, their c
         v2_mark
         v2_theirs $sid s1 initiator
         v2_after_theirs $sid $t
-    } -result $V2_AFTER
+    } -result [lreplace $V2_AFTER 2 2 {{content-remove 1} {content-accept s1} {content-add 2}}]
 
 test video-two-crossing-the-tie-break-first {the same with the tie-break read first: ours waits for theirs} \
     {*}$native_env -body {
@@ -2613,7 +2613,7 @@ test video-two-camera-lost-to-theirs-comes-again {our camera's content-add gives
         vn_mark
         v2_settle
         list [v2_media] [v_sent]
-    } -result {{{add-track video-2 -kind video -direction sendrecv -own-line 1} {attach-video-sender video-2 -device-id {}} {set-local-description offer}} {{content-add 1} {content-accept s1}}}
+    } -result {{{add-track video-2 -kind video -direction sendrecv -own-line 1} {attach-video-sender video-2 -device-id {}} {set-local-description offer}} {{content-add 1} {content-remove 1} {content-accept s1}}}
 
 test video-two-a-screen-that-cannot-be-offered-again-ends {the backend cannot put the screen on a line of the next offer: the share ends and is said to have} \
     {*}$native_env -body {
