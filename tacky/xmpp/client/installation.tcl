@@ -1405,15 +1405,23 @@ tacky::type tacky_type {
     # as `setting set -acc` builds one); an anonymous account not built
     # keeps nothing and starts from the installation's value anyway.
     method PrivacyToAccounts {key value} {
-        set full [expr {![catch {$storage state} st] && $st in {plaintext unlocked}}]
-        foreach jid [$self account list] {
-            if {[catch {jid norm $jid} n]} { set n $jid }
-            if {[info commands $self.client($n)] eq ""
-                    && (!$full || [$account IsAnonymous $n])} continue
+        foreach n [$self WritableAccounts] {
             if {[catch {[$self client $n] setting set -key $key -value $value} err]} {
                 jlog inform "privacy: $key not written for $n: $err"
             }
         }
+    }
+
+    # The accounts of PrivacyToAccounts.
+    method WritableAccounts {} {
+        set full [expr {![catch {$storage state} st] && $st in {plaintext unlocked}}]
+        set out {}
+        foreach jid [$self account list] {
+            if {[catch {jid norm $jid} n]} { set n $jid }
+            if {[info commands $self.client($n)] ne ""
+                    || ($full && ![$account IsAnonymous $n])} { lappend out $n }
+        }
+        return $out
     }
 
     # An installation-wide setting was written (tacky_setting -onchange): the
@@ -1430,8 +1438,11 @@ tacky::type tacky_type {
     # built later reads the setting itself.
     method SettingChanged {key value} {
         if {$key eq "keep_attachments_decrypted"} {
-            foreach client [info commands "$self.client(*)"] {
-                catch {$client file OnSetting $key $value}
+            # (A disabled account's files too.)
+            foreach n [$self WritableAccounts] {
+                if {[catch {[$self client $n] file OnSetting $key $value} err]} {
+                    jlog inform "files: $key not carried out for $n: $err"
+                }
             }
         }
         # A privacy choice (privacy.tcl) written for the installation, as a

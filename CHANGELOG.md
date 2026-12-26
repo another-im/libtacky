@@ -35,6 +35,7 @@ Fixes
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
 - storage: `close_main` waits for a group call or a voice channel as for a call; it ended them when a phone locked
 - rooms: the old messages a first join brings are not counted as unread, unless a read point of another device says so
+- files: turning the encryption of received files on or off reaches the files of a disabled account too
 - matrix: switching `olm_enabled` on works at once; a message sent before the next connection was not sealed and stayed waiting
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
 - calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)

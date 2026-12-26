@@ -953,6 +953,50 @@ proc up_readb_storage {path} {
     try { return [read $f] } finally { close $f }
 }
 
+# (Its client is built for the walk; one that is there already is not enough.)
+test storage-keep-decrypted-reaches-a-disabled-account-s-files \
+    {keep_attachments_decrypted turned off seals the plaintext OMEMO file of a disabled account whose client nobody built, and turned on opens it again, after a restart too} \
+    -setup {
+        storagetest_stub_tacky
+        lassign [storagetest_newdirs] cfg data cache
+        proc storagetest_start {} {
+            upvar cfg cfg data data cache cache
+            tacky_type create ::t -media-backend remote -transient 0 \
+                -config-dir $cfg -data-dir $data -cache-dir $cache
+        }
+        proc storagetest_swept {} {
+            set c [t client foo@example.com]
+            for {set i 0} {$i < 1000 && [$c file Sweeping]} {incr i} { update }
+        }
+        storagetest_start
+        t account add -acc foo@example.com -enabled 0
+        t setting set -key keep_attachments_decrypted -value 1
+        set aesUrl "aesgcm://example.com/up/pic.png#[string repeat 00 12][string repeat 11 32]"
+        set omemoFull [file join $data attachments [attachment_url_hash $aesUrl].png]
+        file mkdir [file dirname $omemoFull]
+        set fh [open $omemoFull wb]; puts -nonewline $fh "plaintext attachment bytes"; close $fh
+        storagetest_plant_chat_message [file join $data foo@example.com.aps] $aesUrl
+        t destroy
+    } -cleanup {
+        catch {t destroy}
+        rename storagetest_start {}
+        rename storagetest_swept {}
+        storagetest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        set res {}
+        foreach v {0 1} {
+            storagetest_start
+            lappend res built=[expr {[info commands ::t.client(foo@example.com)] ne ""}]
+            t setting set -key keep_attachments_decrypted -value $v
+            lappend res there=[expr {[info commands ::t.client(foo@example.com)] ne ""}]
+            storagetest_swept
+            lappend res plain=[expr {[up_readb_storage $omemoFull] eq "plaintext attachment bytes"}]
+            t destroy
+        }
+        set res
+    } -result {built=0 there=1 plain=0 built=0 there=1 plain=1}
+
 # OMEMO files are ciphertext under their key rows in every storage mode
 # (files/file.tcl), so `encrypt` seals only what is still plaintext and
 # `decrypt` leaves every file as it is.
