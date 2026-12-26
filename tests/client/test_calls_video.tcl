@@ -2523,6 +2523,23 @@ test video-two-both-stop-at-once {both take their screens off at the same moment
             [llength [c.calls ContentsOf $sid video]]
     } -result {{{content-remove 2}} {{audio 9 0} {video 9 1} {video 0 s1} {video 0 2}} 1 2}
 
+test video-two-an-answer-stays-inside-our-offer {a line the peer offered and our pc answered inactive: the peer's description still says it receives there, and the answer to our next offer does not} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        set c [v_content responder v1 CC:DD]
+        dict set c attrs senders initiator
+        c.conn feed [v_action $sid content-add [list $c]]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 v1 "" inactive 9}]
+        c.calls set_screen_share -sid $sid -enabled 1
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [v2_offer [list 1 video sendrecv 9 v1 "" inactive 9 2 [v2_track $sid] sendonly 9]]
+        v2_taken $sid
+        lmap s [dict get [calls_sdp_split [vn_remote_sdp answer]] sections] {
+            list [dict get $s mid] [lsearch -all -inline -regexp [dict get $s lines] {^a=(sendrecv|sendonly|recvonly|inactive)$}]
+        }
+    } -result {{0 a=sendrecv} {1 a=sendrecv} {v1 a=inactive} {2 a=recvonly}}
+
 test video-two-camera-lost-to-theirs-comes-again {our camera's content-add gives way to the initiator's action, and the camera is offered again after it} \
     {*}$native_env -body {
         v2_caps

@@ -621,6 +621,40 @@ proc calls_sdp_rejected {section} {
     return $section
 }
 
+# The answer the peer's description $sdp makes to our offer $offer: aligned to
+# it (calls_sdp_align), and no line sending or receiving where the offer does
+# not (RFC 3264 6.1). The description is the peer's own word on a line, which
+# our answer to it may have narrowed, and a pc refuses the whole answer for
+# one such line.
+proc calls_sdp_answer {sdp offer reject version} {
+    set offered {}
+    foreach s [dict get [calls_sdp_split $offer] sections] { dict set offered [dict get $s mid] [calls_sdp_direction $s] }
+    set split [calls_sdp_split [calls_sdp_align $sdp $offer $reject $version]]
+    set lines [dict get $split head]
+    foreach s [dict get $split sections] {
+        set dir [calls_sdp_direction $s]
+        set may [dict getdef $offered [dict get $s mid] sendrecv]
+        set send [expr {$dir in {sendrecv sendonly} && $may in {sendrecv recvonly}}]
+        set recv [expr {$dir in {sendrecv recvonly} && $may in {sendrecv sendonly}}]
+        set to [lindex {inactive recvonly sendonly sendrecv} [expr {2 * $send + $recv}]]
+        if {$to eq $dir} {
+            lappend lines {*}[dict get $s lines]
+            continue
+        }
+        foreach line [dict get $s lines] { if {$line ne "a=$dir"} { lappend lines $line } }
+        lappend lines a=$to
+    }
+    return "[join $lines "\r\n"]\r\n"
+}
+
+# The direction of a section, sendrecv where it says none (RFC 8866 6.7).
+proc calls_sdp_direction {section} {
+    foreach dir {sendonly recvonly inactive} {
+        if {"a=$dir" in [dict get $section lines]} { return $dir }
+    }
+    return sendrecv
+}
+
 # $sdp with its m-sections in the order of $template's (RFC 3264 8: a
 # description keeps every m-line of the last, in place), its own the
 # template lacks after them; a mid of the template's $sdp has not, or one

@@ -308,7 +308,7 @@ tacky::type tacky_calls_renegotiation {
             if {[catch {$self RemoteSdp $sid [dict get $call remote_jingle] 1} base]} {
                 jlog warn "call $sid: no answer for the host's offer: $base"
             } else {
-                set answer [calls_sdp_align $base $offer $reject [$self NextSdpVersion $sid]]
+                set answer [calls_sdp_answer $base $offer $reject [$self NextSdpVersion $sid]]
                 if {[$calls peerconnection remote $sid answer $answer] eq "gone"} return
             }
         }
@@ -409,7 +409,7 @@ tacky::type tacky_calls_renegotiation {
         $record set $sid remote_jingle $merged
         set accepted [calls_jingle_only $merged $names]
         $calls NoteContents $sid $accepted
-        set answer [calls_sdp_align $base [dict get $reneg offer] $rejected \
+        set answer [calls_sdp_answer $base [dict get $reneg offer] $rejected \
             [$self NextSdpVersion $sid]]
         if {[$calls peerconnection remote $sid answer $answer] eq "gone"} return
         $calls NotePeerCategory $sid $accepted $from

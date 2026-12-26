@@ -3202,7 +3202,7 @@ tacky::type tacky_calls {
         if {$sdp eq ""} return
         # Our offer keeps the line of a video that was left out, rejected or
         # removed, which the session's description no longer has.
-        set sdp [calls_sdp_align $sdp [$record get $sid local_sdp] {} [$self NextSdpVersion $sid]]
+        set sdp [calls_sdp_answer $sdp [$record get $sid local_sdp] {} [$self NextSdpVersion $sid]]
         if {[$peerconnection remote $sid answer $sdp] ne "ok"} return
         $self SendIceCredentials $sid
     }
