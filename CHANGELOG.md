@@ -93,6 +93,7 @@ Closed issues
 - calls: camera and screen together: both ending their shares at the same moment no longer leaves a later screen of one of them unseen by the other
 - calls: camera and screen together: a screen stopped and shared again at once, or shared as the call finds a new path, is no longer refused for the rest of the call
 - calls: camera and screen together: a share taken back at the moment the other side starts one no longer leaves an empty screen in the call or keeps the other from being seen
+- calls: a camera turned on while the call finds a new path comes on after it, instead of being refused
 - calls: a call with Psi 2.0 in an OMEMO chat connects (#135)
 - calls: ending a screen share with no camera to open ends the picture on the other side too (#139)
 - history: a device of yours older than 1.4 is named once, by `<DeviceOutdated>` (#81)

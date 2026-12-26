@@ -169,8 +169,10 @@ tacky::type tacky_calls_pictures {
         # Our offer is on its way already (its localDescription to come).
         if {[$record get $sid vsend]} { return 1 }
         set why [$calls RenegBlocked $sid]
-        # The screen's own exchange under way: the camera right after it.
-        if {$why ne "" && [$calls TwoVideoPeer $sid] && [$calls RenegBusy $sid]} {
+        # The screen's own exchange under way, or an ICE restart: the camera
+        # right after it (RenegNext).
+        if {$why ne "" && ([$calls TwoVideoPeer $sid] && [$calls RenegBusy $sid]
+                || [$record get $sid restarting] && [$calls Established $sid])} {
             $record set $sid video_due [if {$source eq ""} {string cat camera} else {string cat $source}]
             return 1
         }

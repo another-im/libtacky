@@ -3184,7 +3184,11 @@ tacky::type tacky_calls {
         }
         switch -- [lindex [$peerconnection remote $sid offer $sdp] 0] {
             gone  return
-            error { $record set $sid restarting 0; return }
+            error {
+                $record set $sid restarting 0
+                $self RenegSettled $sid
+                return
+            }
         }
         if {![$peerconnection can autoAnswer]} {
             $peerconnection media $sid setLocalDescription -type answer

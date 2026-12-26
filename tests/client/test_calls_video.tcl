@@ -1929,6 +1929,26 @@ test video-two-camera-and-screen-in-quick-succession {the camera turned on while
         list $early [llength [vn_calls add-track]] [v2_told $sid]
     } -result {1 2 {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 1}}}
 
+test video-native-camera-on-during-an-ice-restart {the camera turned on while an ICE restart has the pc waits for it and is offered then, not refused, whatever the peer takes; off again meanwhile, nothing is offered} \
+    {*}$native_env -body {
+        v2_caps
+        set out {}
+        foreach {how presses} {two 1 one 1 two {1 0} two {1 0 1}} {
+            set sid [v2_call $how 0]
+            mockrtc::fire [vn_pc $sid] connectionState state failed
+            foreach on $presses { c.calls set_video -sid $sid -on $on }
+            set early [llength [vn_calls add-track]]
+            mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [string map {abcd wxyz} $::AUDIO_OFFER]
+            c.conn feed [v_action $sid transport-info [list [j content -creator initiator -name 0 {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew
+            }]] ti1]
+            v2_settle
+            lappend out $early [llength [vn_calls add-track]] [llength [v_events $sid <Renegotiated>]]
+            c.calls hangup -sid $sid
+        }
+        set out
+    } -result {0 1 0 0 1 0 0 0 0 0 1 0}
+
 test video-two-stopped-before-it-is-offered {the share ended while its offer is being made: the capture is let go at once and nothing of it reaches the peer} \
     {*}$native_env -body {
         v2_caps
