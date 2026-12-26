@@ -23,7 +23,7 @@ contributors stays under its authors' own notices.
   tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`: 74 modules, 718
-methods, 267 events, 271 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
+methods, 268 events, 271 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
 of it, with the Tcl reference and the guides under `docs/`. The handbook
 (`make handbook`) and the host bindings are generated from the schema.
 
