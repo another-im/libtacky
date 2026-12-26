@@ -82,7 +82,18 @@
 # full client of it has run yet), and an inbox
 # past MAX_ROWS rows or MAX_BYTES bytes, which a call tier left up for weeks
 # on a busy account could reach. What such a message says of whom the account
-# knows is still taken into the hints (client.tcl CallInboxKeep).
+# knows is still taken into the hints (client.tcl CallInboxKeep), and with a
+# full inbox the host is still told of it: a notice needs no row. The walk
+# then reads and tells its pages too and keeps none, `walked` beside the
+# cursor saying how far, so that the next one does not begin with them again.
+#
+# Who may fill it: what comes from somebody the account does not know by the
+# hints (`outsider`), whatever it is, has a share of the inbox alone,
+# STRANGERS_ROWS and STRANGERS_BYTES, and one sender of them STRANGER_ROWS and
+# STRANGER_BYTES of it, so one who floods leaves room for the first message of
+# another. Past it his are dropped as in a full inbox, and a walked page is
+# sealed without them. `s:<hash>` counts one's, {ROWS BYTES}; they go as the
+# inbox is emptied. Without hints nobody is told apart.
 
 package require tacky::crypto
 
@@ -92,6 +103,11 @@ namespace eval ::tacky::callinbox {
     variable LABEL tacky-callinbox-v1
     variable MAX_ROWS 50000
     variable MAX_BYTES [expr {64 * 1024 * 1024}]
+    # The share of all strangers together, and of one of them.
+    variable STRANGERS_ROWS 10000
+    variable STRANGERS_BYTES [expr {16 * 1024 * 1024}]
+    variable STRANGER_ROWS 200
+    variable STRANGER_BYTES [expr {1024 * 1024}]
     # The callers whose turned-away call is kept (`keep_call`), at most.
     variable CALLS_MAX 100
     # How far into a body `mentions_us` looks for our nick.
@@ -100,8 +116,8 @@ namespace eval ::tacky::callinbox {
     # (CallInboxWalk), the archive's <result/>s as they came, in order.
     variable PAGE_NS https://ns.another.im/callinbox/0
     # What `seal` knows of each accounts.db inbox: callStore,jid -> {rows
-    # bytes seq}, read from the file once per process and kept up to date by
-    # `seal` and `remove`.
+    # bytes seq srows sbytes} (the last two the strangers'), read from the
+    # file once per process and kept up to date by `seal` and `remove`.
     variable Known [dict create]
 }
 
@@ -151,17 +167,26 @@ proc ::tacky::callinbox::Counters {callStore acc} {
         }] rows bytes
         set seq [$callStore module_get_text $acc $MODULE seq]
         if {![string is wide -strict $seq]} { set seq 0 }
-        dict set Known $k [dict create rows $rows bytes [expr {wide($bytes)}] seq $seq]
+        set srows 0
+        set sbytes 0
+        foreach {key value} [$callStore module_prefix $acc $MODULE s:] {
+            lassign [Tally $value] n b
+            incr srows $n
+            incr sbytes $b
+        }
+        dict set Known $k [dict create rows $rows bytes [expr {wide($bytes)}] seq $seq \
+            srows $srows sbytes $sbytes]
     }
     dict get $Known $k
 }
 
 # A stanza sealed into the account's inbox in accounts.db, committed when
 # this returns, with EXTRA (more ops of accounts.db's, the walk's cursor) in
-# the same commit. Returns "" when it was, else why not: `nokey` (no public
-# key yet), `full` (past the caps), `noaccount`. A failed write raises: the
-# caller acks nothing.
-proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs {extra {}}} {
+# the same commit. FROM, {HASH {ROWS BYTES} ...}, is what of it is strangers'
+# (`outsider`), BYTES "" for all of the row. Returns "" when it was, else why
+# not: `nokey` (no public key yet), `full` (past the caps), `noaccount`. A
+# failed write raises: the caller acks nothing.
+proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs {extra {}} {from {}}} {
     variable MODULE
     variable LABEL
     variable Known
@@ -177,6 +202,17 @@ proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs {extra {}}} {
     set env [::tacky::crypto::box_seal $LABEL $pub $plain]
     set seq [expr {max(wide($arrivalUs), [dict get $c seq] + 1)}]
     set key [format q:%020lld $seq]
+    set srows [dict get $c srows]
+    set sbytes [dict get $c sbytes]
+    dict for {who tally} $from {
+        lassign $tally n b
+        if {$b eq ""} { set b [string length $env] }
+        incr srows $n
+        incr sbytes $b
+        lassign [Tally [$callStore module_get_text $acc $MODULE s:$who]] n0 b0
+        lappend extra [::tacky::core::storage::op_module_put_text $acc $MODULE s:$who \
+            [list [expr {$n0 + $n}] [expr {$b0 + $b}]]]
+    }
     $callStore commit [list \
         [::tacky::core::storage::op_module_put $acc $MODULE $key $env] \
         [::tacky::core::storage::op_module_put_text $acc $MODULE seq $seq] \
@@ -185,13 +221,74 @@ proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs {extra {}}} {
     if {[$callStore holding]} { $callStore settle }
     dict set Known [list $callStore $acc] [dict create \
         rows [expr {[dict get $c rows] + 1}] \
-        bytes [expr {[dict get $c bytes] + [string length $env]}] seq $seq]
+        bytes [expr {[dict get $c bytes] + [string length $env]}] seq $seq \
+        srows $srows sbytes $sbytes]
     return ""
 }
 
+# A tally as kept, {ROWS BYTES}.
+proc ::tacky::callinbox::Tally {value} {
+    lassign $value n b
+    if {![string is entier -strict $n] || ![string is entier -strict $b]} { return {0 0} }
+    list $n $b
+}
+
+# The hash of who sent STANZA (as `notice` sees it) where the account does not
+# know him by HINTS, "" where it does, it is our own or a carbon, or nobody can
+# be told apart (no hints, or a sender that may be a room of ours).
+proc ::tacky::callinbox::outsider {stanza ownJid carbon hints} {
+    if {$carbon ne "" || ![llength $hints] || [dict getdef $hints anyroom 0]} { return "" }
+    set from [xsearch $stanza -get @from]
+    if {$from eq "" || ![jid valid $from]} { return "" }
+    set bare [jid norm [jid bare $from]]
+    if {$bare eq [jid norm [jid bare $ownJid]] || ![stranger $hints $bare $ownJid]} { return "" }
+    hint_key [dict getdef $hints salt ""] $bare
+}
+
+# Whether the stranger WHO has his share used up, HERE ({HASH {ROWS BYTES}
+# ...}) counted in, which is not kept yet.
+proc ::tacky::callinbox::StrangerPast {callStore acc who {here {}}} {
+    variable MODULE
+    variable STRANGERS_ROWS
+    variable STRANGERS_BYTES
+    variable STRANGER_ROWS
+    variable STRANGER_BYTES
+    set c [Counters $callStore $acc]
+    set rows [dict get $c srows]
+    set bytes [dict get $c sbytes]
+    dict for {_ tally} $here {
+        incr rows [lindex $tally 0]
+        incr bytes [lindex $tally 1]
+    }
+    lassign [Tally [$callStore module_get_text $acc $MODULE s:$who]] n b
+    lassign [dict getdef $here $who {0 0}] hn hb
+    expr {$rows >= $STRANGERS_ROWS || $bytes >= $STRANGERS_BYTES
+        || $n + $hn >= $STRANGER_ROWS || $b + $hb >= $STRANGER_BYTES}
+}
+
+# RESULTS, an archive page's, without what strangers sent past their share:
+# {RESULTS FROM}, FROM as `seal` takes it.
+proc ::tacky::callinbox::within_share {callStore jid results ownJid hints} {
+    set acc [call_account $callStore $jid]
+    set from {}
+    if {$acc eq ""} { return [list $results $from] }
+    set kept [lmap r $results {
+        set msg [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0 message] 0]
+        set who [if {$msg ne ""} { outsider $msg $ownJid "" $hints }]
+        if {$who ne ""} {
+            if {[StrangerPast $callStore $acc $who $from]} continue
+            lassign [dict getdef $from $who {0 0}] n b
+            dict set from $who [list [incr n] [incr b [string length [::tacky::core::xml::write $r]]]]
+        }
+        set r
+    }]
+    list $kept $from
+}
+
 # Why `seal` would not keep a stanza of JID's now, "" where it would: asked
-# before the host is told of one.
-proc ::tacky::callinbox::refuses {callStore jid} {
+# before the host is told of one. With WHO, a stranger's hash (`outsider`),
+# also `strangers`: his share is used up.
+proc ::tacky::callinbox::refuses {callStore jid {who ""}} {
     variable MODULE
     variable MAX_ROWS
     variable MAX_BYTES
@@ -200,6 +297,7 @@ proc ::tacky::callinbox::refuses {callStore jid} {
     if {[string length [$callStore module_get $acc $MODULE pub]] != 32} { return nokey }
     set c [Counters $callStore $acc]
     if {[dict get $c rows] >= $MAX_ROWS || [dict get $c bytes] >= $MAX_BYTES} { return full }
+    if {$who ne "" && [StrangerPast $callStore $acc $who]} { return strangers }
     return ""
 }
 
@@ -213,12 +311,13 @@ proc ::tacky::callinbox::can_seal {callStore jid} {
 }
 
 # The archive cursor (the header): {id stamp}, the archive id ("" when the
-# message had none) and the stamp in microseconds ("" when none is kept).
-proc ::tacky::callinbox::cursor {callStore jid} {
+# message had none) and the stamp in microseconds ("" when none is kept). KEY
+# `walked`: how far a walk told what a full inbox did not keep.
+proc ::tacky::callinbox::cursor {callStore jid {key cursor}} {
     variable MODULE
     set acc [call_account $callStore $jid]
     if {$acc eq ""} { return [list "" ""] }
-    set v [$callStore module_get_text $acc $MODULE cursor]
+    set v [$callStore module_get_text $acc $MODULE $key]
     if {[llength $v] != 2} { return [list "" ""] }
     lassign $v id ts
     if {$ts ne "" && ![string is wide -strict $ts]} { set ts "" }
@@ -227,11 +326,11 @@ proc ::tacky::callinbox::cursor {callStore jid} {
 
 # The op that writes the cursor, for a commit of the caller's; "" when the
 # account has no row.
-proc ::tacky::callinbox::cursor_op {callStore jid id ts} {
+proc ::tacky::callinbox::cursor_op {callStore jid id ts {key cursor}} {
     variable MODULE
     set acc [call_account $callStore $jid]
     if {$acc eq ""} { return "" }
-    ::tacky::core::storage::op_module_put_text $acc $MODULE cursor [list $id $ts]
+    ::tacky::core::storage::op_module_put_text $acc $MODULE $key [list $id $ts]
 }
 
 # Whether a full client writes ID and TS, the newest message it filed, for
@@ -386,6 +485,12 @@ proc ::tacky::callinbox::remove {callStore jid keys} {
     if {$acc eq "" || ![llength $keys]} return
     $callStore commit [lmap k $keys { ::tacky::core::storage::op_module_delete $acc $MODULE $k }]
     dict unset Known [list $callStore $acc]
+    # Emptied: every stranger has his share again.
+    set tallies [dict keys [$callStore module_prefix $acc $MODULE s:]]
+    if {[llength $tallies] && [count $callStore $jid] == 0} {
+        $callStore commit [lmap k $tallies { ::tacky::core::storage::op_module_delete $acc $MODULE $k }]
+        dict unset Known [list $callStore $acc]
+    }
 }
 
 # The stanza with a <delay/> of AT (microseconds, our arrival on the

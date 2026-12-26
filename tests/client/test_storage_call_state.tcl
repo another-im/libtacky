@@ -5419,3 +5419,117 @@ foreach {when base} {young 0 old 3600} {
         }
     }
 }
+
+# The locked client of alice, bob a contact in its hints and strangers let
+# in; the caps of the inbox as SET, {NAME VALUE ...}, while BODY runs in the
+# caller.
+proc fulltest_caps {set body} {
+    set was {}
+    dict for {name value} $set {
+        dict set was $name [set ::tacky::callinbox::$name]
+        set ::tacky::callinbox::$name $value
+    }
+    try { uplevel 1 $body } finally {
+        dict for {name value} $was { set ::tacky::callinbox::$name $value }
+    }
+}
+
+proc fulltest_locked {} {
+    upvar 1 K1 K1 K2 K2
+    closetest_open $K1 $K2
+    set a [walktest_full_with_cursor]
+    callstate_roster $a {bob@example.com both}
+    t storage close_main
+    closetest_capture
+    callstate_ready alice@example.com
+}
+
+proc fulltest_told {} {
+    lmap e [closetest_events notify <Sealed>] { dict get $e -chat }
+}
+
+test closemain-a-full-inbox-still-tells-of-messages-and-reads \
+    {with a full inbox the host is told of a live message and that a chat was read on another device, though neither is kept} \
+    {*}$tiers_env -body {
+        set c [fulltest_locked]
+        walktest_answer $c [walktest_query $c] {}
+        fulltest_caps {MAX_ROWS 0} {
+            $c conn feed [closetest_chat alice@example.com bob@example.com/x b1 "hi"]
+            $c conn feed [told_wrote bob@example.com]
+        }
+        list [fulltest_told] [lmap e [closetest_events notify <SealedRead>] { dict get $e -chat }] \
+            [closetest_inbox alice@example.com]
+    } -result {bob@example.com bob@example.com 0}
+
+test closemain-a-full-inbox-still-tells-of-the-archive-walks-messages \
+    {with a full inbox the walk tells the messages of all its pages and keeps none; the next session goes on after them, and the cursor of what is kept stays} \
+    {*}$tiers_env -body {
+        set c [fulltest_locked]
+        fulltest_caps {MAX_ROWS 0} {
+            walktest_answer $c [walktest_query $c] [list \
+                w1 [told_stamp 60] [walktest_msg bob@example.com/x alice@example.com o1 one]] false
+            walktest_answer $c [walktest_query $c] [list \
+                w2 [told_stamp 120] [walktest_msg carol@example.com/x alice@example.com o2 two]]
+            set out [list [fulltest_told] [closetest_inbox alice@example.com] \
+                [lindex [walktest_cursor alice@example.com] 0]]
+            set c [callstate_ready alice@example.com]
+            lappend out [lindex [walktest_bounds [walktest_query $c]] 0]
+        }
+    } -result {{bob@example.com carol@example.com} 0 a0 w2}
+
+test closemain-one-stranger-cannot-fill-the-inbox \
+    {a stranger's messages past his share are not kept but told; another stranger's first message and a contact's are kept, and the share is there again once the inbox was filed} \
+    {*}$tiers_env -body {
+        set c [fulltest_locked]
+        walktest_answer $c [walktest_query $c] {}
+        fulltest_caps {STRANGER_ROWS 2} {
+            foreach n {1 2 3 4} {
+                $c conn feed [closetest_chat alice@example.com eve@example.net/r$n e$n "e$n"]
+            }
+            $c conn feed [closetest_chat alice@example.com new@example.org/x n1 "first"]
+            foreach n {1 2 3} { $c conn feed [closetest_chat alice@example.com bob@example.com/x b$n "b$n"] }
+        }
+        set out [list [llength [fulltest_told]] [closetest_inbox alice@example.com]]
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        foreach who {eve@example.net new@example.org bob@example.com} {
+            lappend out [lmap r [closetest_rows alice@example.com $who] { lindex $r 0 }]
+        }
+        lappend out [[[t storage store] db] onecolumn {SELECT count(*) FROM module_state WHERE key LIKE 's:%'}]
+    } -result {8 6 {e1 e2} first {b1 b2 b3} 0}
+
+test closemain-all-strangers-together-leave-room-for-contacts \
+    {strangers' messages together have a share of the inbox: past it none of theirs is kept, whoever sends it, receipts and all, and a contact's still is} \
+    {*}$tiers_env -body {
+        set c [fulltest_locked]
+        walktest_answer $c [walktest_query $c] {}
+        fulltest_caps {STRANGERS_ROWS 2} {
+            $c conn feed [j message -from s0@example.net/x -to alice@example.com/res -id r0 {
+                j received -ns urn:xmpp:receipts -id q
+            }]
+            foreach n {1 2 3} { $c conn feed [closetest_chat alice@example.com s$n@example.net/x m$n "m$n"] }
+            $c conn feed [closetest_chat alice@example.com bob@example.com/x b1 "hi"]
+        }
+        list [fulltest_told] [closetest_inbox alice@example.com]
+    } -result {{s1@example.net s2@example.net s3@example.net bob@example.com} 3}
+
+test closemain-a-strangers-share-holds-in-the-archive-walk \
+    {a walked page is kept without what a stranger sent past his share, and all of it is told} \
+    {*}$tiers_env -body {
+        set c [fulltest_locked]
+        fulltest_caps {STRANGER_ROWS 2} {
+            walktest_answer $c [walktest_query $c] [list \
+                w1 [told_stamp 60] [walktest_msg eve@example.net/x alice@example.com o1 e1] \
+                w2 [told_stamp 61] [walktest_msg eve@example.net/x alice@example.com o2 e2] \
+                w3 [told_stamp 62] [walktest_msg eve@example.net/x alice@example.com o3 e3] \
+                w4 [told_stamp 63] [walktest_msg bob@example.com/x alice@example.com o4 b1]]
+            set out [list [llength [fulltest_told]] [lindex [walktest_cursor alice@example.com] 0]]
+        }
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        foreach who {eve@example.net bob@example.com} {
+            lappend out [lmap r [closetest_rows alice@example.com $who] { lindex $r 0 }]
+        }
+        set out
+    } -result {4 w4 {e1 e2} b1}
+

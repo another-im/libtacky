@@ -263,8 +263,11 @@ keep the call tier's device key ungated. Then:
   (our own send's carbon, a `<displayed/>` marker's, a XEP-0490 read
   position), so you can withdraw what you told of it. An account
   whose main tier has not been opened since this release has no such key
-  yet, and an inbox past 50,000 messages or 64 MiB is full: then messages
-  are dropped as before, and only the archive (MAM) brings them back.
+  yet: messages are dropped as before, and only the archive (MAM) brings
+  them back. So it is with an inbox past 50,000 messages or 64 MiB, and,
+  since 1.5.0, with what somebody the account does not know sends past 200
+  messages or 1 MiB (10,000 or 16 MiB for all of them together). Since 1.5.0
+  you are told of these messages all the same.
 - Since 1.5.0 `calls_from_strangers` (unset, `messages_from_strangers`)
   holds in `call` too. A stranger's call does not ring, the caller is told
   nothing, and you get `message <Blocked>` with `reason` `stranger`: where

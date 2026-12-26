@@ -24,12 +24,14 @@ Security
 - matrix: with `olm_enabled` 0 the first message of a gateway's encrypted chat no longer goes to the gateway in the clear: it is asked first whether the chat is encrypted, and a chat once known so takes nothing in the clear
 - omemo: `forget_inactive` no longer lets a contact's chat go on in the clear when his last known device goes: OMEMO is then switched on for the chat, until the user switches it off
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
+- notify: somebody the account does not know can no longer fill the inbox of a locked store: 200 messages or 1 MiB of one sender are kept, 10,000 or 16 MiB of all such senders; the archive brings the rest after the unlock
 - nick: the name a stranger's contact request carried is forgotten once the request is declined or the address blocked; at most 500 such names are kept
 - log: the `data` of a failed call is left out of a trace, as its `body` is
 - omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too
 - http: what a crash left on the disk of an `upload` of `data` is deleted at the next start
 
 Fixes
+- notify: with the inbox of a locked store full, `<Sealed>` and `<SealedRead>` still tell of new messages and of chats read elsewhere; they stopped
 - omemo: on a server with a low rate limit a new device can be written to 0.1 to 1.3 s after its first sign-in, it took 5 to 8 s: its first bundles hold 25 pre-keys, filled up to 100 half a minute later, and what can wait goes behind them and the device lists
 - caps: this client's own version is not asked for over the network
 - avatar: on Openfire a nickname set right after a new picture no longer brings the old picture back in the vCard

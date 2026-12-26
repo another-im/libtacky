@@ -2715,21 +2715,23 @@ tacky::type tacky_client {
     # account's inbox (lockedinbox.tcl): "" when it was, or when the write
     # failed -- then nothing more is acked on this stream (AckHeld) and the
     # server hands it over again -- else why it could not be (nokey, full,
-    # nostore, noaccount), for MessageChain to drop it. A message
-    # a person would be told of is told as notify <Sealed>: who, never what.
+    # strangers, nostore, noaccount), for MessageChain to drop it. A message
+    # a person would be told of is told as notify <Sealed>: who, never what;
+    # one a full inbox does not take too, the archive brings it.
     method CallInboxKeep {stanza} {
         set cs $options(-call-store)
         if {$cs eq ""} { return nostore }
-        set why [::tacky::callinbox::refuses $cs [$self AccountKey]]
-        if {$why ne ""} {
+        $self CallKept
+        set who [::tacky::callinbox::outsider $stanza $options(-jid) $CarbonKind $CallHints]
+        set refused [::tacky::callinbox::refuses $cs [$self AccountKey] $who]
+        if {$refused ni {"" full strangers}} {
             # Not kept, but read for whom it shows we know, whose call then
             # rings.
             $self CallHintsLearn $stanza
-            return $why
+            return $refused
         }
         set original [expr {$ChainOriginal ne "" ? $ChainOriginal : $stanza}]
         set at [tacky::clock microseconds]
-        $self CallKept
         set before [list $CallHints $CallTold]
         if {$CarbonKind eq "sent"} {
             set CallHints [::tacky::callinbox::admit $CallHints \
@@ -2749,8 +2751,13 @@ tacky::type tacky_client {
         dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
             if {[dict get $point sid] ne ""} { $self CallReadPointKnown $key [dict get $point sid] }
         }
+        if {$refused ne ""} {
+            $self CallHintsWrite $before
+            foreach chat $read { $self emit notify <SealedRead> -chat $chat -timestamp $at }
+            return $refused
+        }
         if {[catch {::tacky::callinbox::seal $cs [$self AccountKey] $original $at \
-                [$self CallKeptOps $before]} why]} {
+                [$self CallKeptOps $before] [if {$who ne ""} {list $who {1 ""}}]} why]} {
             set CallHints [lindex $before 0]
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
                 -obj $self
@@ -2787,10 +2794,10 @@ tacky::type tacky_client {
         $self CallHintsWrite $before
     }
 
-    # What changed of the hints since BEFORE (CallKeptOps) written by itself.
-    # Not written, it still holds for this client.
-    method CallHintsWrite {before} {
-        set ops [$self CallKeptOps $before]
+    # What changed of the hints since BEFORE (CallKeptOps) written by itself,
+    # with the ops EXTRA. Not written, it still holds for this client.
+    method CallHintsWrite {before {extra {}}} {
+        set ops [concat [$self CallKeptOps $before] $extra]
         if {![llength $ops]} return
         if {[catch {$options(-call-store) commit $ops} err]} {
             jlog warn "call tier: whom the account knows was not kept: $err" -obj $self
@@ -3713,8 +3720,9 @@ tacky::type tacky_client {
     # (-jid ""), with -count the results sealed: a host that runs the call
     # tier for a push alone (the Android push job) stops it once done.
     # Nothing without a cursor (no full client of the account has written
-    # one), without an inbox key, or past the inbox's caps; a page the
-    # archive refuses ends the walk there, for the next session.
+    # one) or without an inbox key; a page the archive refuses ends the walk
+    # there, for the next session. Past the inbox's caps the pages are read
+    # and told and none is kept: the cursor stays, `walked` moves.
     method CallInboxWalk {} {
         set cs $options(-call-store)
         if {$options(-tier) ne "call" || $cs eq ""} return
@@ -3748,6 +3756,10 @@ tacky::type tacky_client {
         if {[catch {::tacky::callinbox::can_seal $cs $jid} ok] || !$ok} { return {} }
         set from [::tacky::callinbox::cursor $cs $jid]
         if {[lindex $from 0] eq "" && [lindex $from 1] eq ""} { return {} }
+        if {[::tacky::callinbox::refuses $cs $jid] eq "full"} {
+            set told [::tacky::callinbox::cursor $cs $jid walked]
+            if {[lindex $told 1] ne "" && [lindex $told 1] > [lindex $from 1]} { return $told }
+        }
         return $from
     }
 
@@ -3821,6 +3833,7 @@ tacky::type tacky_client {
         set jid [$self AccountKey]
         set results [dict get $result messages]
         set last [dict getdef $result last ""]
+        set more [expr {![dict get $result complete] && $last ne "" && $page < $CALL_WALK_PAGES}]
         if {[llength $results]} {
             # The newest result's id and stamp: where the next walk starts.
             set node [lindex $results end]
@@ -3840,7 +3853,7 @@ tacky::type tacky_client {
             $self CallKept
             set before [list $CallHints $CallTold]
             set why [::tacky::callinbox::refuses $cs $jid]
-            if {$why ne ""} {
+            if {$why ni {"" full}} {
                 # Not kept, but whom we wrote to is read off it.
                 foreach r $results {
                     set msg [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0 message] 0]
@@ -3853,9 +3866,27 @@ tacky::type tacky_client {
                 return
             }
             foreach n [$self CallPageNotices $results] { $self emit notify {*}$n }
-            if {[catch {::tacky::callinbox::seal $cs $jid \
-                    [::tacky::callinbox::page_stanza $results] [tacky::clock microseconds] \
-                    [concat $ops [$self CallKeptOps $before]]} why]} {
+            if {$why eq "full"} {
+                $self CallHintsWrite $before \
+                    [list [::tacky::callinbox::cursor_op $cs $jid $id $stamp walked]]
+                if {!$more} {
+                    $self CallInboxWalkDone $run $why
+                    return
+                }
+                $self CallInboxWalkPage $run $id $stamp [expr {$page + 1}]
+                return
+            }
+            lassign [::tacky::callinbox::within_share $cs $jid $results $options(-jid) $CallHints] kept from
+            if {[catch {
+                set ops [concat $ops [$self CallKeptOps $before]]
+                if {[llength $kept]} {
+                    ::tacky::callinbox::seal $cs $jid [::tacky::callinbox::page_stanza $kept] \
+                        [tacky::clock microseconds] $ops $from
+                } elseif {[llength $ops]} {
+                    $cs commit $ops
+                    string cat ""
+                }
+            } why]} {
                 set CallHints [lindex $before 0]
                 jlog error "call tier: an archive page was not kept: $why" -obj $self
                 $self CallInboxWalkDone $run "not kept"
@@ -3866,7 +3897,7 @@ tacky::type tacky_client {
                 $self CallInboxWalkDone $run $why
                 return
             }
-            incr WalkSealed [llength $results]
+            incr WalkSealed [llength $kept]
             if {$CallHints ne [lindex $before 0]} { $calls Rejudge }
             set after $id
             set ts $stamp

@@ -3477,7 +3477,10 @@ A full inbox still reads whom we write to and bookmark into the hints
 (CallHintsLearn).
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
-inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).
+inbox past 50,000 rows or 64 MiB, a stranger past his share of it
+(STRANGER*_ROWS/_BYTES, tallied in callinbox/s:<hash>), no accounts.db
+handed in (-call-store). In the two cases of a cap the host is told of the
+message all the same, and the walk of a full inbox tells its pages.
 `storage close_main` (since 1.1.3, the host's device lock) goes back from
 `unlocked` to `call`: tacky_type DemoteClients commits, acks and destroys
 every client, DekMain is dropped, `<Locked> -reason main`, and `connect`
