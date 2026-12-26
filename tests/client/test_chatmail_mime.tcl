@@ -84,6 +84,16 @@ test chatmail-mime-entity-round-trip {
         [string match *base64* [$::t::M entity -type text/plain -body "привет"]]
 } -result [list 3 hello привет 1 файл.bin 1]
 
+test chatmail-mime-an-entity-without-headers {
+    a part, or a message, that begins with an empty line has no headers: its first paragraph is text, and a line of it sets no decoding
+} -body {
+    set e [$::t::M parse "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nfirst paragraph\r\nContent-Transfer-Encoding: base64\r\n\r\naGlkZGVu\r\n--b\n\nsecond\n\nend\n--b--"]
+    set top [$::t::M parse "\r\nSubject: no header\r\nFrom: a@x.org\r\n\r\nrest"]
+    list [lmap p [dict get $e parts] { list [dict get $p headers] [dict get $p body] }] \
+        [dict get $top headers] [dict get $top body]
+} -result [list [list [list {} "first paragraph\r\nContent-Transfer-Encoding: base64\r\n\r\naGlkZGVu"] [list {} "second\n\nend"]] \
+    {} "Subject: no header\r\nFrom: a@x.org\r\n\r\nrest"]
+
 # ---- reading the fixtures -----------------------------------------------------
 
 test chatmail-read-a-protected-reply-with-a-file {

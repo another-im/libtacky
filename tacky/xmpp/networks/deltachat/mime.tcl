@@ -100,17 +100,17 @@ proc ::tacky::xmpp::chatmail::mime::Seek {bytes needle from to} {
 # has no headers (RFC 2046 5.1); one without any is all headers.
 proc ::tacky::xmpp::chatmail::mime::HeadAt {bytes from to} {
     variable MAX_HEADER_BYTES
+    if {$from < $to && [string index $bytes $from] in {"\r" "\n"}} {
+        if {[string index $bytes $from] eq "\n"} { return [list $from [expr {$from + 1}]] }
+        if {$from + 1 < $to && [string index $bytes $from+1] eq "\n"} { return [list $from [expr {$from + 2}]] }
+        return [list $from $from]
+    }
     # Looked for in a header block's largest size alone.
     set lead [expr {min($to, $from + $MAX_HEADER_BYTES + 4)}]
     set i [Seek $bytes [Needle "\r\n\r\n"] $from $lead]
     set j [Seek $bytes [Needle "\n\n"] $from $lead]
     if {$i >= 0 && ($j < 0 || $i <= $j)} { return [list [expr {$i + 2}] [expr {$i + 4}]] }
     if {$j >= 0} { return [list [expr {$j + 1}] [expr {$j + 2}]] }
-    if {$from < $to && [string index $bytes $from] in {"\r" "\n"}} {
-        if {[string index $bytes $from] eq "\n"} { return [list $from [expr {$from + 1}]] }
-        if {$from + 1 < $to && [string index $bytes $from+1] eq "\n"} { return [list $from [expr {$from + 2}]] }
-        return [list $from $from]
-    }
     if {$to - $from > $MAX_HEADER_BYTES} {
         Fail TOO_LARGE "a header block over $MAX_HEADER_BYTES bytes"
     }
