@@ -7722,7 +7722,7 @@ Commands: `tacky::clock`, `tacky::clock::advance`, `tacky::clock::after`, `tacky
 
 ## tacky::core::child (tacky/core)
 
-child.tcl - the package `tacky::core::child`: a link to a child process that speaks JSON lines, one object a line each way over its stdin and stdout. Requests are matched to answers by `id`; every other line is a frame for the host. What the lines say (a hello, versions, accounts, error codes) is the host's business, and so is starting the child again. Not in a browser build, nor on a phone: it takes a system with processes.
+child.tcl - the package `tacky::core::child`: a link to a child process that speaks JSON lines, one object a line each way over its stdin and stdout. Requests are matched to answers by `id`; every other line is a frame for the host. What the lines say (a hello, versions, accounts, error codes) is the host's business, and so is starting the child again. A link has one child and ends with it: a second program, or the same one started again, is a new link. Not in a browser build, nor on a phone: it takes a system with processes.
 
 ```
   tacky::core::child new -command {PROGRAM ?ARG ..?} -onframe CMD -onend CMD
