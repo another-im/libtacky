@@ -3079,21 +3079,32 @@ tacky::type tacky_chatmail {
     }
 
     # Whether another group can be kept: the oldest nobody known stated makes
-    # way.
+    # way, then the least lately heard of those we are not in or never wrote
+    # to. Its rows stay, and its next mail states it anew.
     method GroupRoom {} {
         set all [dict keys $St group/*]
         if {[llength $all] < $::tacky::xmpp::client::chatmail::GROUPS_MAX} { return 1 }
         set old {}
+        set known {}
         foreach k $all {
             set g [$self Get $k]
-            if {[dict getdef $g by ""] ne ""} { lappend old [list [dict getdef $g changed_at 0] $k] }
+            if {[dict getdef $g by ""] ne ""} { lappend old [list [dict getdef $g changed_at 0] $k]; continue }
+            lappend known [list [expr {max([dict getdef $g listed_at 0], [dict getdef $g changed_at 0])}] $k]
         }
-        if {![llength $old]} {
-            jlog warn "chatmail: a new group not kept: [llength $all] are"
-            return 0
+        if {[llength $old]} {
+            $self Del [lindex [lsort -integer -index 0 $old] 0 1]
+            return 1
         }
-        $self Del [lindex [lsort -integer -index 0 $old] 0 1]
-        return 1
+        foreach e [lsort -integer -index 0 $known] {
+            set g [$self Get [lindex $e 1]]
+            set room [$self RoomJid [dict get $g id]]
+            if {[$client bare] in [dict get $g members]
+                    && ($room eq "" || [$client message messagestore hasOwn $room?join])} continue
+            $self Del [lindex $e 1]
+            return 1
+        }
+        jlog warn "chatmail: a new group not kept: [llength $all] are"
+        return 0
     }
 
     # ADDR's key is known now (written to, accepted, verified): the groups only

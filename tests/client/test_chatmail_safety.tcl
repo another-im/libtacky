@@ -995,6 +995,34 @@ test chatmail-older-placeholders-have-their-turn {
     }
 } -result {{6 7 8 9} {4 5 8 9} {2 3 8 9} {1 8 9} {6 7 8 9}}
 
+test chatmail-many-groups-of-one-contact-shut-out-no-other {
+    past the bound a new group takes the place of the least lately heard one we never wrote to or are not in; one we wrote to stays, and is the only one that can refuse a new one
+} -setup {
+    set was $::tacky::xmpp::client::chatmail::GROUPS_MAX
+    set ::tacky::xmpp::client::chatmail::GROUPS_MAX 4
+    eval [dict get $::mf::common -setup]
+} -cleanup {
+    eval [dict get $::mf::common -cleanup]
+    set ::tacky::xmpp::client::chatmail::GROUPS_MAX $was
+} -body {
+    ::cs::hello
+    set now [clock seconds]
+    set says [list apply {{now gid ago} {
+        ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] $gid T$gid {ann@example.net} [dict create text x date [expr {$now - $ago}]]]
+        lmap k [c chatmail Keys group/*] { dict get [c chatmail Get $k] name }
+    }} $now]
+    {*}$says groupgroup1 900
+    c message send -chat groupgroup1@delta.example.net?join -body "ours"
+    ::mf::pump
+    {*}$says groupgroup2 600
+    {*}$says groupgroup3 700
+    set out [list [{*}$says groupgroup4 500]]
+    lappend out [{*}$says groupgroup5 400] [{*}$says groupgroup6 300]
+    foreach n {4 5 6} { c message send -chat groupgroup$n@delta.example.net?join -body "ours" }
+    ::mf::pump
+    lappend out [{*}$says groupgroup7 200]
+} -result {{Tgroupgroup1 Tgroupgroup2 Tgroupgroup3 Tgroupgroup4} {Tgroupgroup1 Tgroupgroup2 Tgroupgroup4 Tgroupgroup5} {Tgroupgroup1 Tgroupgroup4 Tgroupgroup5 Tgroupgroup6} {Tgroupgroup1 Tgroupgroup4 Tgroupgroup5 Tgroupgroup6}}
+
 test chatmail-a-receipt-is-kept-till-it-is-written {
     the first who asks for a receipt under a Message-ID is told, not who asks under it later; read again before the receipt left it is one receipt, and one that was in the line when the module went away leaves at the next read
 } {*}$::mf::common -body {
