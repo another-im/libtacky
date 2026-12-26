@@ -2792,6 +2792,21 @@ proc v2_page_callee {} {
     return vpin
 }
 
+test video-two-a-screen-over-before-its-stream-came {the peer's screen, accepted and taken off again before the backend says its stream: that stream is not told as the camera's, whose own stays in the call's row} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        mockrtc::fire [vn_pc $sid] track track cam kind video mid 1
+        mockrtc::fire [vn_pc $sid] videoChannel track cam direction incoming mid 1 channel {kind stream name /f/camera}
+        v2_theirs $sid
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+        mockrtc::fire [vn_pc $sid] track track rs1 kind video mid s1
+        c.conn feed [v_action $sid content-remove [list [j content -creator responder -name s1]] cr1]
+        set ::_emitted {}
+        mockrtc::fire [vn_pc $sid] videoChannel track rs1 direction incoming mid s1 channel {kind stream name /f/their-screen}
+        list [dict get [lindex [c.calls list] 0] video_track] [v_events $sid <VideoTrack>]
+    } -result {/f/camera {}}
+
 test video-two-the-page-offers-into-a-stop-and-share {the peer stops its share and shares again at once while the page offers its own: the page is told to offer again and gets no answer, its share goes on, the peer's new screen is taken, and the page's next offer goes out} \
     {*}$page_two_env -body {
         set sid [v2_page_callee]

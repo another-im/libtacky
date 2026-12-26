@@ -324,6 +324,9 @@ tacky::type tacky_calls_pictures {
             if {[$record get $sid peer_screen] ne ""} { $calls ShowPeerScreen $sid }
             return
         }
+        # A screen of theirs that was over before its stream came: not the camera's.
+        if {[dict get $ev direction] ne "preview"
+                && [$record getdef $sid contents [dict getdef $ev mid ""] screen ""] eq "peer"} return
         # Said by the backend before our video went off: that stream is gone.
         if {[dict get $ev direction] eq "preview" && [$calls can ownsPc]
                 && [$record get $sid vsource] ne "screen" && ![$calls MaySend $sid video]} return
