@@ -572,6 +572,8 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   by the row's signer, never by a plain XEP-0424 `<retract/>`.
 - In a room a display nick that is not the signer's known name shows as
   the address.
+  A name that holds another address, that another member has, or that somebody
+  else wrote under in that room before stands with the signer's address.
 - Gossip and contact-card keys come only from signed mail, and gossip only
   for the mail's inner recipients.
 - In a 1:1 chat `<mail from>` must be the chat's contact; a room nick that

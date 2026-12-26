@@ -2071,7 +2071,7 @@ tacky::type tacky_chatmail {
         # The room is at the domain its group has, the account's own gateway
         # for one first heard of, whichever gateway's contact brought the mail.
         set room [$self RoomLocal [$self GroupId $gid]]@[$self GroupDomain [$self GroupId $gid] $domain]
-        set stanza2 [$self Moved $stanza groupchat $room/[$self NickIn $gid $sender [if {$here eq $room} {
+        set stanza2 [$self Moved $stanza groupchat $room/[$self NickIn $gid $room $sender [if {$here eq $room} {
             Unescape [jid resource [xsearch $stanza -get @from]]}]]]
         set node [$self Render $stanza2 $r $fp]
         if {$node ne ""} { dict set node carrier_author mail:$sender }
@@ -2124,22 +2124,42 @@ tacky::type tacky_chatmail {
         return $stanza
     }
 
-    # The nick a member's words are shown under: the name they signed, with
-    # the address when another member has it too; the room's own (HERE) where
-    # it says the same.
-    method NickIn {gid sender here} {
+    # The nick a member's words are shown under in ROOM, the group GID's: the
+    # name they signed, with the address where that could be read as another
+    # member's (NickOfOther); the room's own (HERE) where it says the same.
+    method NickIn {gid room sender here} {
         set name [dict get [$self Peer $sender] name]
-        set alone 1
-        if {$name ne ""} {
-            foreach m [dict getdef [$self Group $gid] members {}] {
-                if {$m ne $sender && [dict getdef [$self Get peer/$m] name ""] eq $name} { set alone 0 }
-            }
-        }
+        set alone [expr {$name ne "" && ![$self NickOfOther $gid $room $sender $name]}]
         if {$here ne "" && $here in [list $sender "$name ($sender)" [if {$alone} {string cat $name} else {string cat $sender}]]} { return $here }
         set nick [if {$name eq ""} {string cat $sender} elseif {$alone} {string cat $name} else {string cat "$name ($sender)"}]
         if {[string first / $nick] >= 0 || ![jid valid x@y.z/$nick]} { set nick [Escape $sender] }
+        # The first who wrote under a nick here keeps it.
+        set k [jid nick-fold $nick]
+        if {![dict exists $Nicks $room $k]} { dict set Nicks $room $k $sender }
         return $nick
     }
+    # Whether NAME, SENDER's own word, is somebody else's in ROOM: it holds an
+    # address that is not SENDER's (a member without a name goes by theirs), a
+    # member has the name too, or another wrote under it before.
+    method NickOfOther {gid room sender name} {
+        set f [jid nick-fold $name]
+        if {[string first @ $f] >= 0 && $f ne [jid nick-fold $sender]} { return 1 }
+        foreach m [dict getdef [$self Group $gid] members {}] {
+            if {$m ne $sender && $f in [list [jid nick-fold [dict getdef [$self Get peer/$m] name ""]] \
+                    [jid nick-fold [Escape $m]]]} { return 1 }
+        }
+        if {![dict exists $Nicks $room]} {
+            dict set Nicks $room {}
+            foreach {from occ} [$client message messagestore nicksIn $room?join mail:] {
+                set k [jid nick-fold [jid resource $from]]
+                if {![dict exists $Nicks $room $k]} { dict set Nicks $room $k [string range $occ 5 end] }
+            }
+        }
+        expr {[dict getdef $Nicks $room $f $sender] ne $sender}
+    }
+    # Of each room written to in this session its nicks, folded, and the
+    # address of who wrote under each first.
+    variable Nicks {}
 
     # A mail opened in one chat's stanza, filed in the CHAT it is of: a live
     # one as it would have come there, an archived one under its stamp, with

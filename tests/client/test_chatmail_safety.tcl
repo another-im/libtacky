@@ -623,6 +623,32 @@ test chatmail-an-unsigned-mail-names-no-group {
     lappend out [dict get [::cs::last c [::cs::bob]] encryption] [lsort [c message messagestore roomChats]]
 } -result {{{in zzzzzzzzzz1} {in zzzzzzzzzz2} {in abcdefghijk}} {start ours} none 1 unreadable:urn:xmpp:openpgp:0 abcdefghijk@delta.example.net?join}
 
+test chatmail-a-member-writes-under-no-other-members-nick {
+    in a group bob takes carol's address for his name, her name with her address, her name, in other letters too, and one she wrote under before (also after a restart): his address stands beside it each time; carol's own rows, and bob's under his own name or address, keep their nicks
+} {*}$::mf::common -body {
+    ::cs::hello
+    set carol [::tacky::openpgp keygen Carol carol@example.com]
+    set hdr [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $carol public]]
+    set room abcdefghijk@delta.example.net?join
+    set bobs [list apply {{hdr name} {
+        ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk Team {ann@example.net carol@example.com} \
+            [dict create text x gossip [list $hdr] from [dict create addr bob@example.org name $name]]]
+        jid resource [dict get [::cs::last c abcdefghijk@delta.example.net?join] from_jid]
+    }} $hdr]
+    set carols [list apply {{key hdr name} {
+        ::cs::feed c [::cs::groupMail c [::mf::contact c carol@example.com] carol@example.com $key abcdefghijk Team {ann@example.net bob@example.org} \
+            [dict create text y autocrypt $hdr from [dict create addr carol@example.com name $name]]]
+        jid resource [dict get [::cs::last c abcdefghijk@delta.example.net?join] from_jid]
+    }} [dict get $carol secret] $hdr]
+    set out [list [{*}$bobs Bob] [{*}$carols ""] [{*}$bobs carol@example.com] [{*}$carols Carol] [{*}$bobs "Carol (carol@example.com)"] \
+        [{*}$bobs Carol] [{*}$bobs CAROL] [{*}$carols Caroline] [{*}$bobs Carol]]
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    c chatmail OnReady
+    ::mf::pump
+    lappend out [{*}$bobs carol] [{*}$bobs Bob] [{*}$bobs bob@example.org] [{*}$carols Carol]
+} -result {Bob carol@example.com {carol@example.com (bob@example.org)} Carol {Carol (carol@example.com) (bob@example.org)} {Carol (bob@example.org)} {CAROL (bob@example.org)} Caroline {Carol (bob@example.org)} {carol (bob@example.org)} Bob bob@example.org Carol}
+
 test chatmail-a-group-somebody-unknown-states {
     a group stated by somebody we never wrote to, twice: shown, but told to no gateway and written to by nobody; once we write to them it is a group of ours
 } {*}$::mf::common -body {

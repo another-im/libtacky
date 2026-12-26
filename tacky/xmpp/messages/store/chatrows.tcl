@@ -38,6 +38,19 @@ tacky::type tacky_messagestore_chatrows {
             ORDER BY timestamp DESC LIMIT 1}
     }
 
+    # {FROM_JID OCCUPANT ...} of the room's rows whose occupant id begins with
+    # $prefix (no % or _ in it), each pair once, who came first first.
+    method nicksIn {chatJid prefix} {
+        set like $prefix%
+        set out {}
+        $db eval {SELECT from_jid, occupant_id, min(timestamp) AS first FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND occupant_id LIKE $like
+                GROUP BY from_jid, occupant_id ORDER BY first} r {
+            lappend out $r(from_jid) $r(occupant_id)
+        }
+        return $out
+    }
+
     # The newest message in the private chat $chatJid by an occupant other
     # than $occ, below $ts: {timestamp occupantId}, or {}.
     method newestOfOthers {chatJid occ ts} {

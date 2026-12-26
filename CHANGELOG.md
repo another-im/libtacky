@@ -48,6 +48,7 @@ Security
 - deltachat: a large mail at which the app ended three times stays the notice; it was opened again at every sign-in. While an invite is open a stranger's mail is opened up to 1 MiB
 - deltachat: an encrypted mail in a contact's name that neither the contact's domain nor a key held for them signed is a notice and no message of theirs; so is a reaction, a receipt, a correction or a retraction that comes so
 - deltachat: an unsigned mail makes no group chat and writes in none; it is shown in the chat with its sender
+- deltachat: a member of a group who takes another member's name or address for his name is shown with his own address beside it
 
 Fixes
 - notify: with the inbox of a locked store full, `<Sealed>` and `<SealedRead>` still tell of new messages and of chats read elsewhere; they stopped

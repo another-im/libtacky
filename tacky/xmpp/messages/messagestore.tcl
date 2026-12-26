@@ -241,7 +241,7 @@ tacky::type tacky_messagestore {
         }
         chatrows {
             hasChat roomChats newestOfOccupant cleared peerOccupantId newestOfOthers
-            oldestPeerAfter pmChatsOf ownChats
+            oldestPeerAfter pmChatsOf ownChats nicksIn
             receivedSince hasOwn wentOut hasSaid tailRow ownActionRow WebappSender peerAppRow OtrOnly
             lastMessage MessageAt lastSubscriptionNotice lastMessages lastUnreadable
             lastUnreadables activity maxTimestamp minTimestamp authors authorsSince rows
