@@ -190,7 +190,7 @@ test relays-a-contact-on-the-move-is-no-stranger {
 } -result {{one {hello dora} moved} {} {} {}}
 
 test relays-a-key-nobody-proved-moves-no-mail {
-    a list counts only in a key that spoke for the address: one from a header in the clear, one gossiped for a member and one from a signed mail whose domain did not sign it say where nobody lives, and what we write goes to the address itself
+    a list counts only in a key that spoke for the address: one from a header in the clear and one gossiped for a member say where nobody lives, and what we write goes to the address itself; one from a signed mail whose domain did not sign it is not taken at all
 } {*}$::mf::common -body {
     ::rl::known
     # In the clear, under a name of somebody's.
@@ -216,7 +216,7 @@ test relays-a-key-nobody-proved-moves-no-mail {
     # Signed, and its domain says it is not from there.
     ::rl::feed [::rl::mail frank@example.com {text hi} two secret fail]
     lappend out [::rl::goesTo frank@example.com]
-} -result {{victim@somewhere.example 1} {erin@example.com 1} {bob@example.org erin@example.com} {frank@example.com 1}}
+} -result {{victim@somewhere.example 1} {erin@example.com 1} {bob@example.org erin@example.com} none}
 
 test relays-what-the-host-is-told-of-addresses {
     chatmail contact names the addresses messages to a contact go to

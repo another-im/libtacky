@@ -296,6 +296,49 @@ test chatmail-a-mail-its-domain-did-not-sign-teaches-no-key {
     set out
 } -result {1 0 0 1 0 1}
 
+# STANZA with its mail's DKIM verdict VERDICT.
+proc ::cs::dkim {stanza verdict} {
+    dict set stanza children [lmap k [dict get $stanza children] {
+        if {[dict get $k tag] eq "mail"} { dict lappend k children [j auth -spf $verdict -dkim $verdict -domain example.org] }
+        set k
+    }]
+    return $stanza
+}
+test chatmail-a-mail-in-a-contacts-name-is-a-notice {
+    a mail its domain did not sign (dkim fail), unsigned or signed by a key we do not hold for the sender: words, a reaction, a receipt, a correction, a retraction and a group's words are each the notice and touch nothing, live and from the archive; by the key held, or with dkim pass, all come as ever
+} {*}$::mf::common -body {
+    ::cs::hello
+    set eve [::tacky::openpgp keygen Bob bob@example.org]
+    set theirs m1.theirs@example.org
+    ::cs::feed c [::cs::dkim [::cs::mail c [::cs::bob] bob@example.org [dict create text "said" msgid $theirs] [e ox secret]] fail]
+    set ours [dict get [lindex [lmap r [::cs::rows c [::cs::bob]] { if {[dict get $r body] ne "hi bob"} continue; set r }] 0] own_id]
+    set state [list apply {{ours theirs} {
+        set a [c message messagestore rowByOwnId [::cs::bob] $ours]
+        set b [c message messagestore rowByTarget [::cs::bob] $theirs]
+        list [dict get $b body] [dict get $b retracted] [dict get $a remote_status] \
+            [llength [dict getdef [c message messagestore RowToDict $a] reactions {}]] [c chatmail Keys group/*]
+    }} $ours $theirs]
+    set was [{*}$state]
+    set out [list [lindex $was 0]]
+    foreach {secret public} [list "" "" [dict get $eve secret] [dict get $eve public]] {
+        set ac [if {$public ne ""} {dict create autocrypt [::tacky::xmpp::chatmail::autocrypt header bob@example.org $public]}]
+        foreach opts [list {text forged} [list text x reaction 👍 in_reply_to $ours] [list mdn_for $ours] \
+                [list text changed edit_of $theirs] [list delete_of $theirs] {text forged group {id abcdefghijk name T}}] {
+            set n [llength [::cs::rows c [::cs::bob]]]
+            ::cs::feed c [::cs::dkim [::cs::mail c [::cs::bob] bob@example.org [dict merge $opts $ac] $secret] fail]
+            set last [::cs::last c [::cs::bob]]
+            lappend out [expr {[llength [::cs::rows c [::cs::bob]]] - $n}][expr {[dict get $last encryption] eq "unreadable:urn:xmpp:openpgp:0"}][expr {[{*}$state] eq $was}]
+        }
+        set old [::cs::dkim [::cs::mail c [::cs::bob] bob@example.org [dict merge {text forged} $ac] $secret] fail]
+        ::cs::archive c [::cs::bob] $old arch[incr fArch] [clock format [expr {[clock seconds] - 100}] -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC]
+    }
+    lappend out [expr {"forged" in [::cs::bodies c [::cs::bob]]}]
+    ::cs::feed c [::cs::dkim [::cs::mail c [::cs::bob] bob@example.org [list text really edit_of $theirs] [e ox secret]] fail]
+    lappend out [lindex [{*}$state] 0]
+    ::cs::feed c [::cs::dkim [::cs::mail c [::cs::bob] bob@example.org {text unsigned} ""] pass]
+    lappend out [dict get [::cs::last c [::cs::bob]] body]
+} -result {said 111 111 111 111 111 111 111 111 111 111 111 111 0 really unsigned}
+
 test chatmail-a-changed-key-is-told-and-a-header-changes-none {
     a cleartext mail's Autocrypt header does not replace a key held; a mail signed by a new key does, for a contact nobody verified, and the host is told; a verified contact's changes nothing and its row is not trusted
 } {*}$::mf::common -body {

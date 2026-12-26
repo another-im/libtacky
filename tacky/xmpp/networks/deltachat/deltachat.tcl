@@ -1952,6 +1952,15 @@ tacky::type tacky_chatmail {
             }
             if {$kind ne "steps" && $sender ne $envelope} { $client message MarkCarried $jid chatmail }
         }
+        # What the envelope's domain says it did not send is the sender's by
+        # their key alone, one held before this mail: anybody can write our
+        # public key a mail in a contact's name. Nothing of it is taken, a
+        # reaction or a call no more than words, and nothing learnt.
+        if {!$own && [xsearch $mail auth -get @dkim] eq "fail"
+                && ![$self Held $sender $signer [dict getdef [dict get $r group] id ""]]} {
+            jlog warn "chatmail: a mail in the name of $sender that neither its domain nor a key of theirs signed"
+            return [$self Unreadable $stanza "not signed by the sender's key"]
+        }
         set step [dict get $r securejoin step]
         set gid [dict getdef [dict get $r group] id ""]
         set OpenedGid $gid
@@ -2191,6 +2200,16 @@ tacky::type tacky_chatmail {
         if {$first eq ""} { set first [Fpr [dict get $st public_key]] }
         if {$first eq "" || [catch {$client message messagestore hasOwn [$self ContactJid $addr]} wrote] || !$wrote} { return "" }
         return $first
+    }
+
+    # Whether FPR is a key we hold for ADDR, known as theirs or not: a mail's
+    # own, or a gossiped one, or one a group of ours (GID) names for them.
+    method Held {addr fpr gid} {
+        if {$fpr eq ""} { return 0 }
+        if {$addr eq [$client bare]} { return [expr {$fpr eq [$client ox fingerprint]}] }
+        set st [$self Peer $addr]
+        foreach k {verified_key public_key gossip_key} { if {[Fpr [dict get $st $k]] eq $fpr} { return 1 } }
+        expr {[$self KnownKey $addr] eq $fpr || [$self Speaks $addr $fpr $gid]}
     }
 
     method Speaks {addr fpr {gid ""}} {

@@ -548,6 +548,10 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   contact's new key comes in a mail it signed, or by SecureJoin, and the host
   is told (`<KeyChanged>`). A gossiped key is never one. Unsigned mail is
   shown without the lock and teaches no key (a keyupdate teaches addresses).
+- A mail whose `dkim` is `fail` is the sender's only when a key held for them
+  before it signed it. Any other, unsigned or by a new key, is a notice,
+  whatever it carries: no message, reaction, receipt, correction or retraction
+  comes of it, and it teaches nothing.
 - A signature counts for whom the mail is written to: the account must be in
   the protected `To` or `Cc`, and among the intended recipients where the
   signature names any (RFC 9580 5.2.3.36). Words signed for somebody else and
