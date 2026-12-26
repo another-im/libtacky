@@ -1676,7 +1676,9 @@ tacky::type tacky_type {
         # secret chats: answered in a build without MTProto and by a
         # client without the mtproto component (the browser worker) alike.
         set webapp [expr {$module eq "mtproto" && [string match webapp_* $method]}]
-        if {!$webapp && [dict exists $PROTOCOL_MODULES $module]
+        # Nor does whether a gateway's Matrix chat is encrypted need Olm.
+        set told [expr {$module eq "matrix" && $method eq "state"}]
+        if {!$webapp && !$told && [dict exists $PROTOCOL_MODULES $module]
                 && ![::tacky::core::build::has [dict get $PROTOCOL_MODULES $module]]} {
             ::tacky::core::build::refuse "$module $method" [dict get $PROTOCOL_MODULES $module]
         }

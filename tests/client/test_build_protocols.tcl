@@ -77,6 +77,19 @@ test build-matrixrtc-only-over-livekit \
             [expr {![::tacky::core::build::has matrixrtc] || [::tacky::core::build::has livekit]}] $over
     } -result {1 1 1}
 
+test build-matrix-state-is-answered-without-olm \
+    {in a build without Olm `matrix state` is answered, so that a host can say which of a gateway's chats are encrypted; the module's other methods are refused} \
+    {*}[tacky_env -mock conn -account user@test.example.com] -body {
+        set was [::bp::built olm]
+        dict set ::tacky::core::build::Have olm 0
+        try {
+            list [dict get [tacky matrix state -acc user@test.example.com -jid bob@test.example.com] encrypted] \
+                [catch {tacky matrix own_keys -acc user@test.example.com} - o] [dict get $o -errorcode]
+        } finally {
+            dict set ::tacky::core::build::Have olm $was
+        }
+    } -result {0 1 {TACKY NOT_BUILT olm}}
+
 test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
