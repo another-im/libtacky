@@ -1162,6 +1162,11 @@ namespace eval ::test::catchup_e2e {
                 error "the room's catch-up did not settle: $::test::catchup_e2e::Started syncs started,\
                     $::test::catchup_e2e::Kills cuts, ready [[c $A] conn isReady], synced [synced [c $A] $room]"
             }
+            # Nothing runs either between the last resume and the bookmark's
+            # join after it: whole by itself soon after is what is asked.
+            catch {waitUntil {[::test::catchup_e2e::joined [::test::catchup_e2e::c $::test::catchup_e2e::A] $room]
+                && [::test::catchup_e2e::roomMissing [::test::catchup_e2e::c $::test::catchup_e2e::A] $room $said] eq {0 0}
+                && ![llength [[::test::catchup_e2e::c $::test::catchup_e2e::A] message messagestore hole list $room?join]]} 30000}
         } else {
             # A fresh bind halfway through the room's catch-up: the app
             # killed at the moment its newest page is stored (the peek,

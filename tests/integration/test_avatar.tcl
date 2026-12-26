@@ -664,6 +664,13 @@ namespace eval ::test::avatar_int {
             after 50 [list set $w 1]
             vwait $w
         }
+        # A slow server's notice of the new picture comes well after its
+        # answer: one that never comes is what is asked about.
+        set end [expr {[clock milliseconds] + 10000}]
+        while {$hash ni $Told && [clock milliseconds] < $end} {
+            after 50 [list set $w 1]
+            vwait $w
+        }
         after 700 [list set $w 1]
         vwait $w
         tacky unlisten $tag
