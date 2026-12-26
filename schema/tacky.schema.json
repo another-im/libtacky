@@ -3831,7 +3831,7 @@
         },
         "remove": {
           "kind": "notify",
-          "doc": "Remove the account and its local data. An anonymous account (since 1.3.0-rc1) is forgotten whole: its session closed, its temporary store deleted, and the downloaded files of the attachments in its history that no other account holds deleted before the call returns; this is a guest's logout.",
+          "doc": "Remove the account and its local data: its store with the history, the keys and the settings. The files downloaded for its messages stay in `attachments` of the data directory, as another account may show the same ones: those of encrypted chats encrypted, with a key that is gone with the account, unless `keep_attachments_decrypted` is on; the others as they came. A host that wants them gone calls `file uncache` before for each that no other account shows. An anonymous account (since 1.3.0-rc1) is forgotten whole: its session closed, its temporary store deleted, and the downloaded files of the attachments in its history that no other account holds deleted before the call returns; this is a guest's logout.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}

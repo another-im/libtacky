@@ -131,7 +131,8 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 | cache  | `$XDG_CACHE_HOME/libtacky/<app>`   | `~/Library/Caches/libtacky/<app>`              | `%LOCALAPPDATA%\libtacky\<app>\cache`  |
 
 - config: the account list.
-- data: one database per account and the downloaded files.
+- data: one database per account and the downloaded files. `account remove`
+  deletes the database; the files stay, as accounts share them.
 - cache: anything that can be rebuilt.
 
 **A new profile is not encrypted.** Until your app asks for it, the databases
