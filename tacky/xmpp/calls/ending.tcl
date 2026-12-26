@@ -207,6 +207,10 @@ tacky::type tacky_calls_ending {
     # terminate. The calling device is told <reject/>, as Conversations (2.19,
     # rejectCallFromProceed) and Dino have it, and <finish/>, for Monal takes no
     # <reject/> after a <proceed/>, and the other two do not know <finish/>.
+    # $finish is <success/> for a hang-up, though Monal (4b274bab) then says
+    # "answered with other device": it reads <connectivity-error/> as "connection
+    # failed" and every other reason as that, none as a decline; and libtacky
+    # 1.4, which passes over the <reject/>, would tell a failed call.
     # 0 for any other call, and for one another device of ours took as well:
     # a <reject/> could end it there. Where that device's <proceed/> has not
     # reached us yet the <reject/> does go: Conversations and we heed it from
