@@ -331,6 +331,7 @@ tacky::type tacky_matrix_pool {
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
         set PoolTimer ""
         if {!$Live || $Uploading || $ClaimAt eq "" || [$olmrows OwnDevice] eq ""} return
+        if {[$matrix WaitsBehind [mymethod PoolCheck]]} return
         set Uploading 1
         $matrix Iq get [$client bare] [j pubsub -ns http://jabber.org/protocol/pubsub {
             j items -node $::tacky::xmpp::megolm::NS_OTK

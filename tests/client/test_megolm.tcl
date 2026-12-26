@@ -61,6 +61,22 @@ test megolm-a-reconnect-publishes-nothing-new \
         }
     } -result {}
 
+test megolm-a-new-device-publishes-behind-its-omemo-lists \
+    {at a first sign-in neither the device item nor the one-time keys go out before both OMEMO lists, and both do behind them} \
+    {*}$::mgx::makeEnvClaim -body {
+        ::mgx::up c
+        set order [lmap p [::mgx::wrote c pubsub] {
+            switch -glob -- [xsearch $p pubsub publish -get @node] {
+                https://ns.another.im/megolm/* { string cat megolm }
+                urn:xmpp:omemo:2:devices - eu.siacs.conversations.axolotl.devicelist { string cat list }
+                default continue
+            }
+        }]
+        list [lrange $order 0 1] [expr {"megolm" in $order}] [expr {"list" in [lrange $order 2 end]}] \
+            [llength [::mgx::items $::mgx::JULIET $::mgx::NS]] \
+            [expr {[llength [::mgx::items $::mgx::JULIET $::mgx::NS#otk]] > 0}]
+    } -result {{list list} 1 0 1 1}
+
 test megolm-two-devices-of-one-account-see-each-other \
     {c and e each publish their item; each lists the other as a device of our own user} \
     {*}$::mgx::common -body {

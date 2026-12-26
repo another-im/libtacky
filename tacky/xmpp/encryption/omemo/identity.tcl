@@ -105,7 +105,7 @@ tacky::type tacky_omemo_identity {
     method reloadIdentity {} {
         $omemo CloseKeys
         if {[$self LoadAccount]} {
-            $client emit omemo <IdentityReady> -device $Device -fingerprint [$self own_fingerprint]
+            $self AnnounceIdentity
         }
     }
 
@@ -143,8 +143,13 @@ tacky::type tacky_omemo_identity {
         # (issue #97).
         if {[$omemo Walking]} { $omemo HoldSpentPrekeys 1 }
         $omemo LoadDevices
-        # device_id answered 0 until now, and a new account's lists can answer
-        # after <CatchupDone>.
+    }
+
+    # An identity made since the start: device_id answered 0 until now, and a
+    # new account's lists can answer after <CatchupDone>. Told once its
+    # bundles are written (PublishFirstBundles): what others publish at the
+    # word goes behind them.
+    method AnnounceIdentity {} {
         $client emit omemo <IdentityReady> -device $Device -fingerprint [$self own_fingerprint]
     }
 

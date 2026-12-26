@@ -181,6 +181,7 @@ tacky::type tacky_matrix_device {
             if {$Publishing} { set PublishAgain 1 }
             return
         }
+        if {[$matrix WaitsBehind [mymethod PublishDevice $force]]} return
         set dev [$olmrows OwnDevice]
         set keys [::tacky::xmpp::matrix::jtext [$self DeviceKeys]]
         set fb [$self FallbackText]

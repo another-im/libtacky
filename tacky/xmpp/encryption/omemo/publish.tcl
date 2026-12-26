@@ -36,6 +36,7 @@ tacky::type tacky_omemo_publish {
     }
 
     destructor {
+        tacky::clock after cancel $FirstTimer
         tacky::clock after cancel $RepublishToken
         tacky::clock after cancel $OwnPruneToken
     }
@@ -74,6 +75,11 @@ tacky::type tacky_omemo_publish {
     # publishes).
     variable ListHeld {}
     variable BundlesUp {}
+
+    # Whether a device made on this connection is not on our lists yet, and
+    # the timer of FIRST_LIST_HOLD_MS (FirstListing).
+    variable First 0
+    variable FirstTimer ""
 
     # Profile -> 1: the server said on this connection that it has a bundle
     # of this device's identity; and {device profiles} as <Listed> last told
@@ -345,6 +351,48 @@ tacky::type tacky_omemo_publish {
             }]
     }
 
+    # The bundles of an identity just made, and our lists after them
+    # (ListHeld). Not read first: the id is on none of our lists, so what a
+    # bundle under it might hold is nobody's. With FIRST_PREKEYS pre-keys
+    # each, the rest FIRST_FILL_MS later, or with the republish of the first
+    # one spent: until the lists are out nobody can write to this device, and
+    # what goes up before them is held to the server's limit (Prosody
+    # 10 kB/s, ejabberd 3 kB/s, a whole bundle up to 9.5 kB).
+    method PublishFirstBundles {} {
+        if {$Retired == 2} return
+        foreach p $::xmpp::client::omemo::PROFILES {
+            dict set ListHeld $p [dict getdef $ListHeld $p 0]
+        }
+        foreach p $::xmpp::client::omemo::PROFILES {
+            set bundle [$self OwnBundle $p]
+            dict set bundle prekeys [lrange [dict get $bundle prekeys] 0 $::xmpp::client::omemo::FIRST_PREKEYS-1]
+            $self DoPublishBundle $p $bundle 1
+        }
+        tacky::clock after cancel $RepublishToken
+        set RepublishAt [expr {[tacky::clock milliseconds] + $::xmpp::client::omemo::FIRST_FILL_MS}]
+        set RepublishToken [tacky::clock after $::xmpp::client::omemo::FIRST_FILL_MS [mymethod FlushPublishBundle]]
+    }
+
+    # Whether a device made on this connection is still to be put on our
+    # lists: what other modules publish and can wait does so
+    # (omemo:<ListsOut> ends it), FIRST_LIST_HOLD_MS at most.
+    method FirstListing {} { return $First }
+    method FirstListingBegins {} {
+        set First 1
+        tacky::clock after cancel $FirstTimer
+        set FirstTimer [tacky::clock after $::xmpp::client::omemo::FIRST_LIST_HOLD_MS [mymethod FirstListingEnds]]
+    }
+    method FirstListingEnds {} {
+        if {!$First} return
+        $self NoFirstListing
+        $client bus publish omemo:<ListsOut>
+    }
+    method NoFirstListing {} {
+        set First 0
+        tacky::clock after cancel $FirstTimer
+        set FirstTimer ""
+    }
+
     # $gone: the spent pre-keys $bundle leaves out (AfterFetchOwnBundle).
     method DoPublishBundle {p bundle {holdList 0} {gone {}}} {
         set Device [$omemo DeviceId]
@@ -404,6 +452,7 @@ tacky::type tacky_omemo_publish {
         # The sends RequireOwnListed held go out behind the lists' publishes
         # on the stream, so the server has us listed before a peer reads them.
         if {$woken} { $client bus publish omemo:<SelfReady> }
+        $self FirstListingEnds
     }
 
     # A key exchange spent one of our pre-keys: our bundles go up again,
@@ -540,6 +589,7 @@ tacky::type tacky_omemo_publish {
     # <Ready> puts our bundle up as it stands (still); and later in the
     # disconnect what was held for this connection (down).
     method still {} {
+        $self NoFirstListing
         tacky::clock after cancel $RepublishToken
         set RepublishToken ""
         set RepublishAt 0

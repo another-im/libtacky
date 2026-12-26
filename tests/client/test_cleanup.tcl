@@ -16,6 +16,10 @@ set acc user@example.com
 set cleanup_env [tacky_env -mock conn -own-pep 1 -account $acc]
 set cleanup_pep_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-cleanup { ::drafts_h::cleanup }]
 
+# These clients' OMEMO lists are never answered: what waits for a new
+# device's lists (omemo FirstListing) waits no longer than an update.
+set ::xmpp::client::omemo::FIRST_LIST_HOLD_MS 0
+
 proc cl_store {} { $::_client store }
 proc cl_acc {} { $::_client account_id }
 
@@ -144,6 +148,19 @@ test cleanup-remote-deletes-the-betas-nodes-not-urn {at a session the account's 
         }
         list [lsort $nodes] [llength [lsearch -all -glob $nodes urn:*]] $reads [cl_get cleanup remote]
     } -result {{https://ns.another.im/autofetch/0 https://ns.another.im/chatstyle/0 https://ns.another.im/cover/0#data https://ns.another.im/cover/0#metadata https://ns.another.im/drafts/0 https://ns.another.im/pins/0 https://ns.another.im/profile-style/0 https://ns.another.im/profile-style/0#wallpaper https://ns.another.im/style-publish/0 https://ns.another.im/tags/0} 0 0 1}
+
+test cleanup-remote-waits-for-a-new-devices-omemo-lists {at a first sign-in the deletes go out behind the OMEMO lists of the device, or once their time is up, and once} \
+    {*}$cleanup_env -body {
+        set ::xmpp::client::omemo::FIRST_LIST_HOLD_MS 200
+        try { cl_session } finally { set ::xmpp::client::omemo::FIRST_LIST_HOLD_MS 0 }
+        set out [llength [cl_deletes]]
+        # Its lists are never answered: 200 ms are the most.
+        after 400 {set ::cl_waited 1}
+        vwait ::cl_waited
+        lappend out [llength [cl_deletes]]
+        $::_client bus publish omemo:<ListsOut>
+        lappend out [llength [cl_deletes]]
+    } -result {0 10 10}
 
 test cleanup-remote-a-failed-delete-is-tried-at-a-later-session {a delete refused otherwise leaves the mark unset; the same session does not ask again, the next one does, and once all are gone it is marked and never asked again} \
     {*}$cleanup_env -body {

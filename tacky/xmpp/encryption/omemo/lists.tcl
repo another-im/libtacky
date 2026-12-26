@@ -163,8 +163,9 @@ tacky::type tacky_omemo_lists {
         # (ListHeld), as XEP-0384 has a new device do, since a peer told by
         # the list's +notify fetches the bundle at once. A list not read yet
         # is applied by the fetch that reads it.
+        $omemo PublishFirstBundles
+        $omemo AnnounceIdentity
         foreach q $::xmpp::client::omemo::PROFILES {
-            $omemo PublishBundle $q 1
             if {$q in $unread} {
                 $self RetryDevicelist $accountJid $q
             } else {

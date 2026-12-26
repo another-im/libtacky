@@ -87,6 +87,11 @@
 #                                         (KeyWait) is known, or J's list was read
 #   omemo:<DevicelistResolved>  -jid J    a peer's list is known (maybe empty)
 #   omemo:<SelfReady>                     our own lists and bundles settled
+#   omemo:<ListsOut>                      a device made on this connection is on
+#                                         its way onto our lists, behind its
+#                                         bundles (or FIRST_LIST_HOLD_MS are
+#                                         over): what waited for it
+#                                         (FirstListing) goes
 #   omemo:<SwitchedOff>         -jid J    the user turned OMEMO off for a
 #                     chat (a room by its bare JID): set_enabled 0
 #   omemo:<Devicelist>          -jid J -devices L   a peer's list changed
@@ -461,6 +466,13 @@ namespace eval ::xmpp::client::omemo {
     variable REPUBLISH_MIN_MS 300000
     variable REPUBLISH_URGENT_MS 30000
     variable REPUBLISH_URGENT_SPENT 50
+    # The one-time pre-keys in the first bundles of an identity just made
+    # (PublishFirstBundles; XEP-0384 asks for 25 at least), when the rest go
+    # up, once a server's burst allowance is whole again, and how long other
+    # modules' publishes wait for our lists meanwhile (FirstListing).
+    variable FIRST_PREKEYS 25
+    variable FIRST_FILL_MS 30000
+    variable FIRST_LIST_HOLD_MS 10000
     # The spent pre-keys a store holds at most (tacky-omemo's
     # MAX_SPENT_PREKEYS, a bundle's worth), past which the store wipes its
     # oldest held one to hold the next. Since 1.3.8 (SpentRoom) none a
@@ -885,6 +897,8 @@ tacky::type tacky_omemo {
     delegate method PruneOwnDevice to publishing
     delegate method RequireOwnListed to publishing
     delegate method TellListed to publishing
+    delegate method PublishFirstBundles to publishing
+    delegate method FirstListing to publishing
     delegate method ByHand to publishing
     delegate method OffByHand to publishing
     delegate method Retired to publishing
@@ -944,6 +958,7 @@ tacky::type tacky_omemo {
     delegate method LoadAccount to identity
     delegate method reloadIdentity to identity
     delegate method EnsureAccount to identity
+    delegate method AnnounceIdentity to identity
     delegate method Maintain to identity
     delegate method DeviceId to identity
     delegate method RatchetStore to identity
@@ -1397,6 +1412,7 @@ tacky::type tacky_omemo {
         if {![$self LoadAccount]} {
             # A fresh identity: its id is drawn against both of our lists, so
             # they are read first.
+            $publishing FirstListingBegins
             $self AwaitOwnListsForNewDevice
             return
         }
@@ -1768,9 +1784,11 @@ tacky::type tacky_omemo {
             set devices [lsearch -all -inline -not -exact [dict getdef $remaining $p \
                 [$self ListOf $accountJid $p]] $old]
             $self OwnListUnknown $p
-            $self PublishBundle $p 1
-            $self ApplyDevicelist $accountJid $p $devices
+            dict set lists $p $devices
         }
+        $self PublishFirstBundles
+        $self AnnounceIdentity
+        dict for {p devices} $lists { $self ApplyDevicelist $accountJid $p $devices }
     }
 
     # =====================================================================

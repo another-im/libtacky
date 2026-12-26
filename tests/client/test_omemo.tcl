@@ -91,6 +91,21 @@ proc ::test::omemo::up {} {
     settle
 }
 
+# An identity's first bundles are small and are filled up FIRST_FILL_MS after
+# (PublishFirstBundles): done now, for a case about what stands later.
+proc ::test::omemo::filled {} {
+    foreach p $::xmpp::client::omemo::PROFILES { c omemo PublishBundle $p }
+    settle
+}
+
+# How many pre-keys our bundles on the server offer, OMEMO 2's first.
+proc ::test::omemo::offered {} {
+    variable JBARE
+    set dev [c omemo device_id]
+    list [llength [xsearch [srv item $JBARE [::xmpp::client::omemo::bundlesNode v2] $dev] prekeys pk]] \
+        [llength [xsearch [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] current] prekeys preKeyPublic]]
+}
+
 # Make romeo sendable-to: the first encrypt kicks the fetches, settle answers them.
 proc ::test::omemo::warm {} {
     variable ROMEO
@@ -267,9 +282,75 @@ test omemo-identity-generated-on-ready {an identity appears at <Ready> and is st
         list before $before nonzero [expr {$d > 0}] width [expr {$d < (1 << 31)}] \
             fp [regexp {^[0-9a-f]{64}$} [c omemo own_fingerprint]] \
             identity [dict exists $rows ratchet] \
-            prekeys [expr {[llength [xsearch [srv item $::test::omemo::JBARE \
-                [::xmpp::client::omemo::bundlesNode legacy $d] current] prekeys preKeyPublic]] == 100}]
-    } -result {before 0 nonzero 1 width 1 fp 1 identity 1 prekeys 1}
+            prekeys [::test::omemo::offered]
+    } -result {before 0 nonzero 1 width 1 fp 1 identity 1 prekeys {25 25}}
+
+test omemo-first-bundles-are-small-and-not-read-first {the bundles of a device just made go out at once, no read of them before, with a part of their pre-keys, so that the lists come up soon under a server's rate limit; the rest follow} \
+    {*}$common -body {
+        set was $::xmpp::client::omemo::FIRST_FILL_MS
+        set ::xmpp::client::omemo::FIRST_FILL_MS 300
+        try {
+            ::test::omemo::up
+        } finally { set ::xmpp::client::omemo::FIRST_FILL_MS $was }
+        set reads [lsearch -all -inline -glob [lmap s [c written] { xsearch $s pubsub items -get @node }] *bundles*]
+        set first [::test::omemo::offered]
+        ::test::omemo::pause 500
+        ::test::omemo::settle
+        list $reads $first [::test::omemo::offered]
+    } -result {{} {25 25} {100 100}}
+
+test omemo-first-bundles-of-a-session-that-ended-are-filled-at-the-next {a device whose first session ended before its bundles were filled puts the whole ones up at the next connect, still on its lists} \
+    {*}$common -body {
+        ::test::omemo::up
+        srv clear_publishes
+        c disconnect
+        ::test::omemo::up
+        list [::test::omemo::offered] [lsearch -glob [srv publishes] *device*]
+    } -result {{100 100} -1}
+
+test omemo-identity-is-told-behind-its-bundles {<IdentityReady>, at which other modules publish, comes once the first bundles are written} \
+    {*}$common -body {
+        set ::omemo_at_ready {}
+        c bus subscribe ::test::omemo omemo:<IdentityReady> {apply {args {
+            lappend ::omemo_at_ready [llength [lsearch -all -glob [lmap s [c written] {
+                xsearch $s pubsub publish -get @node }] *bundles*]]
+        }}}
+        ::test::omemo::up
+        set at $::omemo_at_ready
+        unset ::omemo_at_ready
+        set at
+    } -result 2
+
+# omemo FirstListing: 1 from a new device's <Ready> until its lists went out;
+# omemo:<ListsOut> ends it.
+test omemo-first-listing-holds-until-the-lists-went-out {others' publishes are asked to wait while a new device is put on its lists, FIRST_LIST_HOLD_MS at most, and never for a device made before} \
+    {*}$common -body {
+        set ::omemo_out 0
+        c bus subscribe ::test::omemo omemo:<ListsOut> {apply {args { incr ::omemo_out }}}
+        srv hold [::xmpp::client::omemo::bundlesNode v2]
+        c ready
+        ::test::omemo::settle
+        set held [list [c omemo FirstListing] $::omemo_out]
+        srv unhold [::xmpp::client::omemo::bundlesNode v2]
+        ::test::omemo::settle
+        lappend held [c omemo FirstListing] $::omemo_out
+        c disconnect
+        c ready
+        lappend held [c omemo FirstListing] $::omemo_out
+        set was $::xmpp::client::omemo::FIRST_LIST_HOLD_MS
+        set ::xmpp::client::omemo::FIRST_LIST_HOLD_MS 100
+        omemo_test_client create c2 -jid juliet@capulet.lit/other
+        try {
+            c2 ready
+            lappend held [c2 omemo FirstListing]
+            ::test::omemo::pause 300
+            lappend held [c2 omemo FirstListing]
+        } finally {
+            set ::xmpp::client::omemo::FIRST_LIST_HOLD_MS $was
+            unset ::omemo_out
+        }
+        set held
+    } -result {1 0 0 1 0 1 1 0}
 
 # Each profile's bundle is on the server before the list that names this
 # device (XEP-0384 has a new device do so): a peer told of the device by the
@@ -307,6 +388,7 @@ test omemo-bundle-is-published-before-the-list {a new device, and one whose list
 test omemo-reconnect-publishes-nothing-when-server-is-current {a reconnect against an up-to-date server writes no publish} \
     {*}$common -body {
         ::test::omemo::up
+        ::test::omemo::filled
         srv clear_publishes
         c disconnect
         ::test::omemo::up
@@ -316,6 +398,7 @@ test omemo-reconnect-publishes-nothing-when-server-is-current {a reconnect again
 test omemo-stale-bundle-is-republished {a bundle on the server that differs from ours is replaced} \
     {*}$common -body {
         ::test::omemo::up
+        ::test::omemo::filled
         set dev [c omemo device_id]
         set node [::xmpp::client::omemo::bundlesNode legacy $dev]
         # Someone else's bundle under our node.
@@ -4602,7 +4685,7 @@ test omemo-v2-first-connect-publishes-both-generations {both device lists and bo
                 eq [tacky::omemo::ratchet identity_convert \
                     [binary decode hex [c omemo own_fingerprint]] -from legacy -to v2]}] \
              [llength [xsearch $v2b prekeys pk]]
-    } -result {1 max open 1 1 100}
+    } -result {1 max open 1 1 25}
 
 test omemo-v2-outbound-to-a-peer-on-v2-alone {a peer whose device is on the :2 list alone gets one :2 element, its envelope from juliet to romeo, and reads it} \
     {*}$common -body {
@@ -5507,6 +5590,7 @@ test omemo-v2-our-label-is-put-right-once {our :2 list naming this device withou
     {*}$common -body {
         c configure -client-name "Juliet (Qt)"
         ::test::omemo::up
+        ::test::omemo::filled
         set dev [c omemo device_id]
         srv put $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode v2] current \
             [::xmpp::client::omemo::deviceListToNode v2 [list $dev]]
@@ -6036,6 +6120,7 @@ test omemo-a-refused-bundle-publish-still-lists-this-device {a server that refus
             expr {[::xmpp::client::omemo::deviceListFromNode [srv item $::test::omemo::JBARE [::xmpp::client::omemo::devicesNode $p] current]] eq $dev}
         }]
         lappend out [srv has $::test::omemo::JBARE [::xmpp::client::omemo::bundlesNode v2]]
+        ::test::omemo::filled
         # The next connect: the bundle cannot be read, and no blind write goes over it.
         srv accept [::xmpp::client::omemo::bundlesNode v2]
         srv refuse_read [::xmpp::client::omemo::bundlesNode v2] forbidden

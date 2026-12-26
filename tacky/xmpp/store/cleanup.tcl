@@ -88,6 +88,7 @@ tacky::type tacky_cleanup {
             jlog warn "cleanup: the old local data was not deleted, tried again at the next start: $err"
         }
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self omemo:<ListsOut> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client bus subscribe $self <Interrupted> [mymethod OnDown]
     }
@@ -239,6 +240,12 @@ tacky::type tacky_cleanup {
         if {$Tried} return
         set Tried 1
         if {[$self Done remote]} return
+        # A new device's OMEMO lists first (omemo FirstListing): at their
+        # word, or at the next <Ready>.
+        if {[$client has omemo] && [$client omemo FirstListing]} {
+            set Tried 0
+            return
+        }
         if {![catch {$client anonymous} anon] && $anon} {
             $self MarkRemote
             return

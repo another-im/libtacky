@@ -26,6 +26,8 @@ Security
 - http: what a crash left on the disk of an `upload` of `data` is deleted at the next start
 
 Fixes
+- omemo: on a server with a low rate limit a new device can be written to 0.1 to 1.3 s after its first sign-in, it took 5 to 8 s: its first bundles hold 25 pre-keys, filled up to 100 half a minute later, and what can wait goes behind them and the device lists
+- caps: this client's own version is not asked for over the network
 - avatar: on Openfire a nickname set right after a new picture no longer brings the old picture back in the vCard
 - omemo: a message to a contact whose device list is being read again waits for that read, 5 s at most
 - omemo: a device list read that begins as another ends no longer holds a message without a limit

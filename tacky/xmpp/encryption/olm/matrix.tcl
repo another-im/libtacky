@@ -559,6 +559,7 @@ tacky::type tacky_matrix {
         foreach ev {omemo:<SelfReady> omemo:<IdentityReady>} {
             $client bus subscribe $self $ev [list $olmdevice OnOmemoReady]
         }
+        $client bus subscribe $self omemo:<ListsOut> [mymethod OnListsOut]
         $client bus subscribe $self omemo:<TrustChanged> [list $devicetrust OnOmemoTrustEvent]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
@@ -621,6 +622,22 @@ tacky::type tacky_matrix {
     method LaterDo {cmd} {
         set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
         lappend Afters [tacky::clock after idle [list {*}$cmd]]
+    }
+
+    # Whether CMD, a publish of ours, is kept for later: a new device's OMEMO
+    # lists go out first (omemo FirstListing). What we publish at a first
+    # sign-in is more than they are, and until they are out nobody can write
+    # to the device.
+    variable Behind {}
+    method WaitsBehind {cmd} {
+        if {![$client has omemo] || ![$client omemo FirstListing]} { return 0 }
+        if {$cmd ni $Behind} { lappend Behind $cmd }
+        return 1
+    }
+    method OnListsOut {args} {
+        set cmds $Behind
+        set Behind {}
+        foreach cmd $cmds { {*}$cmd }
     }
 
     # And one MS from now.
@@ -763,6 +780,7 @@ tacky::type tacky_matrix {
 
     method OnDisconnect {args} {
         set Live 0
+        set Behind {}
         $olmdevice stop
         $olmusers stop
         $sendqueue stop

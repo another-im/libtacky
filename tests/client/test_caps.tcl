@@ -231,6 +231,22 @@ test caps-disco-coalesced {presences sharing an unresolved hash ask once} {*}$ca
     set queries
 } -result 1
 
+test caps-our-own-ver-is-not-asked {a presence with the ver we advertise ourselves, our own come back or another's, asks nothing and is known all the same} {*}$caps_common -body {
+    set queryNode [c.caps BuildQueryNode]
+    set ver [c.caps HashDiscoQuery $queryNode]
+    set before [llength [c.conn get_written]]
+    foreach from {user@test.example.com/res peer@example.com/phone} {
+        c.conn feed [j presence -from $from {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://tacky.example -ver $ver
+        }]
+    }
+    set asked [lsearch -all -inline [lmap s [lrange [c.conn get_written] $before end] {
+        xsearch $s query -ns http://jabber.org/protocol/disco#info -get ns
+    }] http*]
+    set d [c.caps discoFor $ver]
+    list $asked [dict get $d category] [expr {"http://jabber.org/protocol/caps" in [dict get $d features]}]
+} -result {{} client 1}
+
 test caps-disco-unknown {an unresolved hash reports nothing} {*}$caps_common -body {
     c.caps discoFor sha-1-nobody-published-this
 } -result {}

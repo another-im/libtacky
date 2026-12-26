@@ -189,7 +189,7 @@ tacky::type tacky_matrix_crosssign {
     # The cross-signing item (megolm-0 §2.2), when the seeds are here.
     method PublishSigning {} {
         set xs [$olmrows Get xsign]
-        if {!$Live || $xs eq ""} return
+        if {!$Live || $xs eq "" || [$matrix WaitsBehind [mymethod PublishSigning]]} return
         set pub [::tacky::xmpp::matrix::xsign_public $xs [$olmrows OwnMxid]]
         set ns $::tacky::xmpp::client::matrix::NSM
         set payload [j cross-signing -ns $ns {

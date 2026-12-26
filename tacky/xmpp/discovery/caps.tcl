@@ -1195,6 +1195,12 @@ tacky::type tacky_caps {
         # Check cache
         if {[$self Cached $ver] ne ""} return
 
+        # What we advertise ourselves (our own presence comes back to us, and
+        # so may every contact's on the same version) is known: asked of us
+        # on a new store, the answer was 5 kB up the stream of a device that
+        # is just signing in.
+        if {[$self TakeOwn $ver $from]} return
+
         # A room occupant is only someone to fall back on (the header).
         if {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]]} {
             $self NoteOther $ver $node $from
@@ -1644,6 +1650,13 @@ tacky::type tacky_caps {
 
         $client bus publish <CapsResolved> -jid $from
         return 1
+    }
+
+    # $ver kept as our own answer, when it is the hash of it.
+    method TakeOwn {ver from} {
+        $self BuildIfNeeded
+        if {$ver ne $cachedVer && $ver ni [lmap {algo value} $cachedHashSet { string cat $algo.$value }]} { return 0 }
+        return [$self TakeDiscoInfo $ver $from [j iq -type result { j #as-is $cachedQueryNode }]]
     }
 
     # The cached disco#info for a verification string, as a dict
