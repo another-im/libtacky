@@ -312,6 +312,13 @@ test jlog-stanza-dump-blanks-an-upload-slots-put-url-and-headers \
             [string match {*Tue, 08 Dec 2026*} $line]
     } -result {0 0 0 1 1}
 
+test jlog-trace-blanks-an-uploads-bytes \
+    {the -data of a method in a trace is blanked as a -body is, where it stands and where it recurs; -data-dir is not it} \
+    -body {
+        set out [::tacky::redact::trace "failed on opaquebytes\n\"\$self upload -secret_body 1 -data opaquebytes -data-dir /here\""]
+        list [regexp opaquebytes $out] [string match {*-data <redacted> -data-dir /here*} $out]
+    } -result {0 1}
+
 # Matrix key words in a trace (audit 2026-11-02, F2's "For other owners"):
 # a typed dict `session_key {s VALUE}` or `k {s VALUE}`, or the word pair
 # with the value bare, has its value blanked where it stands and where it

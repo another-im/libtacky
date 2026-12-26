@@ -23,7 +23,8 @@ namespace eval ::tacky::redact {
     # options, and as the JSON keys of a frame the embedded backend's
     # Tcl_EvalObjv puts into errorInfo whole. A message's text (`message
     # send` and `edit`'s -body, `send_file`'s -desc) goes the same way: it
-    # is the user's, and under OMEMO plaintext the server never sees. A
+    # is the user's, and under OMEMO plaintext the server never sees. So do
+    # the bytes of a -data (`http upload`'s may be a token request). A
     # value is read as the word of a Tcl list it is (`word`), whatever
     # braces or backslashes it holds. An account's proxy
     # (`socks5://user:pass@host:port`, account.tcl) and the route dict a
@@ -33,7 +34,7 @@ namespace eval ::tacky::redact {
     # the device's token or push endpoint, a capability: `push set_target`,
     # `remove_target`; since the push review of 2026-12-22, TL3), whatever
     # the method: a pubsub node in a trace goes too.
-    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|key|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc|node|replaces}
+    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|key|recovery_key|deviceKey|mainKey|mainDeviceKey|body|data|desc|node|replaces}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), of
@@ -218,16 +219,16 @@ proc ::tacky::redact::options {text keys with} {
 }
 
 # The values a trace names that are blanked wherever they recur: those of
-# the options and JSON keys in valueKeys (a message's text and caption, the
-# passwords, passphrases, secrets and tokens, a host's device keys K1 and
-# K2, a Matrix key backup's recovery key), and the fragment of every aesgcm:// URL. Not -key or -pin: `setting set -key` names a setting, and
+# the options and JSON keys in valueKeys (a message's text and caption, an
+# upload's bytes, the passwords, passphrases, secrets and tokens, a host's
+# device keys K1 and K2, a Matrix key backup's recovery key), and the fragment of every aesgcm:// URL. Not -key or -pin: `setting set -key` names a setting, and
 # a PIN is too short to look for. A value shorter than MIN_VALUE characters
 # is not looked for elsewhere (a "1" or an "ok" would shred the trace; the
 # option form above still blanks it where it is named), nor is one that is
 # a frame's source text (`$var`, `[cmd]`) or already redacted. Longest
 # first, so a value inside another is not cut out of it first.
 namespace eval ::tacky::redact {
-    variable valueKeys {secret|password|proxy|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc}
+    variable valueKeys {secret|password|proxy|passphrase|token|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|recovery_key|deviceKey|mainKey|mainDeviceKey|body|data|desc}
     variable MIN_VALUE 4
 }
 proc ::tacky::redact::values {text} {
