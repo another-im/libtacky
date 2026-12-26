@@ -302,7 +302,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         status      {expires int}
         tune        {active bool length int rating int received int}
         location    {active bool lat double lon double accuracy double timestamp int received int}
-        omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int resource_seen int verified bool online bool}
+        omemo_trust {device int active bool profiles list downgrade bool first_seen int last_active int resource_seen int verified bool compared bool online bool}
         verify_session {device int own_device int emoji list names list confirmed bool peer_confirmed bool mutual bool}
         omemo_room_status {eligible bool enabled bool offered bool channel bool reasons list members {list omemo_member_keys} attention int unreachable {list {dict {}}} unreachable_sent bool}
         omemo_member_keys {keys int trusted int undecided int untrusted int compromised int attention bool guest bool}

@@ -127,7 +127,7 @@ tacky::type tacky_omemo_trust {
     # trust_list -jid J: an OmemoTrust per device known for the peer
     # (Devices): {jid device trust pending active fingerprint new_fingerprint
     # label profiles downgrade first_seen last_active verified resource
-    # resource_seen} (ResourceOf; a peer's devices too since 1.3.10). pending is the trust
+    # resource_seen}, one of our own `compared` too (decisions.tcl OwnCompared) (ResourceOf; a peer's devices too since 1.3.10). pending is the trust
     # chosen for a device whose key is not in yet (untrusted), "" for none;
     # new_fingerprint is the key a device claims since its key changed
     # (KeyChanged), profiles what it speaks that we do (listed now, or
@@ -151,6 +151,7 @@ tacky::type tacky_omemo_trust {
     # trust_list's rows of one JID, no room's.
     method TrustRows {jid} {
         set megolm [$self MayBindMegolm $jid]
+        set own [expr {[jid bare $jid] eq [$omemo AccountJid]}]
         lmap row [$omemo Devices $jid] {
             set extra [$omemo ResourceOf [dict get $row device] $jid]
             dict create {*}$extra jid $jid \
@@ -171,7 +172,8 @@ tacky::type tacky_omemo_trust {
                 last_active     [dict get $row last_active] \
                 verified        [expr {[dict get $row trust] eq "trusted"
                     && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}] \
-                megolm_device   [if {$megolm} {$self MegolmDeviceOf $jid [dict get $row device]}]
+                megolm_device   [if {$megolm} {$self MegolmDeviceOf $jid [dict get $row device]}] \
+                {*}[if {$own} {list compared [$omemo OwnCompared [dict get $row device]]}]
         }
     }
 
