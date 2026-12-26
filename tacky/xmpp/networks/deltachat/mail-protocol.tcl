@@ -40,7 +40,7 @@
 #   chatmail::read BYTES ?OUTER?  -> what a message says (the dict below); OUTER
 #       the outer headers the gateway relayed ({name value ...} lower-cased),
 #       read under the inner ones (RFC 9788: a protected header wins)
-#   chatmail::decrypt CT SECRET ?-sender A? ?-peer STATE? ?-self KEY? ?-own 0|1?
+#   chatmail::decrypt CT SECRET ?-sender A? ?-peer STATE? ?-self KEY? ?-own 0|1? ?-max BYTES?
 #       -> {read R signer FPR signer_key KEY authorized 0|1 skipped {KEY ...}
 #           step_signer FPR step_key KEY}:
 #       an encrypted mail (CT, binary OpenPGP) opened with SECRET and read
@@ -52,6 +52,7 @@
 #       such a mail may change a group or gossip keys. A sender with no
 #       verified key whose mail is signed by the key in its own inner
 #       Autocrypt header gets that signer (a key change), not authorized.
+#       -max: a plaintext over it does not open (DECRYPT).
 #       Unless -own 1, an inner From other than -sender leaves it unsigned.
 #       STEP_SIGNER and STEP_KEY are the signature's for a SecureJoin step
 #       alone: SIGNER, or for a step of a sender whose verified key did not
@@ -671,9 +672,9 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
 
 # One encrypted mail opened and read, with the rules of who signed it.
 proc ::tacky::xmpp::chatmail::decrypt {ct secret args} {
-    set o [dict merge {-sender "" -peer {} -self "" -own 0} $args]
+    set o [dict merge {-sender "" -peer {} -self "" -own 0 -max ""} $args]
     foreach k [dict keys $o] {
-        if {$k ni {-sender -peer -self -own}} {
+        if {$k ni {-sender -peer -self -own -max}} {
             return -code error -errorcode {CHATMAIL USAGE} "chatmail decrypt: unknown option $k"
         }
     }
@@ -699,6 +700,7 @@ proc ::tacky::xmpp::chatmail::decrypt {ct secret args} {
     variable EXPAND_FREE
     set max [expr {min($::tacky::xmpp::chatmail::mime::MAX_BYTES,
         max($EXPAND_FREE, $EXPAND * [string length $ct]))}]
+    if {[dict get $o -max] ne ""} { set max [expr {min($max, [dict get $o -max])}] }
     if {[catch {::tacky::openpgp decrypt $ct -key $secret -max $max -verify $verify} d]} {
         return -code error -errorcode {CHATMAIL DECRYPT} "the message could not be decrypted"
     }

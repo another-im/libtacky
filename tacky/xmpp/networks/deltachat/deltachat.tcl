@@ -113,6 +113,13 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable INLINE_MAX 65536
     # The largest ciphertext fetched by url.
     variable FETCH_MAX [expr {48 * 1024 * 1024}]
+    # The largest plaintext opened of a stranger who may only be answering an
+    # invite.
+    variable STEP_MAX [expr {1024 * 1024}]
+    # A ciphertext over LARGE is counted while it is opened (Open): one at
+    # which the process ended TRIES times is given up.
+    variable LARGE [expr {1024 * 1024}]
+    variable TRIES 3
     # Fetches at a time, live mails waiting for theirs across a restart, and
     # placeholders tried again at a sign-in or when the key comes.
     variable FETCHES 3
@@ -1860,13 +1867,31 @@ tacky::type tacky_chatmail {
             lappend a -self [$client ox public]
         } else {
             lappend a -peer [$self Peer $sender]
+            # Heard for a SecureJoin step alone, which is small.
+            if {$kind eq "steps" && ![$self Fellow $mail] && ![$self Listed $sender]} {
+                lappend a -max $::tacky::xmpp::client::chatmail::STEP_MAX
+            }
         }
-        if {[catch {::tacky::xmpp::chatmail decrypt $ct $sec {*}$a} o]} {
-            if {[lindex $::errorCode 1] eq "DECRYPT"} {
+        # A device too small for a large mail ends at it, and with no row of
+        # it the archive (or Wait) brings it again at every sign-in.
+        set try [if {[string length $ct] > $::tacky::xmpp::client::chatmail::LARGE} {string cat try/[xsearch $mail -get @id]}]
+        if {$try ne ""} {
+            set n [$self Get $try 0]
+            if {$n >= $::tacky::xmpp::client::chatmail::TRIES} {
+                $self Del $try
+                return [$self Unreadable $stanza "the process ended $n times at this mail"]
+            }
+            $self Put $try [expr {$n + 1}]
+        }
+        set failed [catch {::tacky::xmpp::chatmail decrypt $ct $sec {*}$a} o opts]
+        if {$try ne ""} { $self Del $try }
+        if {$failed} {
+            set code [dict getdef $opts -errorcode ""]
+            if {[lindex $code 1] eq "DECRYPT"} {
                 jlog inform "chatmail: a mail from $sender does not open"
                 return [$self Unreadable $stanza "the message could not be decrypted"]
             }
-            jlog inform "chatmail: a mail from $sender does not parse: [lindex $::errorCode 2]"
+            jlog inform "chatmail: a mail from $sender does not parse: [lindex $code 2]"
             return [$self Unreadable $stanza "the message could not be read"]
         }
         # A stored key that is no key (the binding's `skipped`) goes.

@@ -851,6 +851,46 @@ test chatmail-a-live-mail-on-its-way-survives-the-process {
     list $before [::cs::bodies c [::cs::bob]] [c chatmail Keys wait/*]
 } -result {{{hello ann} {hi bob}} {{hello ann} {hi bob} kept} {}}
 
+test chatmail-a-mail-that-ends-the-process-is-given-up {
+    a large mail at which the process ended is opened again at the next sign-in, and once it did so three times it is the notice and not read any more; one that opens leaves no count
+} {*}$::mf::common -body {
+    ::cs::hello
+    set was $::tacky::xmpp::client::chatmail::LARGE
+    set ::tacky::xmpp::client::chatmail::LARGE 100
+    set out {}
+    try {
+        foreach {n ended} {1 0 2 2 3 3} {
+            set u https://upload.example.org/get/9$n/a.pgp
+            set s [::cs::mail c [::cs::bob] bob@example.org [dict create text "large $n"] [e ox secret] -url $u]
+            set ::mf::Blobs($u) $::cs::Ct
+            # What the processes that ended here have left behind.
+            if {$ended} { c chatmail Put try/[xsearch $s -get @id] $ended }
+            ::cs::feed c $s
+            lappend out [dict get [::cs::last c [::cs::bob]] body] [llength [c chatmail Keys try/*]] [llength [c chatmail Keys wait/*]]
+        }
+    } finally { set ::tacky::xmpp::client::chatmail::LARGE $was }
+    set out
+} -result {{large 1} 0 0 {large 2} 0 0 {Encrypted message (Delta Chat)} 0 0}
+
+test chatmail-a-stranger-with-an-invite-open-sends-small-mails {
+    with strangers off and an invite of ours open a stranger's mail is opened for the step it may be; one of over 1 MiB is not even parsed
+} {*}$::mf::common -body {
+    ::cs::hello
+    c setting set -key messages_from_strangers -value 0
+    c chatmail invite
+    set carol [::tacky::openpgp keygen X carol@example.com]
+    set trace {::tacky::xmpp::chatmail::read enter {apply {args { incr ::cs::Parsed }}}}
+    trace add execution {*}$trace
+    set out {}
+    foreach text [list small [join [lmap i {1 2 3 4 5 6 7 8 9 10} { binary encode hex [::tacky::crypto::random 60000] }] ""]] {
+        set ::cs::Parsed 0
+        ::cs::feed c [::cs::mail c [::mf::contact c carol@example.com] carol@example.com [dict create text $text] [dict get $carol secret]]
+        lappend out $::cs::Parsed
+    }
+    trace remove execution {*}$trace
+    set out
+} -result {1 0}
+
 test chatmail-a-mail-with-no-ciphertext-is-a-notice {
     an <encrypted size/> with neither url nor content (the gateway could not hand it on) is kept as the notice, not lost
 } {*}$::mf::common -body {

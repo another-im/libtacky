@@ -44,6 +44,7 @@ Security
 - http: what a crash left on the disk of an `upload` of `data` is deleted at the next start
 - deltachat: a mail of many levels, one part inside another, is read in the memory its content takes; a mail of 40 MiB in eight levels took 3 GB
 - deltachat: the header of a call's mail that is made of thousands of pieces no longer holds the library for many seconds
+- deltachat: a large mail at which the app ended three times stays the notice; it was opened again at every sign-in. While an invite is open a stranger's mail is opened up to 1 MiB
 
 Fixes
 - notify: with the inbox of a locked store full, `<Sealed>` and `<SealedRead>` still tell of new messages and of chats read elsewhere; they stopped
