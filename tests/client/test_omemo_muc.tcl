@@ -1049,6 +1049,94 @@ test omemo-muc-gateway-room-cannot-use-omemo {an eligible room whose service is 
             $r $err [llength [xsearch $s encrypted]] [xsearch $s body -get body] $kept
     } -result {0 0 gateway room_not_eligible no 1 {OMEMO is not possible in lab@chat.capulet.lit: a gateway serves it, and could not read an encrypted message} 0 {in the clear} 1}
 
+# In the room, OMEMO switched off in it, then the link down: what is written
+# goes into the session's queue, the stay being still ours.
+proc ::t::offThenDown {} {
+    variable ROOM
+    privateRoom v2
+    c omemo set_enabled -jid $ROOM -value 0
+    say "before"
+    {*}[c.conn cget -onacked] [sent]
+    c conn fire_interrupted reset
+    settle
+    c conn clear
+}
+# What the resumed stream carries to $to of the queue $queued, less what was
+# withdrawn, and of what is written since: {words sealed} each.
+proc ::t::leaves {queued to} {
+    set gone [c conn get_withdrawn]
+    lmap s [concat $queued [c conn get_written]] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $to} continue
+        if {$s in $queued && [list [xsearch $s -get @id] $to] in $gone} continue
+        list [xsearch $s body -get body] [llength [xsearch $s encrypted]]
+    }
+}
+proc ::t::resume {} {
+    c conn fire_ready 1
+    settle
+    for {set n 0} {$n < 8} {incr n} {
+        set open [lmap s [c conn get_written] {
+            if {[xsearch $s query -ns urn:xmpp:mam:2] eq "" || [tacky_mam_answered $s]} continue
+            set s
+        }]
+        if {![llength $open]} return
+        foreach iq $open { tacky_mam_answer $iq {} true ::c }
+        settle
+    }
+}
+
+foreach {what jid went} {bare {$::t::ROOM} 0 chat {$::t::ROOM?join} 0 written-before {$::t::ROOM} 1} {
+    test omemo-muc-a-line-in-the-clear-then-omemo-on-while-the-link-is-down-$what \
+        "a room's line and correction in the clear in the session's queue, OMEMO switched on in the room ($what) before the stream resumes: neither leaves in the clear, both go sealed once, under their ids, and a refusal is of the line's only copy unless one was written before" \
+        {*}$::t::common -body [string map [list @JID@ $jid @WENT@ $went] {
+            ::t::offThenDown
+            c message send -chat $::t::ROOM?join -body "not for all"
+            c message edit -chat $::t::ROOM?join -id [dict get [lindex [::t::rows] 0] id] -body "corrected"
+            ::t::settle
+            set queued [::t::sent]
+            set ids [lmap s $queued { xsearch $s -get @id }]
+            if {@WENT@} { c conn went $ids }
+            c conn clear
+            c omemo set_enabled -jid "@JID@" -value 1
+            ::t::settle
+            ::t::resume
+            set left [::t::leaves $queued $::t::ROOM]
+            list [llength $queued] [lmap l $left { lindex $l 1 }] [string match "*not for all*" $left] \
+                [expr {[lsort [lmap s [::t::sent] { xsearch $s -get @id }]] eq [lsort $ids]}] \
+                [dict get [lindex [::t::rows] end] encryption] [dict get [lindex [::t::rows] end] server_status] \
+                [c message RefusedInRoom $::t::ROOM [dict get [lindex [::t::rows] end] own_id] "not in"]
+        }] -result [list 2 {1 1} 0 1 omemo pending [expr {!$went}]]
+}
+
+test omemo-muc-a-line-in-the-clear-while-the-link-is-down-goes-as-it-was \
+    {the same line with no switch: it stays in the session's queue and goes once, in the clear} \
+    {*}$::t::common -body {
+        ::t::offThenDown
+        c message send -chat $::t::ROOM?join -body "for all"
+        ::t::settle
+        set queued [::t::sent]
+        c conn clear
+        ::t::resume
+        list [::t::leaves $queued $::t::ROOM] [c conn get_withdrawn]
+    } -result {{{{for all} 0}} {}}
+
+test omemo-muc-omemo-on-in-a-room-takes-nothing-back-of-another-or-of-a-private-chat \
+    {OMEMO switched on in a room while the link is down: lines and corrections in the clear to another room, to an occupant and to a contact stay in the session's queue} \
+    {*}$::t::common -body {
+        ::t::offThenDown
+        set lab $::t::ROOM
+        foreach jid {tybalt@capulet.lit other@chat.capulet.lit?join} { c omemo set_enabled -jid $jid -value 0 }
+        foreach chat {other@chat.capulet.lit?join lab@chat.capulet.lit/romeo tybalt@capulet.lit} {
+            c message send -chat $chat -body one
+            c message edit -chat $chat -id [dict get [lindex [c message messagestore rows $chat] end] id] -body two
+        }
+        ::t::settle
+        set queued [lmap s [c conn get_written] { if {[dict get $s tag] ne "message"} continue; set s }]
+        c omemo set_enabled -jid $lab -value 1
+        ::t::settle
+        list [llength $queued] [lmap s $queued { llength [xsearch $s encrypted] }] [c conn get_withdrawn]
+    } -result {6 {0 0 0 0 0 0} {}}
+
 # The first time a room is seen its service has not said yet whether it is a
 # gateway: a send waits for that answer and then goes as the room does.
 proc ::t::waitingSend {text} {

@@ -2515,6 +2515,14 @@ tacky::type tacky_message {
         $changes recallClear $jid
         $self RecallRows $jid
     }
+    # Whether an encryption switched on for $jid (a room by its bare JID or as
+    # its chat) is the chat $chatJid's: a room's is not its private chats'.
+    method SwitchCovers {jid chatJid} {
+        set bare [SignalPeer [regsub {\?join$} $jid {}]]
+        if {[SignalPeer [regsub {\?join$} $chatJid {}]] ne $bare} { return 0 }
+        expr {[IsRoomChatJid $chatJid] || [jid resource $chatJid] eq "" || ![$strangers knowsRoom $bare]}
+    }
+
     # The rows of $jid's chat that have not left and may not go as they were
     # written, now that it is encrypted: again, as it is. One written to a
     # stream that ended before the server's ack may have arrived: it is not
@@ -2524,15 +2532,20 @@ tacky::type tacky_message {
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             set oid [dict get $msg own_id]
-            if {[SignalPeer $chatJid] ne [SignalPeer $jid]
+            if {![$self SwitchCovers $jid $chatJid]
                     || (![$sealing notOpenpgp $chatJid [dict get $msg encryption]]
                         && ([dict get $msg encryption] ne "" || ![$sealing encryptsNow $chatJid $oid]))} continue
             if {[$self IsWired $oid]} {
-                if {$Live || [catch {$client conn withdraw $oid $chatJid} n]} continue
+                if {$Live || [catch {$client conn withdraw $oid [lindex [$self DeriveAddressing $chatJid] 1]} n]} continue
                 lassign $n unwritten written
                 if {!$unwritten && !$written} continue
                 $self ClearWired $oid
                 if {$written} continue
+                # No copy of it is out to the room (RoomCopyOut).
+                if {[dict exists $RoomCopies $oid]} {
+                    dict set RoomCopies $oid [expr {max([dict get $RoomCopies $oid] - 1, 0)}]
+                    dict unset RoomQueued $oid
+                }
             } elseif {![NeverLeft $msg] && ![dict exists $Held $oid]} {
                 continue
             }

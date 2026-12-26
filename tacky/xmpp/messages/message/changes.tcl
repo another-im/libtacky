@@ -551,7 +551,8 @@ tacky::type tacky_message_changes {
     # clear for it, and the server has not acknowledged, waits to be sealed.
     method recallClear {jid} {
         foreach {id w} $Wired {
-            if {[dict get $w clear] && [SignalPeer [dict get $w to]] eq [SignalPeer $jid]} { $self Recall $id }
+            if {[dict get $w clear] && [dict exists $Kept $id]
+                    && [$message SwitchCovers $jid [dict get $Kept $id chat]]} { $self Recall $id }
         }
     }
 
