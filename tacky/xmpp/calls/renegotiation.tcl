@@ -239,6 +239,12 @@ tacky::type tacky_calls_renegotiation {
         set call [$record get $sid]
         lassign [calls_offer_changes [dict get $call contents] $sdp] added removed
         lassign [$calls ScreenInOffer $sid $sdp $added] sdp added dead
+        # What the peer took off while this offer was made (removals) still has
+        # a live line in it: nothing of ours to add.
+        foreach name [dict get $call removals] {
+            if {$name in $added} { lappend dead $name }
+        }
+        set added [calls_lsubtract $added $dead]
         if {[set held [dict get $call held_add]] ne ""} {
             # The initiator's content-add came while this offer was made.
             $record set $sid held_add ""

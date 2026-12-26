@@ -1399,6 +1399,38 @@ test video-rtc-both-share-at-the-same-moment {juliet and romeo press share in th
         set r
     } -result {1 640 1280 640 1280 2 1 1280 1280 1280 {open 0 users 0} 0 0 0 0}
 
+test video-rtc-both-stop-and-share-again {both screens off in the same instant, each side's content-remove at the other's before the offer its own end asked for, and both on again, juliet's or romeo's end first: the two ends leave one video, the camera, and every screen after it is seen} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_two_env -body {
+        set r {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set sid [vc_both_call]
+        foreach {first second} {{} {} c c2 c2 c} {
+            if {$first ne ""} {
+                foreach client [list $first $second] {
+                    $client.calls set_screen_share -sid $sid -enabled 0
+                    # Its offer is asked for now, and comes after the wire below.
+                    $client.calls RenegNext $sid
+                }
+                vc_relay c $::test::vc::JFULL c2 $::test::vc::RBARE
+                vc_relay c2 $::test::vc::RFULL c $::test::vc::JBARE
+                vc_settle
+                lappend r [dict size [c.calls ContentsOf $sid video]] [dict size [c2.calls ContentsOf $sid video]]
+            }
+            foreach client {c c2} {
+                $client.calls set_screen_share -sid $sid -enabled 1
+                vc_wait_local {[vc_wrote $client content-add]}
+                vc_wait {[dict exists [vc_row [expr {$client eq "c" ? "c2" : "c"}]] peer_screen_track]}
+                vc_settle
+            }
+            foreach client {c c2} {
+                lappend r [vc_width_is [dict getdef [vc_row $client] peer_screen_track ""] 1280]
+            }
+        }
+        c.calls hangup -sid $sid
+        vc_settle
+        lappend r [vc_get $::test::vc::JBARE <Warning> -reason] [vc_get $::test::vc::RBARE <Warning> -reason]
+    } -result {1280 1280 1 1 1280 1280 1 1 1280 1280 {} {}}
+
 test video-rtc-cameras-and-a-share-cross {a voice call in which each side does something at the same moment: juliet shares while romeo turns his camera on, then, in a second call, both turn their cameras on; every picture arrives, nobody is warned, and two cameras are one content} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_two_env -body {
         set r {}

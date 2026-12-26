@@ -2492,6 +2492,37 @@ test video-two-one-of-theirs-is-held {while our offer is being made one content-
         list [v2_error ca1] [v2_error ca2]
     } -result {{} {conflict tie-break}}
 
+# Both share, theirs offered and answered first; our screen's content is 2.
+proc v2_both {} {
+    set sid [v2_call]
+    v2_theirs $sid
+    mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+    c.calls set_screen_share -sid $sid -enabled 1
+    mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+        sdp [v2_offer [list 1 video sendrecv 9 s1 "" recvonly 9 2 [v2_track $sid] sendonly 9]]
+    v2_taken $sid
+    v2_settle
+    v2_mark
+    return $sid
+}
+proc v2_remove {sid name {creator responder} {id cr1}} {
+    c.conn feed [v_action $sid content-remove [list [j content -creator $creator -name $name]] $id]
+}
+
+test video-two-both-stop-at-once {both take their screens off at the same moment, the peer's content-remove here before the offer our end asked for: that offer's line of the peer's screen, live still, is nothing we add; both lines are rejected and the camera goes on} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_both]
+        c.calls set_screen_share -sid $sid -enabled 0
+        v2_settle
+        v2_remove $sid s1
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9 2 "" inactive 9}]
+        v2_settle
+        list [v_sent] [v_mlines [vn_remote_sdp answer]] [dict get [lindex [c.calls list] 0] video_remote] \
+            [llength [c.calls ContentsOf $sid video]]
+    } -result {{{content-remove 2}} {{audio 9 0} {video 9 1} {video 0 s1} {video 0 2}} 1 2}
+
 test video-two-camera-lost-to-theirs-comes-again {our camera's content-add gives way to the initiator's action, and the camera is offered again after it} \
     {*}$native_env -body {
         v2_caps

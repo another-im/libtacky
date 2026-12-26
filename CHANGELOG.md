@@ -74,6 +74,7 @@ Fixes
 Changes since 1.5.0-rc2. Versions are named 1.5-rc3, 1.5, 1.5-1 from here on.
 
 Closed issues
+- calls: camera and screen together: both ending their shares at the same moment no longer leaves a later screen of one of them unseen by the other
 - calls: a call with Psi 2.0 in an OMEMO chat connects (#135)
 - calls: ending a screen share with no camera to open ends the picture on the other side too (#139)
 - history: a device of yours older than 1.4 is named once, by `<DeviceOutdated>` (#81)
