@@ -36,6 +36,10 @@ typedef struct {
 } tacky_media_test_camera_state;
 TACKY_MEDIA_API void tacky_media_test_camera(tacky_media_test_camera_state *out);
 
+/* Whether the device let go last is still being closed (it closes on a thread
+ * of its own, off every op). Process-wide. */
+TACKY_MEDIA_API int tacky_media_test_camera_closing(void);
+
 /* The shared screen (device "screen"): its capture running now (the portal
  * session and PipeWire stream, or the synthetic one), how many pcs hold it.
  * Process-wide. */

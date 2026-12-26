@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -25,6 +26,7 @@
 #include "modules/video_capture/video_capture_factory.h"
 #include "pc/video_track_source.h"
 #include "rtc_base/logging.h"
+#include "rtc_base/time_utils.h"
 
 extern "C" {
 #include "framestream.h"
@@ -37,6 +39,9 @@ using namespace webrtc;
 constexpr int kCaptureWidth = 640;
 constexpr int kCaptureHeight = 480;
 constexpr int kCaptureFps = 30;
+// What a sender whose video is off sends (BlackSource): enough for the peer
+// to have black soon, a lost frame made up for and a late viewer served.
+constexpr int kBlackFps = 5;
 
 // VideoBroadcaster has no public header in the prebuilt; fanout.h stands in
 // and holds its contract (RemoveSink returns only once no delivery to that
@@ -122,25 +127,79 @@ class Stream {
     int last_w_ = 0, last_h_ = 0;
 };
 
+// The size of the pictures the camera last gave, for black ones like them.
+std::atomic<int> g_camera_width{kCaptureWidth};
+std::atomic<int> g_camera_height{kCaptureHeight};
+
+void NoteCameraSize(const VideoFrame& frame) {
+    const bool turned =
+        frame.rotation() == kVideoRotation_90 || frame.rotation() == kVideoRotation_270;
+    g_camera_width = turned ? frame.height() : frame.width();
+    g_camera_height = turned ? frame.width() : frame.height();
+}
+
+// Closes a camera off g_ops: stopping one waits for its capture thread or
+// the platform (a second for a V4L2 camera that gives no frames), and every
+// media op, with the Tcl thread making one, would wait with it. One close at
+// a time; Wait before the device is opened again, or its owner goes. Windows
+// closes in place, as it always did: DirectShow's objects stay on the thread
+// that made them.
+class DeviceCloser {
+ public:
+    ~DeviceCloser() { Wait(); }
+
+    template <typename F>
+    void Run(F close) {
+        Wait();
+#if defined(WEBRTC_WIN)
+        close();
+#else
+        closing_ = true;
+        thread_ = std::thread([this, close] {
+            close();
+            closing_ = false;
+        });
+#endif
+    }
+
+    void Wait() {
+        if (thread_.joinable()) thread_.join();
+    }
+
+    bool closing() const { return closing_; }
+
+ private:
+    std::thread thread_;
+    std::atomic<bool> closing_{false};
+};
+
 #if defined(WEBRTC_ANDROID)
 class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFrame> {
  public:
     CameraSource() : VideoTrackSource(/*remote=*/false) {}
+    ~CameraSource() override { closer_.Wait(); }
 
     VideoSourceInterface<VideoFrame>* source() override { return camera_.source(); }
 
     void OnFrame(const VideoFrame& frame) override {
+        NoteCameraSize(frame);
         std::lock_guard<std::mutex> guard(preview_mu_);
         if (preview_ != nullptr) preview_->Publish(frame);
     }
 
     bool Open(const std::string& device_id) {
+        closer_.Wait();
         if (!camera_.Open(device_id, kCaptureWidth, kCaptureHeight, kCaptureFps)) return false;
         SetState(kLive);
         return true;
     }
 
-    void Close() { camera_.Close(); }
+    // Returns at once, the device closed soon after (DeviceCloser).
+    void Close() {
+        closer_.Run([this] { camera_.Close(); });
+    }
+    void WaitClosed() { closer_.Wait(); }
+    bool closing() const { return closer_.closing(); }
 
     // The sink is added and removed outside preview_mu_: the source delivers
     // frames under its own lock.
@@ -162,28 +221,39 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
     AndroidCamera camera_;
     std::mutex preview_mu_;
     Stream* preview_ = nullptr;
+    DeviceCloser closer_;
 };
 #else
 class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFrame> {
  public:
     CameraSource() : VideoTrackSource(/*remote=*/false) {}
+    ~CameraSource() override { closer_.Wait(); }
 
     VideoSourceInterface<VideoFrame>* source() override { return &fanout_; }
 
     void OnFrame(const VideoFrame& frame) override {
+        NoteCameraSize(frame);
         fanout_.Broadcast(frame);
         std::lock_guard<std::mutex> guard(preview_mu_);
         if (preview_ != nullptr) preview_->Publish(frame);
     }
 
     bool Open(const std::string& device_id) {
-        Close();
-        // For tests: a synthetic camera, or `none`, a machine with no camera.
+        closer_.Wait();
+        CloseDevice();
+        // For tests: a synthetic camera, `none`, a machine with no camera, or
+        // stall:<ms>, one whose close takes ms.
         const char* fake = getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
         if (fake != nullptr && strcmp(fake, "none") == 0 && device_id != "test") return false;
         if (device_id == "test" || fake != nullptr) {
             RTC_LOG(LS_INFO) << "tacky: camera opened (synthetic)";
-            device_id_ = "test";
+            device_id_ = device_id.empty() ? "fake" : device_id;
+            fake_stall_ms_ = 0;
+            if (fake != nullptr && strncmp(fake, "stall:", 6) == 0) {
+                for (const char* c = fake + 6; *c >= '0' && *c <= '9' && fake_stall_ms_ < 10000; c++) {
+                    fake_stall_ms_ = fake_stall_ms_ * 10 + (*c - '0');
+                }
+            }
             SetState(kLive);
             fake_stop_ = false;
             fake_ = std::thread([this] { FakeLoop(); });
@@ -222,7 +292,7 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
         capability.videoType = VideoType::kI420;
         if (capture_->StartCapture(capability) != 0) {
             RTC_LOG(LS_WARNING) << "tacky: camera " << id << " would not start capturing";
-            Close();
+            CloseDevice();
             return false;
         }
         RTC_LOG(LS_INFO) << "tacky: camera " << id << " capturing, asked for "
@@ -233,20 +303,12 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
         return true;
     }
 
+    // Returns at once, the device closed soon after (DeviceCloser).
     void Close() {
-        if (fake_.joinable()) {
-            fake_stop_ = true;
-            fake_.join();
-        }
-#if defined(WEBRTC_MAC)
-        camera_.Close();
-#else
-        if (capture_ == nullptr) return;
-        capture_->StopCapture();
-        capture_->DeRegisterCaptureDataCallback();
-        capture_ = nullptr;
-#endif
+        closer_.Run([this] { CloseDevice(); });
     }
+    void WaitClosed() { closer_.Wait(); }
+    bool closing() const { return closer_.closing(); }
 
     void EnablePreview(Stream* stream) {
         std::lock_guard<std::mutex> guard(preview_mu_);
@@ -259,6 +321,24 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
 #if defined(WEBRTC_MAC)
     MacCamera camera_;
 #endif
+
+    void CloseDevice() {
+        if (fake_.joinable()) {
+            fake_stop_ = true;
+            fake_.join();
+            if (fake_stall_ms_ > 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(fake_stall_ms_));
+            }
+        }
+#if defined(WEBRTC_MAC)
+        camera_.Close();
+#else
+        if (capture_ == nullptr) return;
+        capture_->StopCapture();
+        capture_->DeRegisterCaptureDataCallback();
+        capture_ = nullptr;
+#endif
+    }
 
     void FakeLoop() {
         int64_t frame = 0;
@@ -287,9 +367,74 @@ class CameraSource : public VideoTrackSource, public VideoSinkInterface<VideoFra
     std::string device_id_;
     std::thread fake_;
     std::atomic<bool> fake_stop_{false};
+    int fake_stall_ms_ = 0;
+    DeviceCloser closer_;
 };
 
 #endif
+
+// What a sender whose video is off sends, its camera let go: a few black
+// frames a second, the size the camera's were, so the peer has black and not
+// the last picture for as long as the video is off, whoever else holds the
+// camera, and an SFU a track with something on it. One for the process,
+// ticking while a sender is on it.
+class BlackSource : public VideoTrackSource {
+ public:
+    BlackSource() : VideoTrackSource(/*remote=*/false) { SetState(kLive); }
+    ~BlackSource() override { Stop(); }
+
+    VideoSourceInterface<VideoFrame>* source() override { return &fanout_; }
+
+    // Ticking, the next frame at once: a sender has just come.
+    void Start() {
+        std::lock_guard<std::mutex> guard(mu_);
+        now_ = true;
+        if (!thread_.joinable()) {
+            stop_ = false;
+            thread_ = std::thread([this] { Loop(); });
+        }
+        cv_.notify_all();
+    }
+
+    void Stop() {
+        {
+            std::lock_guard<std::mutex> guard(mu_);
+            stop_ = true;
+            cv_.notify_all();
+        }
+        if (thread_.joinable()) thread_.join();
+        thread_ = std::thread();
+    }
+
+ private:
+    void Loop() {
+        scoped_refptr<I420Buffer> black;
+        std::unique_lock<std::mutex> lock(mu_);
+        while (!stop_) {
+            now_ = false;
+            lock.unlock();
+            const int w = g_camera_width, h = g_camera_height;
+            if (black == nullptr || black->width() != w || black->height() != h) {
+                black = I420Buffer::Create(w, h);
+                I420Buffer::SetBlack(black.get());
+            }
+            fanout_.Broadcast(VideoFrame::Builder()
+                                  .set_video_frame_buffer(black)
+                                  .set_timestamp_us(TimeMicros())
+                                  .build());
+            lock.lock();
+            cv_.wait_for(lock, std::chrono::milliseconds(1000 / kBlackFps),
+                         [this] { return stop_ || now_; });
+        }
+    }
+
+    Fanout fanout_;
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool stop_ = false;
+    bool now_ = false;
+    std::thread thread_;
+};
 
 class StreamSink : public VideoSinkInterface<VideoFrame> {
  public:
@@ -300,8 +445,9 @@ class StreamSink : public VideoSinkInterface<VideoFrame> {
 };
 
 // The camera: one for the process, as a device opens once. Every pc's video
-// track is made on it; it captures while any sender or preview holds it, and
-// its one preview stream is everyone's self-view. Under g_ops.
+// track is made on it; it captures while any sender whose video is on or any
+// preview holds it, and its one preview stream is everyone's self-view. Under
+// g_ops.
 struct SharedCamera {
     scoped_refptr<CameraSource> source;  // made on first use; tracks hold it
     std::set<uint64_t> users;            // the tags of pcs and previews
@@ -354,6 +500,8 @@ bool AcquireCamera(uint64_t user, const std::string& device, const std::string& 
     return true;
 }
 
+// The last holder's release ends the preview stream here and closes the
+// device off g_ops.
 void ReleaseCamera(uint64_t user) {
     SharedCamera& c = Cam();
     if (c.users.erase(user) == 0 || !c.users.empty() || !c.open) return;
@@ -361,6 +509,27 @@ void ReleaseCamera(uint64_t user) {
     c.source->Close();
     c.preview.reset();
     c.open = false;
+}
+
+// The black source and the pcs sending it. Under g_ops.
+struct SharedBlack {
+    scoped_refptr<BlackSource> source;
+    std::set<uint64_t> users;
+};
+
+SharedBlack& Blk() {
+    static SharedBlack* b = new SharedBlack;
+    return *b;
+}
+
+void AcquireBlack(uint64_t user) {
+    SharedBlack& b = Blk();
+    if (b.users.insert(user).second) b.source->Start();
+}
+
+void ReleaseBlack(uint64_t user) {
+    SharedBlack& b = Blk();
+    if (b.users.erase(user) != 0 && b.users.empty()) b.source->Stop();
 }
 
 // The shared screen (TACKY_MEDIA_SCREEN_DEVICE): a source the producer
@@ -559,19 +728,23 @@ class ScreenRelay : public VideoTrackSource, public VideoSinkInterface<VideoFram
 
 struct PeerVideo {
     scoped_refptr<CameraSource> camera;
-    // What the sender sends now: the camera's track, or the screen's.
+    // What the sender sends now: the camera's track, the screen's, or black
+    // while our video is off.
     scoped_refptr<VideoTrackInterface> local_track;
     scoped_refptr<VideoTrackInterface> camera_track;
+    scoped_refptr<VideoTrackInterface> black_track;   // made when first needed
     scoped_refptr<VideoTrackInterface> screen_track;
     scoped_refptr<ScreenSource> screen_source;   // screen_track's
     bool on_screen = false;
     bool holds_screen = false;
-    // A device switch left the sender with neither camera nor screen
-    // (GoDark): nothing is sent until the next device named opens.
+    // The sender has neither camera nor screen (GoDark): our video is off,
+    // and black is sent, or no camera opened, and nothing is until the next
+    // device named opens or our video is turned off and on.
     bool dark = false;
-    // Dark with our video off: the camera to open once it is on
-    // (VideoSetEnabled), so a share given up never lights a camera nobody
-    // asked for.
+    // Dark: the camera to open once our video is turned on
+    // (VideoSetEnabled): the one it had, or the last one named meanwhile. A
+    // share given up with our video off never lights a camera nobody asked
+    // for.
     std::optional<std::string> next_camera;
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
@@ -714,19 +887,36 @@ bool SwapTrack(Peer* peer, scoped_refptr<VideoTrackInterface> track, bool on) {
     if (!v->sender->SetTrack(track.get())) return false;
     v->local_track = track;
     peer->local_tracks[v->local_handle] = track;
+    if (track != v->black_track) ReleaseBlack(peer->tag());
     return true;
 }
 
-// A switch between screen and camera that failed: the screen is off this
-// sender and released whatever else did not work, so a share the user ended
-// never goes on being captured or sent (another pc may keep the shared
-// source running). A camera already held goes on; with none the sender sends
-// nothing until a device opens (VideoSetDevice).
+// The sender on black. The track has the camera's id: a line made anew for
+// it (tacky_media_republish_track) names our track as before.
+bool SendBlack(Peer* peer) {
+    PeerVideo* v = peer->video;
+    if (Blk().source == nullptr) Blk().source = make_ref_counted<BlackSource>();
+    if (v->black_track == nullptr) {
+        v->black_track = E()->factory->CreateVideoTrack(Blk().source, v->camera_track->id());
+    }
+    if (v->black_track == nullptr || !SwapTrack(peer, v->black_track, false)) return false;
+    AcquireBlack(peer->tag());
+    return true;
+}
+
+// Our video turned off, or a switch between screen and camera that failed:
+// the screen is off this sender and released whatever else did not work, so a
+// share the user ended never goes on being captured or sent (another pc may
+// keep the shared source running). A camera already held goes on; with none
+// the sender sends black while our video is off, else nothing, until a device
+// opens (VideoSetEnabled, VideoSetDevice).
 void GoDark(Peer* peer) {
     PeerVideo* v = peer->video;
     if (v->screen_track != nullptr) v->screen_track->set_enabled(false);
-    if (v->local_track != v->camera_track && !SwapTrack(peer, v->camera_track, false)) {
+    const bool black = !v->holds_camera && !v->want_on && SendBlack(peer);
+    if (!black && v->local_track != v->camera_track && !SwapTrack(peer, v->camera_track, false)) {
         v->sender->SetTrack(nullptr);
+        ReleaseBlack(peer->tag());
     }
     v->on_screen = false;
     if (v->holds_screen) ReleaseScreen(peer->tag());
@@ -789,8 +979,10 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
     }
 }
 
-// Back from the screen to the camera `device`. No camera to be had still
-// ends the share (GoDark): the user is told their screen is no longer shown.
+// The sender on the camera `device`, from the screen or from neither; with our
+// video off the device is only noted, to open when it is on. No camera to be
+// had still ends a share (GoDark): the user is told their screen is no longer
+// shown.
 void UseCamera(Peer* peer, const std::string& device, const std::string& dir, const char* op) {
     PeerVideo* v = peer->video;
     if (v->sender == nullptr || v->camera_track == nullptr) {
@@ -806,6 +998,7 @@ void UseCamera(Peer* peer, const std::string& device, const std::string& dir, co
     if (!v->holds_camera) {
         if (!AcquireCamera(peer->tag(), device, dir, &why)) {
             GoDark(peer);
+            v->next_camera = device;
             EmitError(peer->tag(), op, why, false);
             return;
         }
@@ -918,12 +1111,14 @@ void ForgetSender(Peer* peer) {
     v->holds_camera = false;
     if (v->holds_screen) ReleaseScreen(peer->tag());
     v->holds_screen = false;
+    ReleaseBlack(peer->tag());
     v->on_screen = false;
     v->dark = false;
     v->own_line = false;
     peer->local_tracks.erase(v->local_handle);
     v->local_track = nullptr;
     v->camera_track = nullptr;
+    v->black_track = nullptr;
     v->screen_track = nullptr;
     v->screen_source = nullptr;
     v->next_camera.reset();
@@ -983,12 +1178,16 @@ void VideoAttachSender(Peer* peer, const std::string& track, const std::string& 
         UseScreen(peer, dir, "attachVideoSender");
         return;
     }
-    if (v->dark) {
+    // Our video off already: the device is not opened before it is on.
+    if (v->dark || !v->want_on) {
         UseCamera(peer, device, dir, "attachVideoSender");
         return;
     }
     std::string why;
     if (!AcquireCamera(peer->tag(), device, dir, &why)) {
+        // Waiting for VideoSetDevice, or our video turned off and on.
+        v->dark = true;
+        v->next_camera = device;
         EmitError(peer->tag(), "attachVideoSender", why, false);
         return;
     }
@@ -1079,12 +1278,27 @@ void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string
     EmitVideoChannel(peer->tag(), track, TACKY_MEDIA_VIDEO_INCOMING, mid, name);
 }
 
+// Off lets this pc's hold on the camera go, and the device closes unless
+// another pc or a preview has it; on opens it again.
 void VideoSetEnabled(Peer* peer, bool on, const std::string& dir) {
     PeerVideo* v = VideoOf(peer);
+    const bool turned_on = on && !v->want_on;
     v->want_on = on;
-    if (on && v->next_camera.has_value()) {
+    if (turned_on && v->next_camera.has_value()) {
         const std::string device = *v->next_camera;
         UseCamera(peer, device, dir, "setVideoDevice");
+        return;
+    }
+    if (!on && (v->holds_camera || v->dark)) {
+        // The device open now, whichever was asked for: the user sees it.
+        std::optional<std::string> device = v->next_camera;
+        if (v->holds_camera) device = Cam().source->device_id();
+        const bool held = v->holds_camera;
+        v->holds_camera = false;
+        GoDark(peer);
+        v->next_camera = device;
+        // Last, with nothing of the camera's on the sender any more.
+        if (held) ReleaseCamera(peer->tag());
         return;
     }
     // Not attached yet: the track stays off until attachVideoSender.
@@ -1250,6 +1464,7 @@ void VideoClosePeer(Peer* peer) {
     }
     if (v->holds_camera) ReleaseCamera(peer->tag());
     if (v->holds_screen) ReleaseScreen(peer->tag());
+    ReleaseBlack(peer->tag());
     ScreenTrackRelease(peer);
     delete v;
     peer->video = nullptr;
@@ -1270,6 +1485,10 @@ void VideoCloseAll() {
     }
     c.preview.reset();
     c.open = false;
+    if (c.source != nullptr) c.source->WaitClosed();
+    Blk().users.clear();
+    if (Blk().source != nullptr) Blk().source->Stop();
+    Blk().source = nullptr;
     // An Android source is bound to the signaling thread about to go.
     c.source = nullptr;
 }
@@ -1281,6 +1500,8 @@ void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview) {
     *users = static_cast<int>(c.users.size());
     *preview = c.preview != nullptr ? c.preview->published() : 0;
 }
+
+bool VideoCameraClosing() { return Cam().source != nullptr && Cam().source->closing(); }
 
 void VideoScreenState(int* open, int* users) {
     SharedScreen& s = Scr();

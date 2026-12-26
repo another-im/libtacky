@@ -731,7 +731,10 @@ TACKY_MEDIA_API int tacky_media_set_audio_volume(tacky_media_pc *pc, tacky_media
  * stream of the camera: videoChannel direction preview. device_id NULL or
  * "": the default camera; an unknown one is deviceFallback kind camera; no
  * camera at all is `error op attachVideoSender fatal 0` and the sender waits
- * for tacky_media_set_video_device. One sender per pc: a second call is a no-op.
+ * for tacky_media_set_video_device, or for its video to be turned off and on.
+ * With the video off already (tacky_media_set_video_enabled 0) no device is
+ * opened and no preview made: device_id is the one to open when it is on.
+ * One sender per pc: a second call is a no-op.
  * No such track, or one without VP8, is `error op attachVideoSender
  * fatal 0`. TACKY_MEDIA_E_STATE on a disable_video pc. */
 TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const char *device_id);
@@ -745,8 +748,8 @@ TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const ch
  * PipeWire; libdbus-1 and libpipewire-0.3 are loaded when first asked for,
  * so a system without them links and answers `error op <op> fatal 0`).
  * set_video_device with a camera id goes back to the camera; with the video
- * disabled (tacky_media_set_video_enabled 0) the screen is let go at once and
- * the camera opened only when it is enabled. One screen for
+ * off (tacky_media_set_video_enabled 0) the screen is let go at once and
+ * the camera opened only when it is on. One screen for
  * the process, shared by every sender on it, as the camera is. */
 #define TACKY_MEDIA_SCREEN_DEVICE "screen"
 
@@ -854,13 +857,30 @@ TACKY_MEDIA_API int tacky_media_set_video_layers(tacky_media_pc *pc, int layers)
  * sender's. */
 TACKY_MEDIA_API int tacky_media_attach_video_receiver(tacky_media_pc *pc, const char *track);
 
-/* Camera mute (setVideoEnabled): 0 stops sending frames, 1 resumes on a
- * keyframe. A no-op without a sender. */
+/* Our video off or on (setVideoEnabled), 1 before the first call; said before
+ * tacky_media_attach_video_sender it holds for that sender. No renegotiation
+ * either way.
+ *   0: the pc lets its camera go. The device closes unless another pc or a
+ * preview holds it (libtackymedia_webrtc: just after the call returns), and
+ * the pc's preview is over: its stream ends with the device (libtackymedia:
+ * at once, each pc having one of its own) and its readers see the end; no
+ * event says so, the caller asked for it. Nothing of the camera's is sent on:
+ * libtackymedia_webrtc sends a few black frames a second in its place,
+ * libtackymedia nothing. A shared screen in the camera's place
+ * (TACKY_MEDIA_SCREEN_DEVICE) goes on being captured, sent as black.
+ *   1: the camera the pc had, or the one tacky_media_set_video_device named
+ * meanwhile, is opened again and sent from a keyframe on, with a new
+ * videoChannel direction preview. One that will not open is as
+ * tacky_media_set_video_device has it: deviceFallback, or none at all
+ * `error op setVideoDevice fatal 0`; the pc goes on, and the next 0 then 1
+ * tries again.
+ * Without a sender only kept for one. */
 TACKY_MEDIA_API int tacky_media_set_video_enabled(tacky_media_pc *pc, int on);
 
 /* Swap the sender's camera (setVideoDevice). One that will not open is
  * deviceFallback kind camera: the default opens instead, or failing that the
- * camera it had; none at all is `error op setVideoDevice fatal 0`. A no-op
+ * camera it had; none at all is `error op setVideoDevice fatal 0`. With the
+ * video off it is only noted, and opened when the video is on. A no-op
  * without a sender. */
 TACKY_MEDIA_API int tacky_media_set_video_device(tacky_media_pc *pc, const char *id);
 
@@ -985,7 +1005,8 @@ typedef struct {
                                        (0 while its device is lost, until a restart
                                        or tacky_media_set_audio_device brings it back) */
     int     audio_playback;
-    int     video_sender;
+    int     video_sender;           /* 1 while the pc sends a camera or a screen: 0 with
+                                       the video off (tacky_media_set_video_enabled) */
     int     video_receiver;
     int     data_open;              /* the data channel is open */
     size_t  buffered_amount;

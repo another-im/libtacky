@@ -225,7 +225,10 @@ struct tacky_media_pc {
     char          *lost_why[2];   /* why rtc-ma said it stopped, for deviceLost */
     /* video */
     RtcmvSender   *vsend;
-    char          *vdev;      /* the camera the sender has open, "" the default */
+    char          *vdev;      /* the camera the sender has open, or opens when video is on, "" the default */
+    char          *vname;     /* its track, for the preview's videoChannel */
+    int            vtr;
+    int            voff;      /* tacky_media_set_video_enabled's last word: off, no camera held */
     RtcmvReceiver *vrecv;
     /* the data channel */
     int            dc;
@@ -1652,6 +1655,8 @@ static void pc_teardown(tacky_media_pc *pc)
     pc->vrecv = NULL;
     free(pc->vdev);
     pc->vdev = NULL;
+    free(pc->vname);
+    pc->vname = NULL;
     drop_audio(pc);
     drop_dc(pc);
     rtcSetLocalDescriptionCallback(pc->pc, NULL);
@@ -2366,7 +2371,8 @@ static int open_camera(tacky_media_pc *pc, const char *id, const char *keep)
     if (rtcmv_sender_reopen(pc->vsend, empty(id) ? "" : id) == 0) got = empty(id) ? "" : id;
     else if (!empty(id) && rtcmv_sender_reopen(pc->vsend, "") == 0) got = "";
     else if (keep && strcmp(keep, empty(id) ? "" : id) != 0 && rtcmv_sender_reopen(pc->vsend, keep) == 0) got = keep;
-    char *d = got ? xstrdup(got) : NULL;
+    /* None: the one asked for, tried again when video is turned off and on. */
+    char *d = xstrdup(got ? got : empty(id) ? "" : id);
     free(pc->vdev);
     pc->vdev = d;
     if (!got) return -1;
@@ -2375,6 +2381,13 @@ static int open_camera(tacky_media_pc *pc, const char *id, const char *keep)
         emit_fallback(pc, TACKY_MEDIA_DEVICE_CAMERA, id, why);
     }
     return 0;
+}
+
+/* The sender's preview stream, when it has one. */
+static void emit_preview(tacky_media_pc *pc)
+{
+    const char *pv = rtcmv_sender_preview_stream(pc->vsend);
+    if (pv) emit_video_channel(pc, pc->vname ? pc->vname : "", TACKY_MEDIA_VIDEO_PREVIEW, pc->vtr, pv);
 }
 
 /* rtc-mv, from the camera's capture thread: it stopped by itself. */
@@ -2408,12 +2421,25 @@ int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const
     c.stream_dir = b->frame_dir;
     c.on_camera_lost = cb_camera_lost;
     c.camera_lost_user = (void *)pc->tag;
+    c.no_camera = pc->voff;
     RtcmvSender *s = FAULT(F_SENDER_NEW) ? NULL : rtcmv_sender_new(&c);
     if (!s) {
         emit_error(pc, "attachVideoSender", "rtcmv_sender_new failed", 0, TACKY_MEDIA_DEVICE_NONE, NULL);
         PC_LEAVE(TACKY_MEDIA_OK);
     }
     pc->vsend = s;
+    free(pc->vname);
+    pc->vname = xstrdup(track);
+    pc->vtr = tr;
+    if (pc->voff) {
+        /* Video off already: the camera is not opened before it is on. */
+        free(pc->vdev);
+        pc->vdev = xstrdup(empty(device_id) ? "" : device_id);
+        rtcmv_sender_set_enabled(s, 0);
+        rtcmv_sender_attach(s, tr);
+        rtcmv_sender_start(s);
+        PC_LEAVE(TACKY_MEDIA_OK);
+    }
     /* The camera opens before the attach, which opens none of its own then:
      * once, and knowing whether it did. The attach cannot fail now: the
      * track has VP8, and the sender is new. */
@@ -2422,8 +2448,7 @@ int tacky_media_attach_video_sender(tacky_media_pc *pc, const char *track, const
     if (cam != 0)
         emit_error(pc, "attachVideoSender", "no camera opens", 0, TACKY_MEDIA_DEVICE_NONE, NULL);
     rtcmv_sender_start(s);
-    const char *pv = rtcmv_sender_preview_stream(s);
-    if (pv) emit_video_channel(pc, track, TACKY_MEDIA_VIDEO_PREVIEW, tr, pv);
+    emit_preview(pc);
     PC_LEAVE(TACKY_MEDIA_OK);
 }
 
@@ -2458,7 +2483,18 @@ int tacky_media_attach_video_receiver(tacky_media_pc *pc, const char *track)
 int tacky_media_set_video_enabled(tacky_media_pc *pc, int on)
 {
     PC_ENTER(pc);
-    if (pc->vsend) rtcmv_sender_set_enabled(pc->vsend, on ? 1 : 0);
+    if (pc->no_video) PC_LEAVE(TACKY_MEDIA_OK);
+    const int was = !pc->voff;
+    pc->voff = !on;
+    if (!pc->vsend) PC_LEAVE(TACKY_MEDIA_OK);
+    rtcmv_sender_set_enabled(pc->vsend, on ? 1 : 0);
+    if (!on) rtcmv_sender_release_camera(pc->vsend);
+    if (!on || was) PC_LEAVE(TACKY_MEDIA_OK);
+    char *id = xstrdup(pc->vdev ? pc->vdev : "");
+    if (open_camera(pc, id, NULL) != 0)
+        emit_error(pc, "setVideoDevice", "no camera opens", 0, TACKY_MEDIA_DEVICE_NONE, NULL);
+    free(id);
+    emit_preview(pc);
     PC_LEAVE(TACKY_MEDIA_OK);
 }
 
@@ -2466,11 +2502,21 @@ int tacky_media_set_video_device(tacky_media_pc *pc, const char *id)
 {
     PC_ENTER(pc);
     if (!pc->vsend) PC_LEAVE(TACKY_MEDIA_OK);
+    if (pc->voff) {
+        /* Opened when video is on again. */
+        char *d = xstrdup(empty(id) ? "" : id);
+        if (!d) PC_LEAVE(TACKY_MEDIA_E_NOMEM);
+        free(pc->vdev);
+        pc->vdev = d;
+        PC_LEAVE(TACKY_MEDIA_OK);
+    }
     char *keep = pc->vdev ? xstrdup(pc->vdev) : NULL;
     if (pc->vdev && !keep) PC_LEAVE(TACKY_MEDIA_E_NOMEM);
+    const int had = rtcmv_sender_preview_stream(pc->vsend) != NULL;
     if (open_camera(pc, id, keep) != 0)
         emit_error(pc, "setVideoDevice", "no camera opens", 0, TACKY_MEDIA_DEVICE_NONE, NULL);
     free(keep);
+    if (!had) emit_preview(pc);   /* none since a camera that did not open again */
     PC_LEAVE(TACKY_MEDIA_OK);
 }
 
@@ -2586,7 +2632,7 @@ int tacky_media_pc_stats(tacky_media_pc *pc, tacky_media_stats *out, size_t size
      * brought back (deviceLost). */
     s.audio_capture = pc->cap != NULL && rtcma_capturer_running(pc->cap);
     s.audio_playback = pc->play != NULL && rtcma_player_running(pc->play);
-    s.video_sender = pc->vsend != NULL;
+    s.video_sender = pc->vsend != NULL && !pc->voff;
     s.video_receiver = pc->vrecv != NULL;
     if (pc->dc >= 0) {
         s.data_open = rtcIsOpen(pc->dc);

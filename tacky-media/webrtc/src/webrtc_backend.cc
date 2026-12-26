@@ -2019,6 +2019,11 @@ void tacky_media_test_camera(tacky_media_test_camera_state* out) {
     VideoCameraState(&out->open, &out->opens, &out->users, &out->preview_frames);
 }
 
+int tacky_media_test_camera_closing(void) {
+    std::lock_guard<std::mutex> guard(g_ops);
+    return VideoCameraClosing() ? 1 : 0;
+}
+
 void tacky_media_test_screen(int* open, int* users) {
     if (open == nullptr || users == nullptr) return;
     std::lock_guard<std::mutex> guard(g_ops);

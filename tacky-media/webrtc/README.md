@@ -18,7 +18,9 @@ what it was.
 Both keep the header; where the header leaves room, this one does:
 
 - Capabilities: `sharedCapture`, `preview`, `iceRestart` and `renegotiate`
-  (one camera for the process, held while any sender or preview uses it;
+  (one camera for the process, held while any sender with its video on or
+  any preview uses it, and closed off the ops' lock when the last lets go; a
+  sender with its video off sends black, 5 frames a second;
   libwebrtc answers a second offer with new ICE credentials; a video track
   added to a pc that is up and a new offer, or a remote offer adding or
   rejecting a video m-section, renegotiate, and a rejected or removed one
@@ -234,7 +236,8 @@ nothing in libtacky or an app sets them, the microphone is never opened
 while one is set, and the backend says so in its log (a warning) -- an
 environment left with one by hand is visible there. And `TACKY_MEDIA_WEBRTC_FAKE_CAMERA=1`, or the camera id
 `test`, opens a synthetic 640x480 camera; the value `none` is a machine whose
-cameras do not open (all but the id `test`).
+cameras do not open (all but the id `test`), and `stall:<ms>` one whose
+camera takes that long to close.
 
 ## third_party/
 

@@ -38,6 +38,9 @@ same device at the same size and rate shares one capture (a V4L2 device
 takes one streaming owner), started with the first sender started, stopped
 with the last, each frame handed to every started sender in turn on the
 capture thread. A mesh group call's legs all send the camera.
+A sender whose video is off holds no camera (`rtcmv_sender_release_camera`):
+its share is closed and its preview stream ended until
+`rtcmv_sender_reopen`.
 
 ## Debugging
 

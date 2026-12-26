@@ -53,6 +53,12 @@
  *   refused   a data pc's channel to the peer's pc made without data:
  *             refused there, the opener told it closed, the other host
  *             nothing
+ *   camera_off our video off ends the preview stream and sends nothing of
+ *             the camera, on brings both back with no new description, also
+ *             fast, over and over, and with the camera changed meanwhile;
+ *             off before the attach opens nothing
+ *   camera_hold (test_contract_webrtc only) the device behind it: closed,
+ *             kept for another holder, gone and back, slow to close
  *   idle      (test_contract_webrtc only, first) no device module while
  *             no pc is open, nor any watch asking one; the device list's
  *             own module dropped after it; a pc's watch asks nothing of a
@@ -1597,6 +1603,181 @@ static tacky_media_pc *flood_pair(int from)
     return a;
 }
 
+static int errors_on(const char *pc, const char *op, int from)
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, pc) == 0 &&
+            strcmp(g_rec[i].a, op) == 0 && g_rec[i].i1 == 0)
+            n++;
+    return n;
+}
+
+/* The brightest luma of the pictures on a stream over `secs`, -1 for none. */
+static int brightest(const char *name, double secs)
+{
+    static uint8_t buf[1 << 20];
+    intptr_t fd = rtcmv_stream_connect(name);
+    CHECK(fd >= 0);
+    RtcmvFrameReader *r = rtcmv_frame_reader_new();
+    CHECK(r);
+    int most = -1;
+    double end = now_s() + secs;
+    while (now_s() < end) {
+        struct pollfd p = { (int)fd, POLLIN, 0 };
+        if (poll(&p, 1, 20) <= 0) continue;
+        ssize_t n = read((int)fd, buf, sizeof(buf));
+        CHECK(n > 0);
+        CHECK(rtcmv_frame_reader_feed(r, buf, (size_t)n) >= 0);
+        RtcmvFrameMeta m;
+        for (const uint8_t *y; (y = rtcmv_frame_reader_take(r, &m)) != NULL;)
+            for (size_t i = 0; i < (size_t)m.width * m.height; i++)
+                if (y[i] > most) most = y[i];
+    }
+    rtcmv_frame_reader_free(r);
+    close((int)fd);
+    return most;
+}
+
+/* Our video off lets the camera go and on opens it again (issue #166), on
+ * both implementations and without a renegotiation: the preview stream ends,
+ * a new one comes, the peer sees the camera again. */
+static int g_off_want;
+static rec *g_off_last;
+static int off_count(const char *pc, int from)   /* A's previews, not the peer's stream */
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++) {
+        rec *r = &g_rec[i];
+        if (r->s != &A || r->type != TACKY_MEDIA_EV_VIDEO_CHANNEL || r->i1 != TACKY_MEDIA_VIDEO_PREVIEW
+            || strcmp(r->pc, pc) != 0) continue;
+        g_off_last = r;
+        n++;
+    }
+    return n;
+}
+static int off_previews(int from) { return off_count(g_pc, from) >= g_off_want; }
+static int off_incoming(int from) { return find(&B, g_pc, TACKY_MEDIA_EV_VIDEO_CHANNEL, from) != NULL; }
+static int stream_there(const char *name)
+{
+    intptr_t fd = rtcmv_stream_connect(name);
+    if (fd < 0) return 0;
+    close((int)fd);
+    return 1;
+}
+/* A preview stream that comes (`want` in all since `from`), its name. */
+static const char *off_preview(int from, int want)
+{
+    g_off_want = want;
+    CHECK(pump(5.0, off_previews, from));
+    settle(0.2);
+    EQ(off_count(g_pc, from), want);
+    return g_off_last->text;
+}
+/* Nothing of the camera's on the peer's stream: black, or no new picture at
+ * all (libtackymedia; a reader that connects is shown the last one). */
+static int off_dark(const char *in)
+{
+    int w = 0, h = 0;
+    return g_auto_answer ? read_frames(in, 3, 1.5, &w, &h) < 3 : brightest(in, 1.5) < 32;
+}
+static int sends_video(tacky_media_pc *pc)
+{
+    tacky_media_stats s;
+    EQ(tacky_media_pc_stats(pc, &s, sizeof(s)), TACKY_MEDIA_OK);
+    return s.video_sender;
+}
+
+/* A's camera on "cam" of a call with B that is up, off when `attached` is 0:
+ * then nothing is opened by the attach. */
+static tacky_media_pc *off_call(const char *id, int attached, const char *device, int from)
+{
+    g_pc = id;
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, id, &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    if (!attached) EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", device), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    CHECK(pump(10.0, off_incoming, from));
+    A.route = B.route = 0;
+    return a;
+}
+
+static void t_camera_off(void)
+{
+    int from = g_nrec, w = 0, h = 0;
+    tacky_media_pc *a = off_call("off", 1, "test", from);
+    const char *in = find(&B, "off", TACKY_MEDIA_EV_VIDEO_CHANNEL, from)->text;
+    const char *view = off_preview(from, 1);
+    CHECK(read_frames(in, 5, 15.0, &w, &h) >= 5);
+    CHECK(read_frames(view, 3, 5.0, &w, &h) >= 3);
+    CHECK(sends_video(a));
+    int descriptions = count(&A, "off", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, 0);
+
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    settle(0.3);
+    CHECK(!stream_there(view));
+    CHECK(!sends_video(a));
+    CHECK(off_dark(in));
+    const char *again;
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    again = off_preview(from, 2);
+    CHECK(read_frames(again, 3, 5.0, &w, &h) >= 3);
+    settle(0.5);
+    CHECK(brightest(in, 1.5) > 32);
+    CHECK(sends_video(a));
+
+    /* Off and on fast, over and over. */
+    int r0 = g_nrec;
+    for (int i = 0; i < 10; i++) {
+        EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+        EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    }
+    again = off_preview(r0, 10);
+    CHECK(read_frames(again, 3, 5.0, &w, &h) >= 3);
+    settle(0.5);
+    CHECK(brightest(in, 1.5) > 32);
+
+    /* The camera changed while off: opened with the video, not before. */
+    int r1 = g_nrec;
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_device(a, "test"), TACKY_MEDIA_OK);
+    settle(0.3);
+    EQ(off_count("off", r1), 0);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CHECK(read_frames(off_preview(r1, 1), 3, 5.0, &w, &h) >= 3);
+    EQ(count(&A, "off", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, 0), descriptions);
+    EQ(errors_on("off", "setVideoDevice", from) + errors_on("off", "attachVideoSender", from), 0);
+
+    /* Closed while off. */
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(tacky_media_peer(B.b, "off")), TACKY_MEDIA_OK);
+
+    /* A call joined with the camera off: no preview, nothing of it sent,
+     * until it is on. */
+    int r2 = g_nrec;
+    a = off_call("off-first", 0, "test", r2);
+    in = find(&B, "off-first", TACKY_MEDIA_EV_VIDEO_CHANNEL, r2)->text;
+    CHECK(off_dark(in));
+    CHECK(!sends_video(a));
+    EQ(off_count("off-first", r2), 0);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CHECK(read_frames(off_preview(r2, 1), 3, 5.0, &w, &h) >= 3);
+    settle(0.5);
+    CHECK(brightest(in, 1.5) > 32);
+    EQ(fatal_errors("off", from) + fatal_errors("off-first", from), 0);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(tacky_media_peer(B.b, "off-first")), TACKY_MEDIA_OK);
+}
+
 #ifdef TEST_WEBRTC_HOOKS
 /* A's last word on "flood" is closed, or open. */
 static int a_flood_closed(int from)
@@ -1647,16 +1828,6 @@ static char *reject_video(const char *sdp)
 }
 static int reap_offered(int from) { return find(&A, "reap", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
 static int reap_answered(int from) { return find(&B, "reap", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
-static int errors_on(const char *pc, const char *op, int from)
-{
-    int n = 0;
-    for (int i = from; i < g_nrec; i++)
-        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_ERROR && strcmp(g_rec[i].pc, pc) == 0 &&
-            strcmp(g_rec[i].a, op) == 0 && g_rec[i].i1 == 0)
-            n++;
-    return n;
-}
-
 /* An SFU publisher's track taken down and let in again
  * (tacky_media_republish_track, issue #105): on a line of its own under a
  * new SSRC, for the SFU to see a new track, the old line inactive; the
@@ -1993,32 +2164,6 @@ static uint64_t frames_during(tacky_media_pc *pc, double secs)
     return frames_in(pc) - before;
 }
 
-/* The brightest luma of the pictures on a stream over `secs`, -1 for none. */
-static int brightest(const char *name, double secs)
-{
-    static uint8_t buf[1 << 20];
-    intptr_t fd = rtcmv_stream_connect(name);
-    CHECK(fd >= 0);
-    RtcmvFrameReader *r = rtcmv_frame_reader_new();
-    CHECK(r);
-    int most = -1;
-    double end = now_s() + secs;
-    while (now_s() < end) {
-        struct pollfd p = { (int)fd, POLLIN, 0 };
-        if (poll(&p, 1, 20) <= 0) continue;
-        ssize_t n = read((int)fd, buf, sizeof(buf));
-        CHECK(n > 0);
-        CHECK(rtcmv_frame_reader_feed(r, buf, (size_t)n) >= 0);
-        RtcmvFrameMeta m;
-        for (const uint8_t *y; (y = rtcmv_frame_reader_take(r, &m)) != NULL;)
-            for (size_t i = 0; i < (size_t)m.width * m.height; i++)
-                if (y[i] > most) most = y[i];
-    }
-    rtcmv_frame_reader_free(r);
-    close((int)fd);
-    return most;
-}
-
 static void t_screen_camera_gone(void)
 {
     const char *was = getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
@@ -2152,6 +2297,124 @@ static void t_screen_camera_gone(void)
     EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
     EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
     unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+    if (keep) setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", keep, 1);
+    else unsetenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
+    free(keep);
+}
+
+/* The device behind it (issue #166): closed while our video is off and never
+ * opened by a call joined so; kept for another pc or a preview that holds it,
+ * and nothing of it sent here then; one that does not open again said, the
+ * call going on; and a close that takes long holds no op up. */
+static void cam_is(int open, int users, int line)
+{
+    tacky_media_test_camera_state c;
+    tacky_media_test_camera(&c);
+    if (c.open != open || c.users != users) {
+        fprintf(stderr, "%s:%d: camera open %d users %d, want %d %d\n", __FILE__, line, c.open, c.users, open, users);
+        exit(1);
+    }
+}
+#define CAM(o, u) cam_is(o, u, __LINE__)
+static int cam_opens(void)
+{
+    tacky_media_test_camera_state c;
+    tacky_media_test_camera(&c);
+    return c.opens;
+}
+
+static int off_offered(int from) { return find(&A, g_pc, TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
+static void t_camera_hold(void)
+{
+    const char *was = getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
+    char *keep = was ? strdup(was) : NULL;
+    int from = g_nrec, opens = cam_opens(), w = 0, h = 0;
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", "1", 1);
+    CAM(0, 0);
+    tacky_media_pc *a = off_call("hold", 0, "cam0", from);
+    const char *in = find(&B, "hold", TACKY_MEDIA_EV_VIDEO_CHANNEL, from)->text;
+    CAM(0, 0);
+    EQ(cam_opens(), opens);
+    /* The peer has black, not nothing, and has it soon. */
+    uint64_t black = frames_during(tacky_media_peer(B.b, "hold"), 3.0);
+    printf("  hold: joined off: camera opened %d times, %llu black frames in 3 s\n", cam_opens() - opens,
+           (unsigned long long)black);
+    CHECK(black >= 5 && black < 30);
+    CHECK(brightest(in, 1.0) < 32);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CAM(1, 1);
+    EQ(cam_opens(), opens + 1);
+
+    /* Another holder: open for it, black here. */
+    int r0 = g_nrec;
+    EQ(tacky_media_open_preview(A.b, "hold-view", "test", NULL), TACKY_MEDIA_OK);
+    CAM(1, 2);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    CAM(1, 1);
+    settle(0.7);
+    CHECK(brightest(in, 1.5) < 32);
+    rec *view = find(&A, "hold-view", TACKY_MEDIA_EV_VIDEO_CHANNEL, r0);
+    CHECK(view && read_frames(view->text, 3, 5.0, &w, &h) >= 3);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CAM(1, 2);
+    EQ(cam_opens(), opens + 1);
+    settle(0.7);
+    CHECK(brightest(in, 1.5) > 32);
+    EQ(tacky_media_close_preview(A.b, "hold-view"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    CAM(0, 0);
+
+    /* No camera any more: said once, the call up, black; then there again. */
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", "none", 1);
+    int r1 = g_nrec;
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    settle(0.3);
+    CAM(0, 0);
+    EQ(errors_on("hold", "setVideoDevice", r1), 1);
+    EQ(fatal_errors("hold", from), 0);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    CHECK(frames_during(tacky_media_peer(B.b, "hold"), 2.0) > 0);
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", "stall:1200", 1);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CAM(1, 1);
+    settle(0.7);
+    CHECK(brightest(in, 1.0) > 32);
+
+    /* A device that takes 1.2 s to close: off and the next op are quick, on
+     * waits for it. */
+    double t0 = now_s();
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    CAM(0, 0);
+    double off = now_s() - t0;
+    EQ(tacky_media_test_camera_closing(), 1);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    double on = now_s() - t0;
+    printf("  hold: a slow device: off took %.3f s, on again after %.3f s\n", off, on);
+    CHECK(off < 0.6 && on > 1.0);
+    CAM(1, 1);
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", "1", 1);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    for (int i = 0; i < 40 && tacky_media_test_camera_closing(); i++) settle(0.1);
+    EQ(tacky_media_test_camera_closing(), 0);
+
+    /* Published again while off, on the new line's own track id. */
+    A.route = B.route = 1;
+    int r2 = g_nrec;
+    EQ(tacky_media_republish_track(a, "cam"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, "offer"), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, off_offered, r2));
+    CHECK(strstr(find(&A, "hold", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r2)->text, " cam\r\n"));
+    CAM(0, 0);
+    settle(0.5);
+    A.route = B.route = 0;
+
+    /* The camera's line removed while off. */
+    EQ(tacky_media_remove_track(a, "cam"), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CAM(0, 0);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(tacky_media_peer(B.b, "hold")), TACKY_MEDIA_OK);
     if (keep) setenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA", keep, 1);
     else unsetenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
     free(keep);
@@ -2292,8 +2555,10 @@ static void t_screen_track(void)
     EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
     tacky_media_test_screen(&open, &users);
     CHECK(open == 1 && users == 1);
+    CAM(0, 0);
     CHECK(frames_wide(scr_in->text, 1280, 5.0));
     EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    CAM(1, 1);
 
     /* The screen off: its capture let go, its line inactive, the camera on. */
     int r1 = g_nrec;
@@ -3157,11 +3422,11 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "certificate", t_certificate },
     { "call", t_call }, { "transform", t_transform }, { "multi", t_multi }, { "codecs", t_codecs },
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
-    { "callback", t_callback }, { "refused", t_refused },
+    { "callback", t_callback }, { "refused", t_refused }, { "camera_off", t_camera_off },
 #ifdef TEST_WEBRTC_HOOKS
     { "hooks", t_hooks }, { "republish", t_republish }, { "transform_close", t_transform_close },
     { "pulse", t_pulse }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
-    { "screen_camera_gone", t_screen_camera_gone }, { "screen_track", t_screen_track }, { "two_shares", t_two_shares },
+    { "camera_hold", t_camera_hold }, { "screen_camera_gone", t_screen_camera_gone }, { "screen_track", t_screen_track }, { "two_shares", t_two_shares },
     { "muted", t_muted },
     { "audio_resume", t_audio_resume },
 #endif

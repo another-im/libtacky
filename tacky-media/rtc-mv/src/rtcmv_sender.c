@@ -305,10 +305,10 @@ int rtcmv_sender_attach(RtcmvSender *s, int rtc_track)
         rtcChainRembHandler(rtc_track, on_remb);
     }
 
-    if (s->cfg.want_preview && !s->preview)
+    if (s->cfg.want_preview && !s->preview && !s->cfg.no_camera)
         s->preview = rtcmv_stream_create(s->stream_dir);
 
-    if (!s->cam) {
+    if (!s->cam && !s->cfg.no_camera) {
         s->cam = open_cam(s);
         if (!s->cam) { RTCMV_ERR("camera open failed"); }
     }
@@ -367,7 +367,20 @@ int rtcmv_sender_reopen(RtcmvSender *s, const char *device_id)
     s->cfg.device_id = s->dev_id[0] ? s->dev_id : NULL;
     s->cam = open_cam(s);
     if (!s->cam) return -1;
+    /* Released, or never made (no_camera): no frame comes before the start. */
+    if (s->track >= 0 && s->cfg.want_preview && !s->preview)
+        s->preview = rtcmv_stream_create(s->stream_dir);
     return was_started ? rtcmv_cam_start(s->cam) : 0;
+}
+
+int rtcmv_sender_release_camera(RtcmvSender *s)
+{
+    if (!s) return -1;
+    /* No frame callback of ours runs once the share is closed. */
+    if (s->cam) { rtcmv_cam_close(s->cam); s->cam = NULL; }
+    rtcmv_stream_destroy(s->preview);
+    s->preview = NULL;
+    return 0;
 }
 
 int rtcmv_sender_set_enabled(RtcmvSender *s, int on)

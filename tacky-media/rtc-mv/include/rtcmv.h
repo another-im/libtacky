@@ -162,6 +162,9 @@ typedef struct {
      * sender; rtcmv_sender_reopen brings one back. NULL: not told. */
     void (*on_camera_lost)(void *user, const char *why);
     void *camera_lost_user;
+    /* 1: rtcmv_sender_attach opens no camera and makes no preview stream (a
+     * sender whose video is off); rtcmv_sender_reopen does both later. */
+    int no_camera;
 } RtcmvSenderConfig;
 
 RtcmvSender *rtcmv_sender_new(const RtcmvSenderConfig *);
@@ -178,10 +181,16 @@ int rtcmv_sender_detach(RtcmvSender *);
  * rtcmv_sender_reopen opens starts at once. */
 int rtcmv_sender_start(RtcmvSender *);
 int rtcmv_sender_reopen(RtcmvSender *, const char *device_id);
-int rtcmv_sender_set_enabled(RtcmvSender *, int on);  /* camera mute     */
+/* The camera let go (its device closes unless another sender shares it) and
+ * the preview stream ended, the sender attached and started as it was:
+ * rtcmv_sender_reopen brings a camera back, with a preview stream of a new
+ * name. */
+int rtcmv_sender_release_camera(RtcmvSender *);
+int rtcmv_sender_set_enabled(RtcmvSender *, int on);  /* frames sent or not */
 int rtcmv_sender_set_bitrate(RtcmvSender *, int bps);
 int rtcmv_sender_request_keyframe(RtcmvSender *);
-/* Name of the preview stream, or NULL before attach / without preview. */
+/* Name of the preview stream, or NULL before attach, without preview, and
+ * while the camera is released. */
 const char *rtcmv_sender_preview_stream(RtcmvSender *);
 /* 1 when the camera open has stopped by itself (on_camera_lost), 0 when it
  * runs or none is open. */

@@ -1977,6 +1977,23 @@ static void t_errors(void)
         EQ(tacky_media_set_video_device(pc, "nosuch-camera-2"), TACKY_MEDIA_OK);   /* none, nothing kept */
         settle(0.1);
         CHECK(find_error(&A, "e", "setVideoDevice", m));
+        /* the same with the video off, then on: said once, and one chosen
+         * while off opens when it is on */
+        m = g_nrec;
+        EQ(tacky_media_set_video_enabled(pc, 0), TACKY_MEDIA_OK);
+        EQ(tacky_media_set_video_enabled(pc, 1), TACKY_MEDIA_OK);
+        EQ(tacky_media_set_video_enabled(pc, 1), TACKY_MEDIA_OK);
+        settle(0.1);
+        EQ(count(&A, "e", TACKY_MEDIA_EV_ERROR, m), 1);
+        CHECK(find_error(&A, "e", "setVideoDevice", m)->i1 == 0);
+        EQ(count(&A, "e", TACKY_MEDIA_EV_VIDEO_CHANNEL, m), 0);
+        m = g_nrec;
+        EQ(tacky_media_set_video_enabled(pc, 0), TACKY_MEDIA_OK);
+        EQ(tacky_media_set_video_device(pc, "test"), TACKY_MEDIA_OK);
+        EQ(tacky_media_set_video_enabled(pc, 1), TACKY_MEDIA_OK);
+        settle(0.1);
+        EQ(count(&A, "e", TACKY_MEDIA_EV_ERROR, m), 0);
+        EQ(count(&A, "e", TACKY_MEDIA_EV_VIDEO_CHANNEL, m), 1);
         m = g_nrec;
         EQ(tacky_media_set_video_device(pc, "test"), TACKY_MEDIA_OK);
         EQ(tacky_media_set_video_device(pc, "nosuch-camera"), TACKY_MEDIA_OK);

@@ -373,8 +373,8 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
 void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
                        const std::string& dir);
 void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string& dir);
-// `dir` as VideoSetDevice's: a camera named while our video was off opens
-// here.
+// Off lets the camera go (the device closes with its last holder), on opens
+// the one last chosen again: `dir` as VideoSetDevice's.
 void VideoSetEnabled(Peer* peer, bool on, const std::string& dir);
 // `id` TACKY_MEDIA_SCREEN_DEVICE: the shared screen; a camera id from the
 // screen: back to the camera. `dir` for a preview stream it makes.
@@ -417,6 +417,8 @@ void VideoState(Peer* peer, bool* sending, bool* receiving);
 void VideoStreamCounts(Peer* peer, uint64_t* preview, uint64_t* incoming);
 // The shared camera, for tests: open now, times opened, holders, preview frames.
 void VideoCameraState(int* open, int* opens, int* users, uint64_t* preview);
+// The device let go last is still being closed, for tests.
+bool VideoCameraClosing();
 // The shared screen, for tests: capturing now, holders.
 void VideoScreenState(int* open, int* users);
 // The window the next screen picker comes up over (ScreenCast.Start's

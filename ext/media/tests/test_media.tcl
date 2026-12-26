@@ -436,7 +436,7 @@ test tackymedia-audio-before-attach {the audio calls before attach-audio are no-
 # speaker that is not there at attach falls back to the default
 # (deviceFallback), a microphone that is not there later keeps the one open
 # (an advisory error).
-test tackymedia-loopback-call {a call between two pcs: every media event's shape, the attach and device calls, the stats (libtackymedia measures no audio level: -1)} -constraints {testnull testCamera} -setup {
+test tackymedia-loopback-call {a call between two pcs: every media event's shape, the attach and device calls, the preview's stream ended with the video off and a new one with it on, the stats (libtackymedia measures no audio level: -1)} -constraints {testnull testCamera} -setup {
     reset
     set h [rtc open -command relay -lib $::TESTNULL -frame-dir [makeDirectory tm-frames]]
     wire $h a b
@@ -461,14 +461,15 @@ test tackymedia-loopback-call {a call between two pcs: every media event's shape
     rtc set-video-device $h a -id test
     rtc set-video-enabled $h a -on 0
     rtc set-video-enabled $h a -on 1
-    waitFor {[llength [events b deviceFallback]] && [llength [events b error]]}
+    waitFor {[llength [events b deviceFallback]] && [llength [events b error]]
+             && [llength [events a videoChannel]] == 2}
     set va [lindex [events a videoChannel] 0]
     set vb [lindex [events b videoChannel] 0]
     set sa [rtc stats $h a]
     set sb [rtc stats $h b]
     list [lsort [lmap t $tracks {dict keys $t}]] [lsort [lmap t $tracks {dict get $t kind}]] \
         [dict keys $va] [dict get $va direction] [dict get $va track] [dict get $va channel kind] \
-        [file exists [dict get $va channel name]] \
+        [lmap v [events a videoChannel] {file exists [dict get $v channel name]}] \
         [dict get $vb direction] [dict get $vb track] [dict keys [dict get $vb channel]] \
         [lindex [events b deviceFallback] 0] \
         [dict get $sa connectionState] [dict get $sa audioCapture] [dict get $sa videoSender] \
@@ -478,7 +479,7 @@ test tackymedia-loopback-call {a call between two pcs: every media event's shape
         [llength [events a error]] [lindex [events b error] 0]
 } -cleanup { rtc close $h; removeDirectory tm-frames } -match glob -result [list \
     {{track kind mid} {track kind mid}} {audio video} \
-    {track direction mid channel} preview cam stream 1 \
+    {track direction mid channel} preview cam stream {0 1} \
     incoming * {kind name} \
     {kind playback id no-such-speaker reason *} \
     connected 1 1 1 1 2 1 -1 -1.0 -1.0 0 {op setAudioDevice reason * fatal 0 kind capture}]

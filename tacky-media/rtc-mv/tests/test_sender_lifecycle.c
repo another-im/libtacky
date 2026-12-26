@@ -4,6 +4,8 @@
  *
  *   - switching to a camera of another native size mid-call keeps the
  *     far end's picture moving, at the new size;
+ *   - a sender that lets its camera go holds none and has no preview
+ *     stream, until it is opened again, another camera then;
  *   - a sender detached and attached again hears PLI and REMB again;
  *   - a receiver detached and attached again decodes again, on one
  *     decode thread;
@@ -139,6 +141,8 @@ int main(void)
     sc.device_id = "test:160x120";
     sc.width = 160; sc.height = 120; sc.fps = 30;
     sc.start_bitrate = 300000;
+    sc.want_preview = 1;
+    sc.no_camera = 1;              /* video off from the start */
     RtcmvSender *snd = rtcmv_sender_new(&sc);
     assert(snd);
 
@@ -154,8 +158,13 @@ int main(void)
     fcntl(g_fd, F_SETFL, fcntl(g_fd, F_GETFL) | O_NONBLOCK);
     g_rd = rtcmv_frame_reader_new();
 
-    assert(rtcmv_sender_start(snd) == 0);
+    assert(rtcmv_sender_start(snd) == -1);   /* no camera, but armed */
     assert(rtcmv_receiver_start(rcv) == 0);
+    assert(!rtcmv_sender_preview_stream(snd));
+    assert(frames_within(1, 0, 500) == 0);
+    printf("no camera asked for, none sent\n");
+    assert(rtcmv_sender_reopen(snd, NULL) == 0);
+    assert(rtcmv_sender_preview_stream(snd));
     assert(frames_within(5, 160, 8000) >= 5);
     printf("stream up at 160x120\n");
 
@@ -163,6 +172,27 @@ int main(void)
     assert(rtcmv_sender_reopen(snd, "test:320x240") == 0);
     assert(frames_within(5, 320, 8000) >= 5);
     printf("camera switched to 320x240, the far end follows\n");
+
+    /* Let go, the preview's readers at the end; opened again, another. */
+    const intptr_t view = rtcmv_stream_connect(rtcmv_sender_preview_stream(snd));
+    assert(view >= 0);
+    assert(rtcmv_sender_release_camera(snd) == 0);
+    assert(rtcmv_sender_release_camera(snd) == 0);
+    assert(!rtcmv_sender_preview_stream(snd));
+    fcntl((int)view, F_SETFL, fcntl((int)view, F_GETFL) | O_NONBLOCK);
+    char rest[4096];
+    ssize_t n;
+    int tries = 0;
+    while ((n = read((int)view, rest, sizeof(rest))) != 0 && tries < 200)
+        if (n < 0) { tries++; usleep(10000); }
+    assert(n == 0);
+    close((int)view);
+    pump(300);
+    assert(frames_within(1, 0, 500) == 0);
+    assert(rtcmv_sender_reopen(snd, "test:160x120") == 0);
+    assert(rtcmv_sender_preview_stream(snd));
+    assert(frames_within(5, 160, 8000) >= 5);
+    printf("camera let go and another opened, the far end follows\n");
 
     /* The sender detached and attached again hears feedback again. */
     assert(rtcmv_sender_detach(snd) == 0);
