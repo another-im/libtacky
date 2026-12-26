@@ -1110,7 +1110,7 @@ test chatmail-a-mail-that-ends-the-process-is-given-up {
 } -result {{large 1} 0 0 {large 2} 0 0 {Encrypted message (Delta Chat)} 0 0}
 
 test chatmail-a-stranger-with-an-invite-open-sends-small-mails {
-    with strangers off and an invite of ours open a stranger's mail is opened for the step it may be; one of over 1 MiB is not even parsed
+    with strangers off and an invite of ours open a stranger's mail is opened for the step it may be; one over STEP_MAX is not even parsed, and a contact's of that size is
 } {*}$::mf::common -body {
     ::cs::hello
     c setting set -key messages_from_strangers -value 0
@@ -1119,14 +1119,20 @@ test chatmail-a-stranger-with-an-invite-open-sends-small-mails {
     set trace {::tacky::xmpp::chatmail::read enter {apply {args { incr ::cs::Parsed }}}}
     trace add execution {*}$trace
     set out {}
-    foreach text [list small [join [lmap i {1 2 3 4 5 6 7 8 9 10} { binary encode hex [::tacky::crypto::random 60000] }] ""]] {
+    set was $::tacky::xmpp::client::chatmail::STEP_MAX
+    set ::tacky::xmpp::client::chatmail::STEP_MAX 50000
+    foreach text [list small [string repeat ab 50000]] {
         set ::cs::Parsed 0
         ::cs::feed c [::cs::mail c [::mf::contact c carol@example.com] carol@example.com [dict create text $text] [dict get $carol secret]]
         lappend out $::cs::Parsed
     }
+    set ::cs::Parsed 0
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text $text] [e ox secret]]
+    lappend out $::cs::Parsed
+    set ::tacky::xmpp::client::chatmail::STEP_MAX $was
     trace remove execution {*}$trace
     set out
-} -result {1 0}
+} -result {1 0 1}
 
 test chatmail-a-mail-with-no-ciphertext-is-a-notice {
     an <encrypted size/> with neither url nor content (the gateway could not hand it on) is kept as the notice, not lost
