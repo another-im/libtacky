@@ -3191,6 +3191,39 @@ test jinglefile-request-from-another-resource-is-refused {a request from another
     list [::ftt::ask_over_ibb $::ftt::RBARE/evil $hash notes.txt 9000] [llength [::ftt::sids c]]
 } -result {session-terminate/cancel 0}
 
+test jinglefile-a-request-repeated-does-not-read-the-file-each-time {a file asked for again and again is hashed only once it was written to since it was sent: served with no reading while it is as it was, once more after a touch, and once in all when its bytes are others} \
+    {*}$::ftt::common -body {
+    lassign [::ftt::declined_offer] path ts
+    set hash [lindex [::ftt::sha sha-256 [::ftt::read_file $path]] 1]
+    set ::ftt::hashed 0
+    set proc [namespace eval ::tacky_jinglefile { namespace which sha256_file_b64 }]
+    set count {apply {args {incr ::ftt::hashed}}}
+    trace add execution $proc enter $count
+    set out {}
+    try {
+        foreach what {none touch other} {
+            switch -- $what {
+                touch { file mtime $path [expr {[file mtime $path] + 100}] }
+                other {
+                    set f [open $path wb]
+                    puts -nonewline $f [string repeat x 9000]
+                    close $f
+                    file mtime $path [expr {[file mtime $path] + 300}]
+                }
+            }
+            set ::ftt::hashed 0
+            set served {}
+            foreach n {1 2 3} {
+                set said [::ftt::ask_over_ibb $::ftt::RFULL $hash notes.txt 9000 ft-$what$n]
+                lappend served [expr {"session-accept/" in $said}]
+                foreach sid [::ftt::sids c] { c jinglefile cancel -sid $sid }
+            }
+            lappend out $what $served $::ftt::hashed
+        }
+    } finally { trace remove execution $proc enter $count }
+    set out
+} -result {none {1 1 1} 0 touch {1 1 1} 1 other {0 0 0} 1}
+
 test jinglefile-request-direct-refusals {request_direct refuses a row that is no direct offer, one that has its file, and one already in flight} \
     {*}$::ftt::common -body {
     lassign [::ftt::declined_offer] path ts

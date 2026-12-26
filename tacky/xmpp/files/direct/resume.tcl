@@ -13,7 +13,8 @@
 # it only from p2p_sent -- a file it sent to that same full JID (not
 # another resource of the account: anyone the peer's server lets speak
 # as one would otherwise have it), still at its path and still hashing
-# to what was asked -- and answers
+# to what was asked (hashed again only once it was written to since, its size
+# and time kept beside it: a request is the peer's to repeat) -- and answers
 # anything else with cancel and <file-not-available/>; nothing else of
 # its disk can be named. A JET file is neither remembered nor served
 # (its bytes were under a key of that session only).
@@ -118,11 +119,11 @@ tacky::type tacky_jinglefile_resume {
         # path, the same bytes: only then is it served.
         if {$found ne "" && (![dict exists $found peer]
                 || [jid norm [dict get $found peer]] ne [jid norm $from]
-                || ![file isfile [dict get $found path]]
-                || [$facade WireHash $sid [dict get $found path]] ne $want)} {
+                || [llength [xsearch $content security -ns $::tacky_jinglefile::NS_JET]] > 0
+                || ![$self StillSent $sid "$bare|sha-256|$want" $found $want])} {
             set found ""
         }
-        if {$found eq "" || [llength [xsearch $content security -ns $::tacky_jinglefile::NS_JET]] > 0} {
+        if {$found eq ""} {
             jlog inform "direct transfer $sid: $from asked for a file we do not hold for it"
             $sessions AckIq $stanza
             $sessions SendTerminate $sid $from cancel [j file-not-available -ns $NS_FT_ERR]
@@ -176,6 +177,28 @@ tacky::type tacky_jinglefile_resume {
         $self StateTrim p2p_offer $::tacky_jinglefile::OFFER_MAX
     }
 
+    # Whether the file of FOUND, the entry KEY of p2p_sent, still hashes to
+    # WANT. Read whole only where its size is the same and its time is not (or
+    # neither was kept, an entry from before 1.5): then the new time is kept,
+    # and a file that is another now loses its entry.
+    method StillSent {sid key found want} {
+        lassign [FileStat [dict get $found path]] size mtime
+        if {$size eq "" || $size != [dict getdef $found size $size]} { return 0 }
+        if {[dict getdef $found mtime ""] eq $mtime} { return 1 }
+        if {[$facade WireHash $sid [dict get $found path]] ne $want} {
+            $self StateDrop p2p_sent $key
+            return 0
+        }
+        $self StatePut p2p_sent $key [dict replace $found size $size mtime $mtime]
+        return 1
+    }
+
+    # {size mtime} of the file PATH, {} for none.
+    proc FileStat {path} {
+        if {![file isfile $path] || [catch {file stat $path st}]} { return {} }
+        list $st(size) $st(mtime)
+    }
+
     # A plain file we sent, for a request from its receiver (HandleRequest).
     method KeepSent {sid} {
         set s [$sessions get $sid]
@@ -183,7 +206,9 @@ tacky::type tacky_jinglefile_resume {
         set key "[jid norm [jid bare [dict get $s peer]]]|sha-256|[dict get $s wire_hash]"
         $self StatePut p2p_sent $key [dict create path [dict get $s path] chat [dict get $s chat] \
             ts [dict get $s row_ts] name [dict get $s name] mime [dict get $s mime] \
-            peer [dict get $s peer]]
+            peer [dict get $s peer] {*}[if {[llength [set st [FileStat [dict get $s path]]]]} {
+                list size [lindex $st 0] mtime [lindex $st 1]
+            }]]
         $self StateTrim p2p_sent $SENT_MAX
     }
 

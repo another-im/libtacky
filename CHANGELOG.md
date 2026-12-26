@@ -25,6 +25,7 @@ Security
 - omemo: `forget_inactive` no longer lets a contact's chat go on in the clear when his last known device goes: OMEMO is then switched on for the chat, until the user switches it off
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - calls: the emoji a gateway sends for its network's call are shown only for a gateway the account itself uses (in the roster as one, or its Matrix gateway), and never for a contact with OMEMO; of any other nothing is shown
+- file: a contact who asks again and again for a file sent to him directly no longer has it read whole each time
 - notify: somebody the account does not know can no longer fill the inbox of a locked store: 200 messages or 1 MiB of one sender are kept, 10,000 or 16 MiB of all such senders; the archive brings the rest after the unlock
 - nick: the name a stranger's contact request carried is forgotten once the request is declined or the address blocked; at most 500 such names are kept
 - log: the `data` of a failed call is left out of a trace, as its `body` is
