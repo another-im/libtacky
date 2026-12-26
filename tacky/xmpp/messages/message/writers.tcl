@@ -81,7 +81,8 @@ if 0 {
                                written to a chat of its own (client.tcl write)
       Vouches BARE             1 for a sender it knows (IsStranger)
       Admitted NODE TS {CHAT IDS CLOCK}  1 when a stranger's archived message
-                               was one of a group's, and is filed there
+                               was one of a group's, and is filed there; 2
+                               when it is to be filed as no stranger's
       senderUntrusted FROM FP OCCUPANT  1, 0, or "" when it is no signer of
                                its own
 

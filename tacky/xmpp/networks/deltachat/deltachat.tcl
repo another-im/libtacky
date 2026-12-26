@@ -1489,8 +1489,9 @@ tacky::type tacky_chatmail {
 
     # A stranger's archived STANZA (message.tcl, before it drops it): 1 when
     # it was a group's mail, or a contact's from another address of their key,
-    # as OnMessage has it live, and is filed there. TS and AT are what
-    # decryptForwarded has.
+    # as OnMessage has it live, and is filed there; 2 when it is to be filed
+    # where it came as no stranger's (a contact's that waits, or a notice).
+    # TS and AT are what decryptForwarded has.
     method Admitted {stanza ts at} {
         set mail [MailNode $stanza]
         if {$mail eq "" || ![$self FromGateway $stanza] || [$self OwnStanza $stanza]} { return 0 }
@@ -1502,8 +1503,9 @@ tacky::type tacky_chatmail {
         }
         set GroupTaken 0
         set OpenedGid ?
-        $self Open $stanza [list steps $ts {*}$at]
+        set node [$self Open $stanza [list steps $ts {*}$at]]
         set Turned ""
+        if {$GroupTaken && $node ne ""} { return 2 }
         if {!$GroupTaken && $recent && [$self Theirs $fellow]} { $self AskAbout $stanza }
         return $GroupTaken
     }

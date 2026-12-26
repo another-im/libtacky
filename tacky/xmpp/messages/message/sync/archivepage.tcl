@@ -392,7 +392,9 @@ tacky::type tacky_message_archivepage {
         if {[dict exists $how wrote $fromBare]
                 || ![$message strangers archivedBlocked $fromBare $chatJid $msgNode]} { return 0 }
         # A carrier may know it for one of a group of ours.
-        if {![$message CarrierAdmitted $chatJid $resultNode $msgNode]} {
+        set admitted [$message CarrierAdmitted $chatJid $resultNode $msgNode]
+        if {$admitted == 2} { return 0 }
+        if {!$admitted} {
             jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
             # A page further down this run may hold our message to them (a
             # walk newest-first): kept until the run ends.

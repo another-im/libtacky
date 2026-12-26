@@ -1334,7 +1334,8 @@ tacky::type tacky_message {
     }
 
     # Whether a carrier ("Carriers") took a stranger's archived message for
-    # one of a group of ours, and filed it there.
+    # one of a group of ours, and filed it there; 2 when it is to be filed here
+    # as anybody's.
     method CarrierAdmitted {chatJid resultNode msgNode} {
         if {![$client ask asked carries]} { return 0 }
         set ts [$self FromServerClock [ParseTimestamp \
@@ -1342,7 +1343,7 @@ tacky::type tacky_message {
         if {$ts eq ""} { return 0 }
         set ids [list [xsearch $resultNode -get @id] "" [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]]
         foreach mod [$writers carriers] {
-            if {![catch {$client $mod Admitted $msgNode $ts [list $chatJid $ids server]} took] && $took} { return 1 }
+            if {![catch {$client $mod Admitted $msgNode $ts [list $chatJid $ids server]} took] && $took} { return $took }
         }
         return 0
     }

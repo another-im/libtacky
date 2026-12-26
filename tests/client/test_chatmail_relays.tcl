@@ -248,6 +248,32 @@ test relays-a-contacts-group-mail-from-a-new-address-is-not-lost {
     lappend out [lsort [lmap r [c message messagestore rows $::rl::Room] { dict get $r body }]] [llength [c chatmail Keys held/*]]
 } -result {waiting 1 1 {add {me first} start} 0}
 
+test relays-an-archived-group-mail-from-a-new-address-waits-too {
+    the same from the archive, the address one her key lists: it is a row that waits in the chat with that address, and is in the group once she is a member
+} {*}$::mf::common -body {
+    ::rl::known
+    ::rl::says $::rl::One hi
+    c message send -chat [::mf::contact c $::rl::One] -body "hello dora"
+    ::mf::pump
+    set o [dict create from {addr bob@example.org} to {ann@example.net} text start group [dict create id $::rl::Gid name Team] \
+        date [expr {[clock seconds] - 60}] msgid g1@localhost]
+    set bobs [list apply {{o} { ::rl::feed [::rl::stanza bob@example.org [dict get $o msgid] [::tacky::openpgp encrypt \
+        [dict get [$::rl::C compose $o] message] -to [list [c ox public]] -sign [e ox secret]]] }}]
+    {*}$bobs $o
+    c setting set -key messages_from_strangers -value 0
+    set m [::rl::mail $::rl::Two [dict create text "me first" to {ann@example.net bob@example.org} group [dict create id $::rl::Gid name Team]]]
+    c message CatchupPage [dict create messages [list [j result -ns urn:xmpp:mam:2 -id arch1 {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] - 30}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+            j #as-is [dict replace $m ns jabber:client]
+        }
+    }]]] ""
+    ::mf::pump
+    set out [list [lmap r [c message messagestore rows [::mf::contact c $::rl::Two]] { dict get $r unreadable }] [llength [c chatmail Keys held/*]]]
+    {*}$bobs [dict merge $o [dict create to [list ann@example.net $::rl::One] text add member_added $::rl::One msgid g2@localhost date [clock seconds]]]
+    lappend out [lsort [lmap r [c message messagestore rows $::rl::Room] { dict get $r body }]] [llength [c chatmail Keys held/*]]
+} -result {waiting 1 {add {me first} start} 0}
+
 foreach how {live archived} {
     test relays-a-members-group-mail-from-the-keys-other-address-$how "
         with strangers kept out dora, a member of bob's group at one address, writes in it from the other her key lists, $how: it is in the group, once, at its time
