@@ -186,7 +186,7 @@ tacky::type tacky_messagestore_cursors {
     # as a flat {serverId timestamp ...} from the edge inwards, $limit of
     # them at most: $dir `older` the oldest at or after $ts and up, `newer`
     # the newest at or before it and down; no further than the nearest hole,
-    # beyond which the rows are not one run (mam.tcl EdgeOf).
+    # beyond which the rows are not one run (mam.tcl edgeOf).
     method cursorRows {chatJid dir ts limit} {
         set ts [Int $ts]
         if {$dir eq "older"} {

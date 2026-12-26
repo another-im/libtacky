@@ -140,7 +140,7 @@ tacky::type tacky_message_unreadspans {
         if {$sid eq "" || ![string is integer -strict $limit] || $limit < 2} { return $sid }
         set rows [$store cursorRows $chatJid $dir $ts [expr {$limit / 2 + 1}]]
         if {[lindex $rows 0] ne $sid} { return [$self placed $chatJid $dir $sid] }
-        $client mam EdgeOf [ArchiveOf $chatJid] $rows $dir
+        $client mam edgeOf [ArchiveOf $chatJid] $rows $dir
     }
 
     proc ArchiveOf {chatJid} { if {[IsRoomChatJid $chatJid]} {regsub {\?join$} $chatJid {}} }
@@ -148,7 +148,7 @@ tacky::type tacky_message_unreadspans {
     # A stored id a page goes on from, its stamp told to the archive's module
     # where the archive does not vouch for its ids (mam.tcl place): $sid.
     method placed {chatJid dir sid {ts ""}} {
-        if {$sid eq "" || ![$client mam Unsaid [ArchiveOf $chatJid]]} { return $sid }
+        if {$sid eq "" || ![$client mam unsaid [ArchiveOf $chatJid]]} { return $sid }
         if {$ts eq ""} { set ts [$store serverIdTs $chatJid $sid] }
         if {$ts ne ""} { $client mam place [ArchiveOf $chatJid] $dir $sid [$message ToServerClock $ts] }
         return $sid

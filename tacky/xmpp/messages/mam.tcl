@@ -124,7 +124,7 @@ tacky::type tacky_mam {
     typevariable WIDEST 4000
     # Two messages this far apart are in one order by any archive's account.
     typevariable EDGE_US 1000000
-    # Of an archive that does not vouch for its ids (Unsaid) alone:
+    # Of an archive that does not vouch for its ids (unsaid) alone:
     # Behind($archive): {newer|older ID} -> {US PAST WITH}, for a cursor a page
     # may go on from, its stamp and the ids of up to PAST_IDS messages known
     # past it that way in the pages of WITH ("" all), nearest first. ByTime($archive) 1
@@ -413,6 +413,9 @@ tacky::type tacky_mam {
     # archive id. By the stamp a page must end past where it began, or it is
     # asked longer, to WIDEST; one that still does not is handed on as it is,
     # and its caller stops at an edge it has seen.
+    # Where the stamps are finer than a millisecond the pages do not overlap,
+    # so no ids past a cursor are known (Edges): a page that went on from
+    # elsewhere shows only where the cursor is refused or an edge comes again.
 
     # What the caller is told beside the page: `place` {id us past} (Edges), and
     # `moved` 1 where a page asked by the stamp ended past where it began: its
@@ -420,7 +423,7 @@ tacky::type tacky_mam {
 
     # Whether $archive ("" ours) says that it archives and not whose its ids
     # are (message/ids.tcl unsaid).
-    method Unsaid {archive} {
+    method unsaid {archive} {
         if {$archive eq ""} {
             if {[catch {$client message accountwalk IdsUnsaid} unsaid]} { return 0 }
         } elseif {[catch {$client message stanzaids unsaid $archive} unsaid]} {
@@ -437,7 +440,7 @@ tacky::type tacky_mam {
         if {$id eq "" || $us eq ""} return
         # (a page of this session said it better)
         if {[info exists Behind($archive)] && [dict exists $Behind($archive) [list $dir $id]]} return
-        if {![$self Unsaid $archive]} return
+        if {![$self unsaid $archive]} return
         $self Remember $archive $dir $id $us $past
     }
 
@@ -466,7 +469,7 @@ tacky::type tacky_mam {
         set past [$self PastOf $archive $opts]
         if {!$always && ![info exists ByTime($archive)]
                 && ([llength $past] || ![info exists Fine($archive)] || $Fine($archive))} { return $opts }
-        if {!$always && ![$self Unsaid $archive]} { return $opts }
+        if {!$always && ![$self unsaid $archive]} { return $opts }
         set margin [expr {[info exists Coarse($archive)] ? $RUN_US : $EDGE_US}]
         if {[lindex $cursor 0] eq "newer"} {
             set at [expr {max($us - $margin, 0)}]
@@ -489,7 +492,7 @@ tacky::type tacky_mam {
     method goByTime {archive id} {
         if {$archive ne ""} { set archive [jid norm [jid bare $archive]] }
         if {[info exists ByTime($archive)] || ![info exists Behind($archive)]
-                || ![dict exists $Behind($archive) [list newer $id]] || ![$self Unsaid $archive]} { return 0 }
+                || ![dict exists $Behind($archive) [list newer $id]] || ![$self unsaid $archive]} { return 0 }
         set ByTime($archive) 1
         return 1
     }
@@ -618,7 +621,7 @@ tacky::type tacky_mam {
 
     # The same for a cursor read off the store: rows, a flat {id stamp ...}
     # from the edge inwards, of $archive ("" ours); the id to ask with.
-    method EdgeOf {archive rows {dir ""}} {
+    method edgeOf {archive rows {dir ""}} {
         set at 0
         if {[info exists Coarse([if {$archive ne ""} {jid norm [jid bare $archive]}])]} {
             set at [overlap [lmap {id ts} $rows { expr {$ts / 1000 * 1000} }] \
@@ -1176,7 +1179,7 @@ tacky::type tacky_mam {
             # (a cursor refused, whose archive does not vouch for its ids: by
             # its stamp then, once, as a page that did not go on from it)
             if {$errCond eq "item-not-found" && [info exists Paged($queryId)]
-                    && [lindex $Paged($queryId) 1] ne 1 && [$self Unsaid $archive]} {
+                    && [lindex $Paged($queryId) 1] ne 1 && [$self unsaid $archive]} {
                 set opts [lindex $Paged($queryId) 2]
                 set again [$self Bound $archive $opts 1]
                 if {$again ne $opts} {
@@ -1194,7 +1197,7 @@ tacky::type tacky_mam {
 
         # (one not known not to vouch is asked and read as ever)
         set unsaid [expr {[info exists Paged($queryId)] && [lindex $Paged($queryId) 1] ne 1
-            && [$self Unsaid $archive]}]
+            && [$self unsaid $archive]}]
         if {$unsaid} {
             lassign $Paged($queryId) dir max opts
             set n [llength $messages]
