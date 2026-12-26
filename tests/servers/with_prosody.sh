@@ -212,7 +212,9 @@ _check_ready() {
 
 _register_user() {
   local container="$1" user="$2" domain="$3" pass="$4"
-  "$CTR" exec "$container" prosodyctl register "$user" "$domain" "$pass" >/dev/null 2>&1
+  # Prosody's own: anotherim-server's has one before it since 2026.12-1 that
+  # asks the running server over its admin shell, which the rig has not.
+  "$CTR" exec "$container" /usr/bin/prosodyctl register "$user" "$domain" "$pass" >/dev/null 2>&1
 }
 
 # ─── Setup ───────────────────────────────────────────────────────────────────

@@ -28,7 +28,7 @@
 #   OMEMO_BOT_CONTAINER   container name (e.g. for `"$CTR" exec`)
 #   OMEMO_SERVER_CONTAINER, OMEMO_SERVER_REGISTER
 #                         the server's container and its register command
-#                         ("prosodyctl register" / "ejabberdctl register" /
+#                         ("/usr/bin/prosodyctl register" / "ejabberdctl register" /
 #                         "mim-register" / "of-register", then user domain
 #                         password), for
 #                         more accounts
@@ -127,7 +127,7 @@ echo ">>> Locating server container"
 SERVER_CONTAINER="${XMPP_SERVER_CONTAINER-}"
 case "${XMPP_SERVER-}" in
   ejabberd) REGISTER=(ejabberdctl register) ;;
-  prosody)  REGISTER=(prosodyctl register) ;;
+  prosody)  REGISTER=(/usr/bin/prosodyctl register) ;;
   # The image's wrapper over mongooseimctl, same argument order
   # (tests/servers/mongooseim/mim-register).
   mongoose) REGISTER=(mim-register) ;;
@@ -137,7 +137,7 @@ case "${XMPP_SERVER-}" in
 esac
 if [ -z "$SERVER_CONTAINER" ] && [ -z "${XMPP_SERVER-}" -o "${XMPP_SERVER-}" = "prosody" ]; then
   SERVER_CONTAINER="$("$CTR" ps --filter "name=prosody-rig-${XMPP_PORT:-5222}-" --format '{{.Names}}' | head -n1)"
-  REGISTER=(prosodyctl register)
+  REGISTER=(/usr/bin/prosodyctl register)
 fi
 if [ -z "$SERVER_CONTAINER" ] && [ -z "${XMPP_SERVER-}" -o "${XMPP_SERVER-}" = "ejabberd" ]; then
   SERVER_CONTAINER="$("$CTR" ps --filter "name=ejabberd-rig-${XMPP_PORT:-5222}-" --format '{{.Names}}' | head -n1)"
