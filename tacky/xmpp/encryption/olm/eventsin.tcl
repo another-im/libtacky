@@ -207,7 +207,7 @@ tacky::type tacky_matrix_eventsin {
             return 1
         }
         set ev [EventNode $stanza]
-        if {$ev eq "" || ![$matrix Enabled]} { return 0 }
+        if {$ev eq "" || [$self Unread $stanza]} { return 0 }
         # An <event/> from anyone but a gateway of ours is no Matrix event:
         # message.tcl takes the stanza as any other (the stranger rule and
         # all), its <event/> unopened (AUDIT-B B3).
@@ -222,7 +222,7 @@ tacky::type tacky_matrix_eventsin {
 
     # A room's groupchat stanza (muc.tcl, before OMEMO's): opened, or "".
     method decryptRoom {room stanza} {
-        if {[EventNode $stanza] eq "" || ![$matrix Enabled] || ![$self Admits $stanza]} { return $stanza }
+        if {[EventNode $stanza] eq "" || [$self Unread $stanza] || ![$self Admits $stanza]} { return $stanza }
         $self Open $stanza room
     }
 
@@ -235,9 +235,22 @@ tacky::type tacky_matrix_eventsin {
             $todevices OnNativeToDevice $node
             return ""
         }
-        if {[EventNode $node] eq "" || ![$matrix Enabled] || ![$self Admits $node]} { return $node }
+        if {[EventNode $node] eq "" || [$self Unread $node] || ![$self Admits $node]} { return $node }
         if {[xsearch $node -get @type] eq "error"} { return $node }
         $self Open $node archive
+    }
+
+    # 1 with Megolm off: the event STANZA carries is left as it came. That its
+    # chat is encrypted is kept all the same, of the gateway's word alone, so
+    # that nothing is written there in the clear.
+    method Unread {stanza} {
+        if {[$matrix Enabled]} { return 0 }
+        if {[xsearch $stanza -get @type] ne "error"
+                && [xsearch [EventNode $stanza] -get @type] in {m.room.encrypted m.room.encryption}
+                && [$bridge from $stanza] eq "1"} {
+            $chatrooms ChatEncrypts [$self ChatOfStanza $stanza]
+        }
+        return 1
     }
 
     # The chat a room event belongs to: a room's ?join chat, else the

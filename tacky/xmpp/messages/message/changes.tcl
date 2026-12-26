@@ -302,6 +302,7 @@ tacky::type tacky_message_changes {
     method queues {chatJid} {
         set room [$self RoomOf $chatJid]
         if {$room ne "" && ![catch {$client muc WaitsOutside $room} out] && $out} { return 1 }
+        if {[$message writers asks $chatJid]} { return 1 }
         set now [tacky::clock microseconds]
         expr {[$self blocks $chatJid $now] || [$message LineBefore $chatJid $now]}
     }
@@ -315,6 +316,13 @@ tacky::type tacky_message_changes {
         if {![dict size $Kept] || ![$message IsLive] || [dict exists $Pumping $chatJid]} { return 0 }
         set waiting [$self waiting $chatJid $before]
         if {![llength $waiting]} { return 0 }
+        set mode [$message sealing mode $chatJid [lindex [$message DeriveAddressing $chatJid] 0]]
+        if {![Encrypts $mode]} {
+            # Encrypted since by what cannot say a change made before it.
+            set why [$message writers closed $chatJid]
+            if {$why ne ""} { return [$self fails $chatJid $why $before] }
+            if {[$message writers asks $chatJid]} { return 0 }
+        }
         set quiet [$message Quiet $chatJid]
         set room [$self RoomOf $chatJid]
         set in 1
@@ -350,6 +358,15 @@ tacky::type tacky_message_changes {
             dict unset Pumping $chatJid
         }
         return $n
+    }
+
+    # What waits in $chatJid is undone, and told with $why: how many.
+    method fails {chatJid why {before ""}} {
+        set waiting [$self waiting $chatJid $before]
+        foreach w $waiting {
+            if {[$self Waits [lindex $w 2]]} { $self Fail [lindex $w 2] encrypt $why }
+        }
+        llength $waiting
     }
 
     # What waits tried again, on an event that may have ended its wait:

@@ -17,6 +17,12 @@ if 0 {
       carrier CHAT        the module that carries it, or ""; an error,
                           {MESSAGE CARRIER_OFF MODULE}, while that is off or
                           not ready: nothing is written then
+      closed CHAT         why nothing in the clear goes there though no
+                          module of a carried chat has it, "" when it may:
+                          the chat is encrypted with Megolm, on here or not
+      asks CHAT           whether its network is still to say if the chat is
+                          encrypted: what goes in the clear waits (message
+                          SealSaid)
       other CHAT          `of`, else `carrier`: who gets a line written there
       by CHAT VERB        the same for a file, a secret chat's module too
       carried CHAT        whether the chat is one's, or was: never an error
@@ -152,15 +158,31 @@ tacky::type tacky_message_writers {
             return -code error -errorcode [list MESSAGE CARRIER_OFF $mod] \
                 "this chat is encrypted by $mod, which is off or not ready here: nothing is sent in the clear"
         }
-        if {[$self Shut $chatJid]} {
-            if {[::tacky::core::build::has olm]} {
-                return -code error -errorcode [list MESSAGE CARRIER_OFF $MEGOLM_ROWS] \
-                    "this chat is encrypted with Megolm, which is off here (olm_enabled): nothing is sent in the clear"
-            }
-            ::tacky::core::build::refuse "this chat is encrypted with Megolm, nothing is sent in the clear" olm
-        }
+        if {[$self Shut $chatJid]} { $self ShutError }
         return ""
     }
+
+    method ShutError {} {
+        if {[::tacky::core::build::has olm]} {
+            return -code error -errorcode [list MESSAGE CARRIER_OFF $MEGOLM_ROWS] \
+                "this chat is encrypted with Megolm, which is off here (olm_enabled): nothing is sent in the clear"
+        }
+        ::tacky::core::build::refuse "this chat is encrypted with Megolm, nothing is sent in the clear" olm
+    }
+
+    # Asked of a line made as a message of ours before the chat was known as
+    # encrypted, or whose user asks for it in the clear.
+    method closed {chatJid} {
+        if {[catch {$self of $chatJid} writer]} { return $writer }
+        if {$writer ne ""} {
+            return "this chat is encrypted: a message made for it in the clear is not sent, write it again"
+        }
+        if {![$self Shut $chatJid]} { return "" }
+        catch {$self ShutError} why
+        return $why
+    }
+
+    method asks {chatJid} { $client ask of sealUnsaid $chatJid }
 
     # The module a line written there is handed to, a secret chat's apart: one
     # whose events it is, else its carrier; "" for none. Raises as `carrier`.

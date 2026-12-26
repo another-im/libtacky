@@ -49,7 +49,7 @@ tacky::type::method tacky_matrix AskTakesArchived {kind node args} {
 # Whether each chat of ours is encrypted and its members' devices' trust in a
 # word (entryOf). Of many, a contact's is looked at only where we hold one.
 tacky::type::method tacky_matrix AskRowFields {chats online} {
-    if {![$self Enabled]} { return {} }
+    if {![$self Enabled]} { return [$self SealedRowFields $chats] }
     set many [expr {[llength $chats] > 1}]
     set held [if {$many} {$self Holds}]
     set out {}
@@ -63,13 +63,26 @@ tacky::type::method tacky_matrix AskRowFields {chats online} {
     }
     return $out
 }
+# The same with Megolm off: the gateway's chats known to be encrypted alone,
+# where nothing can be written.
+tacky::type::method tacky_matrix SealedRowFields {chats} {
+    set sealed [$self GatewaySealed]
+    if {![dict size $sealed]} { return {} }
+    set out {}
+    foreach chat $chats {
+        if {[catch {Bare $chat} b] || ![dict exists $sealed $b]} continue
+        lappend out $chat [dict create matrix [dict create encrypted 1 trust none gateway 1]]
+    }
+    return $out
+}
 # What entryOf answers, with us known to be on.
 tacky::type::method tacky_matrix EntryNow {chat} {
     set claimed [$self bridge claims $chat]
     if {$claimed eq "wait" || ($claimed eq "0" && ![$self IsNative $chat])} { return "" }
     set room [$self RoomOf $chat]
-    set enc [expr {$room ne "" && [dict getdef [$self Get room/$room] encrypted 0]}]
-    dict create encrypted $enc trust [if {$enc} {$self ChatTrust $room} else {string cat none}] gateway $claimed
+    set r [if {$room ne ""} {$self Get room/$room}]
+    set enc [$self ShownSealed $chat $r]
+    dict create encrypted $enc trust [if {$enc && $r ne ""} {$self ChatTrust $room} else {string cat none}] gateway $claimed
 }
 # What makes a 1:1 chat a Matrix one, for a list asking of every chat
 # (chatlist.tcl Facts): the gateways' domains and the bare JIDs of the

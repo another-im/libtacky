@@ -49,9 +49,11 @@ if 0 {
                             pep_retract omemo_bind}; pep_xsign, the same of the
                             signing keys' item (crosssign); asked_as, the
                             version that asked for keys last, and of which
-                            devices (keysin); gw, gw_old, gw_gone, the
-                            account's gateway, those it had, since when it is
-                            missed (networks/matrix/matrixgateway.tcl).
+                            devices (keysin); gw, gw_old, gw_gone, gw_off,
+                            the account's gateway, those it had, since when it
+                            is missed, 1 while it was found with Megolm off
+                            and never yet used with it on
+                            (networks/matrix/matrixgateway.tcl).
                             uploaded, registered and replaces are of older
                             versions, read by nobody
       olm_account           the Olm account's pickle, bytes, not in memory
@@ -74,6 +76,9 @@ if 0 {
                             level a redaction of another's event needs ("" when
                             not said); alt 1 on a second id of a chat, offer 1
                             once <MegolmOffer> was told (chatrooms)
+      sealed/<bare JID>     1: the gateway said the chat is encrypted, by
+                            refusing a message in the clear or by an encrypted
+                            event nothing here opened (chatrooms ChatEncrypts)
       user/<mxid>           {verified master master_json self self_json
                             stream_id fetched_at fresh} (users)
       device/<mxid>/<dev>   {keys curve25519 ed25519 signed_by_ssk trust

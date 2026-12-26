@@ -8,6 +8,8 @@ For the host application
 - omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
 - matrix: a device of the user's own gets the keys of older messages only once its codes were compared, no longer because it was marked as trusted: `devices` says so in `compared`. Offer the comparison for one with `trust` `verified` and `compared` false; one marked before this version, or trusted before 1.4.0, has to be compared once
 - matrix: `trust` takes `compared_key`, the Ed25519 key the user compared: send it where your own window compares keys, never for a tap
+- matrix: with `olm_enabled` 0, or no Olm in the build, a gateway's encrypted chats are known: `state` and the chat list's `matrix` have `encrypted`, `<State>` tells it. Show that nothing can be written there; `send` fails with `MESSAGE CARRIER_OFF matrix` (`TACKY NOT_BUILT olm` without Olm), a message already waiting with `fail_reason` `matrix`
+- matrix: `set_encrypted` with `olm_enabled` 0 fails with `MATRIX NOT_READY` in a gateway's chat too
 - calls: the `reason` of `<Failed>` for a refused offer names the error: `session-initiate rejected: bad-request`
 - calls: `<VideoPreviewEnded>` tells when our self-view ends while the call goes on; a host that captures by itself has to stop its camera
 - account: `oauth_begin` takes an optional `websocket_url` for an account not made yet, as `add` does: a domain without host-meta no longer waits 15 s
@@ -16,6 +18,7 @@ For the host application
 Security
 - calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)
 - matrix: keys of messages from before a device was linked go to a device of the user's own, and are asked of one, only where codes were compared; trust taken back ends that until a new comparison, cross-signed or not
+- matrix: with `olm_enabled` 0 the first message of a gateway's encrypted chat no longer goes to the gateway in the clear: it is asked first whether the chat is encrypted, and a chat once known so takes nothing in the clear
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - log: the `data` of a failed call is left out of a trace, as its `body` is
 - omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too
@@ -29,6 +32,7 @@ Fixes
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
 - storage: `close_main` waits for a group call or a voice channel as for a call; it ended them when a phone locked
 - rooms: the old messages a first join brings are not counted as unread, unless a read point of another device says so
+- matrix: switching `olm_enabled` on works at once; a message sent before the next connection was not sealed and stayed waiting
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
 - calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)
 - conn: a linked device on a network that blocks the XMPP ports keeps trying and signs in once they are reachable; it stopped for good

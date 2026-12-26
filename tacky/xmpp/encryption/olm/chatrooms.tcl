@@ -22,13 +22,15 @@ if 0 {
       RoomTaken, Rebind, Unbind   the bridge's (bridge.tcl)
       TakeNative CHAT ?ON?, NativeFacts, NativeRoomId, IsMegolm, IsRoomChat   ours
       ChatWasEncrypted CHAT, KeptSealed CHAT, SealedSeen CHAT
+      ChatEncrypts CHAT, GatewaySealed   a gateway's chat known as encrypted by
+                             the gateway's word alone; all of those known
       NativeWait, NativeWaitDone   the queue's: a send waits for the members
       XmppRoom ROOM ?SENDER? whether a room is known to be between XMPP accounts
 
     What it holds to: a room-info or an event names no room of another chat,
     and turns no encryption off.
 
-    In the store: room/<room> (rows.tcl's head).
+    In the store: room/<room>, sealed/<bare JID> (rows.tcl's head).
 }
 
 tacky::type tacky_matrix_chatrooms {
@@ -109,6 +111,7 @@ tacky::type tacky_matrix_chatrooms {
                 dict set JidRoom $j [string range $k 5 end]
             }
         }
+        foreach k [$olmrows Keys sealed/*] { dict set LinesKnown [string range $k 7 end] 1 }
     }
     method start {} {
         set Live 1
@@ -257,10 +260,37 @@ tacky::type tacky_matrix_chatrooms {
     # that room.
     method KeptSealed {chat} {
         if {[catch {Bare $chat} b]} { return 0 }
+        if {[$olmrows Has sealed/$b]} { return 1 }
         set room [dict getdef $JidRoom $b ""]
         if {$room eq ""} { return 0 }
         expr {[string is true -strict [dict getdef [$olmrows Get room/$room] encrypted 0]]
             || [llength [$olmrows Keys megolm_in/$room/*]]}
+    }
+
+    # A gateway's CHAT is encrypted, by the gateway's word (a message in the
+    # clear refused, an encrypted event passed on), and nothing here opened a
+    # line of it. For good, as RoomEncrypts.
+    method ChatEncrypts {chat} {
+        set b [Bare $chat]
+        if {[$self KeptSealed $b]} return
+        $olmrows Put sealed/$b 1
+        dict set LinesKnown $b 1
+        set room [dict getdef $JidRoom $b ""]
+        if {$room ne "" && [$olmrows Has room/$room]} {
+            $self RoomEncrypts $room $::tacky::xmpp::client::matrix::MEGOLM
+        } else {
+            $matrix EmitState $b
+        }
+    }
+
+    # The bare JIDs of the gateway's chats known to be encrypted, each -> 1.
+    method GatewaySealed {} {
+        set out {}
+        foreach k [$olmrows Keys sealed/*] { dict set out [string range $k 7 end] 1 }
+        dict for {b room} $JidRoom {
+            if {![RowOurs [$olmrows Get room/$room]] && [$self KeptSealed $b]} { dict set out $b 1 }
+        }
+        dict filter $out script {b -} { expr {[$bridge claims $b] eq "1"} }
     }
 
     # 1 when a room row of CHAT was ever encrypted (a room's encryption

@@ -430,7 +430,9 @@ tacky::type tacky_matrix {
     component chatrooms
     delegate method AskedAt to chatrooms
     delegate method BackupSessions to chatrooms
+    delegate method ChatEncrypts to chatrooms
     delegate method ChatWasEncrypted to chatrooms
+    delegate method GatewaySealed to chatrooms
     delegate method IsMegolm to chatrooms
     delegate method IsNative to chatrooms
     delegate method KeptSealed to chatrooms
@@ -672,7 +674,10 @@ tacky::type tacky_matrix {
     method OnSetting {key value} {
         if {$key ne "olm_enabled"} return
         $self Advertise
-        if {[$self Enabled] && $Live} { $bridge start }
+        if {![$self Enabled] || !$Live} return
+        # (A device first switched on in mid-session has no Olm account yet.)
+        $self StartNative
+        $bridge start
     }
 
     proc Bare {chat} {
@@ -988,13 +993,19 @@ tacky::type tacky_matrix {
     }
 
 
+    # Whether a chat is shown as encrypted: its room's row R says so, or, of a
+    # gateway's, what else is kept (KeptSealed).
+    method ShownSealed {jid r} {
+        expr {($r ne "" && [dict getdef $r encrypted 0]) || ([$bridge claims $jid] eq "1" && [$chatrooms KeptSealed $jid])}
+    }
+
     method EmitState {jid} {
         set room [$chatrooms RoomOf $jid]
         set r [expr {$room eq "" ? "" : [$olmrows Get room/$room]}]
-        set enc [expr {$r ne "" && [dict getdef $r encrypted 0]}]
+        set enc [$self ShownSealed $jid $r]
         $client emit matrix <State> -jid $jid -encrypted $enc \
             -attention [expr {$room eq "" ? 0 : [$devicetrust Attention $room]}]
-        set chat [if {$r ne "" && ![dict getdef $r direct 1]} {string cat "$jid?join"} else {string cat $jid}]
+        set chat [if {$r ne "" ? ![dict getdef $r direct 1] : [RoomShaped $jid]} {string cat "$jid?join"} else {string cat $jid}]
         catch {$client chatlist EmitEntry $chat}
     }
 
@@ -1055,6 +1066,9 @@ tacky::type tacky_matrix {
         set members {}
         set reason ""
         set gw [expr {[$bridge claims $jid] eq "1"}]
+        # (With Megolm off nothing else may have asked: a <State> follows
+        # where the gateway says that it is encrypted.)
+        if {$gw} { catch {$client ask of sealUnsaid $jid} }
         if {[$bridge claims $jid] eq "0" && [$self Enabled] && [$olmdevice Acc] ne ""} {
             # A chat between XMPP accounts: who it would be shared with now,
             # their nodes read meanwhile (a <Members> follows what they say).
@@ -1082,7 +1096,7 @@ tacky::type tacky_matrix {
         if {$r ne ""} { foreach m [Members $r] { lappend members [$devicetrust MemberView $m] } }
         set own [$olmrows Get device/[$olmrows OwnMxid]/[$olmrows OwnDevice]]
         dict create jid [Bare $jid] room_id $room \
-            encrypted [expr {$r ne "" && [dict getdef $r encrypted 0]}] \
+            encrypted [$self ShownSealed $jid $r] \
             algorithm [if {$r ne ""} {dict getdef $r algorithm ""}] \
             direct [expr {$r eq "" ? ![RoomShaped [Bare $jid]] : [dict getdef $r direct 0]}] \
             members $members own_device [$olmrows OwnDevice] \
@@ -1097,11 +1111,14 @@ tacky::type tacky_matrix {
     tackymethod set_encrypted {args} {
         set jid [dict get $args -jid]
         $self NeedJid $jid
+        if {![$self Enabled]} {
+            return -code error -errorcode {MATRIX NOT_READY} "Megolm is off for this account"
+        }
         if {[$bridge claims $jid] eq "wait"} {
             return -code error -errorcode {MATRIX NO_USER} [$self WhyShut $jid]
         }
         if {[$bridge claims $jid] eq "0"} {
-            if {![$self Enabled] || [$olmdevice Acc] eq ""} {
+            if {[$olmdevice Acc] eq ""} {
                 return -code error -errorcode {MATRIX NOT_READY} "Megolm is off for this account"
             }
             set f [$chatrooms NativeFacts $jid]

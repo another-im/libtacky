@@ -97,7 +97,10 @@ tacky::type tacky_matrixgateway {
         # What the core asks of a chat (client/ask.tcl).
         $client ask answer rings matrixgateway [mymethod AskRings]
         $client ask answer groupWay matrixgateway [mymethod AskGroupWay]
+        $client ask answer sealUnsaid matrixgateway [mymethod AskUnsaid]
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
+        $client bus subscribe $self <Message> [mymethod OnStanza]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self search:<Services> [mymethod OnServices]
         $client bus subscribe $self muc:<Joined> [mymethod OnRoomJoined]
@@ -175,7 +178,10 @@ tacky::type tacky_matrixgateway {
         set Walked 0
         set PinWarned 0
         set GwSettled 0
-        if {![$matrix Enabled]} return
+        set Said {}
+        set Asking {}
+        # With Megolm off too: which chats are a gateway's, and which of them
+        # are encrypted, is known all the same (Start, AskUnsaid).
         # The domains to ask: the account's gateway, or while it has none the
         # roster's transports (our server's items come as <Services>). A
         # gateway is only one of these whose disco#info says so, never a
@@ -196,6 +202,8 @@ tacky::type tacky_matrixgateway {
         set InfoOut {}
         set UsersJingle unasked
         set MembersDue {}
+        set Said {}
+        set Asking {}
     }
 
     # =====================================================================
@@ -342,9 +350,10 @@ tacky::type tacky_matrixgateway {
     }
 
     # The queue and what else needs a gateway, once the account has one and
-    # the session is up.
+    # the session is up. With Megolm off only which gateway it is: no key,
+    # no list and no backup is asked for or said.
     method Start {} {
-        if {!$Live || ![$matrix Enabled]} return
+        if {!$Live} return
         # A gateway only translates (megolm-0 §10): nothing is registered
         # with it and no key is given to it. What is kept is which one is
         # the account's.
@@ -358,10 +367,20 @@ tacky::type tacky_matrixgateway {
             set Found {}
             $self TakeFeatures $feats
             set GwNew 1
+            $self AskJoined
         } elseif {!$PinWarned && [dict size $ServerGw] && ![dict exists $ServerGw $Pin]} {
             set PinWarned 1
             jlog warn "matrix: the account's Matrix gateway $Pin is not the one its server lists ([join [dict keys $ServerGw] {, }]); asked whether it still is one"
             ::tacky::disco::ask $client $Pin [mymethod PinAnswer $Pin [incr Session]] -fresh 1
+        }
+        if {![$matrix Enabled]} {
+            # What is read until it is on is read as before a gateway was
+            # known: put right then (GatewayKnown).
+            if {$GwNew} {
+                $matrix SetA gw_off 1
+                set GwNew 0
+            }
+            return
         }
         # A gateway speaks Matrix: the account's old lists are moved (InUse).
         $matrix WantLists
@@ -437,7 +456,9 @@ tacky::type tacky_matrixgateway {
     method GatewayKnown {} {
         if {$GwSettled} return
         set GwSettled 1
-        $matrix Rebind $GwNew
+        set off [expr {[$matrix A gw_off] ne ""}]
+        $matrix Rebind [expr {$GwNew || $off}]
+        if {$off} { $matrix SetA gw_off "" }
         # (Whether or not the seeds are here yet: asking what the gateway
         # has needs none, and a gateway with no backup is known so now.)
         catch {$Backup OnOwnKeysReady}
@@ -523,10 +544,15 @@ tacky::type tacky_matrixgateway {
     # <room-info/> asked now, so the first message sent into it is Megolm
     # when the room is encrypted (Routes knows a room only from its facts or
     # its events, and an unknown room's message would go the plain way,
-    # which the gateway refuses with <not-encrypted/>).
+    # which the gateway refuses with <not-encrypted/>). With Megolm off it is
+    # asked once a session, the row's word being an old one by then.
     method OnRoomJoined {args} {
         set jid [dict getdef $args -jid ""]
-        if {$jid eq "" || ![$matrix Enabled] || [$self GatewaysChat $jid] ne "1"} return
+        if {$jid eq "" || [$self GatewaysChat $jid] ne "1"} return
+        if {![$matrix Enabled]} {
+            $self AskUnsaid $jid
+            return
+        }
         if {[$matrix RoomOf $jid] ne ""} return
         $self RoomFacts $jid [mymethod OnJoinedRoomInfo $jid]
     }
@@ -534,6 +560,81 @@ tacky::type tacky_matrixgateway {
     method OnJoinedRoomInfo {jid verdict {room ""}} {
         if {$verdict ne "ok"} return
         $matrix EmitState [Bare $jid]
+    }
+
+    # The rooms we were in before the gateway was known.
+    method AskJoined {} {
+        if {![$client has muc] || [catch {$client muc rooms} rooms]} return
+        foreach jid $rooms {
+            if {![catch {$client muc is_joined -jid $jid} in] && $in} { $self OnRoomJoined -jid $jid }
+        }
+    }
+
+    # =====================================================================
+    # Megolm off, or not in the build: whether a chat is encrypted
+    # =====================================================================
+
+    # bare chat -> 1: the gateway said this session what it is; and those
+    # asked, 1, or 0 for one whose answer the lost stream took with it.
+    variable Said {}
+    variable Asking {}
+
+    # client/ask.tcl `sealUnsaid`: 1 while the gateway has yet to say whether
+    # CHAT is encrypted, which it is then asked. Asked once a session, before
+    # the first thing written there, for a room's encryption may have been
+    # turned on since. With Megolm on the module asks by itself (Plan).
+    method AskUnsaid {chat} {
+        if {[$matrix Enabled] || [$self GatewaysChat $chat] ne "1"} { return 0 }
+        set b [Bare $chat]
+        if {[dict exists $Said $b] || [$matrix KeptSealed $b]} { return 0 }
+        if {$Live && ![dict exists $Asking $b]} {
+            dict set Asking $b 1
+            $self RoomFacts $b [mymethod OnSaid $b]
+        }
+        return 1
+    }
+
+    # A chat it knows no room of is not begun by us encrypted (Megolm is
+    # off): in the clear. An error lets nothing go: what waits fails with it.
+    method OnSaid {b verdict {x ""}} {
+        if {![dict exists $Asking $b]} return
+        if {$verdict eq "error"} {
+            # No stream: asked again on the next.
+            if {[catch {$client conn state} st] || $st ne "connected"} {
+                dict set Asking $b 0
+                return
+            }
+            dict unset Asking $b
+            jlog inform "matrix: whether $b is encrypted could not be learnt: $x"
+            $client message SealSaid $b "the gateway did not say whether this chat is encrypted ($x)"
+            return
+        }
+        dict unset Asking $b
+        dict set Said $b 1
+        $client message SealSaid $b
+    }
+
+    method OnResumed {args} {
+        foreach b [dict keys $Asking] {
+            if {[dict get $Asking $b]} continue
+            dict unset Asking $b
+            $self AskUnsaid $b
+        }
+    }
+
+    # A message of ours that came back <not-encrypted/> (megolm-0 §10): its
+    # chat is encrypted, from now on and whatever is on here. Heard before
+    # the message's row is failed by it. (Before the gateway is known by the
+    # shape of the address: its word is about the chat with itself alone.)
+    method OnStanza {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"
+                || ![llength [xsearch $stanza error not-encrypted -ns $::tacky::xmpp::client::matrix::NS]]} return
+        if {[catch {Bare [xsearch $stanza -get @from]} b] || [string first @ $b] < 0} return
+        if {[$self GatewaysChat $b] ne "1"
+                && ($Pin ne "" || !([RoomShaped $b] || [JidMxid $b] ne ""))} return
+        jlog inform "matrix: $b refused a message in the clear: the chat is encrypted"
+        $matrix ChatEncrypts $b
+        $client message SealSaid $b
     }
 
     # An occupant of a Matrix room came, changed or went: the room's
@@ -554,7 +655,7 @@ tacky::type tacky_matrixgateway {
         # join or leave at once (RoomTaken -> MembersMoved emits
         # <Members>), not only at our next send (MG-DV: a Matrix user who
         # joined was missing from the list until then).
-        if {$Live && ![dict exists $MembersDue $room]} {
+        if {$Live && [$matrix Enabled] && ![dict exists $MembersDue $room]} {
             dict set MembersDue $room 1
             $self Later RefreshMembers [Bare $jid] $room
         }

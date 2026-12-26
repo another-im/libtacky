@@ -47,6 +47,7 @@ if 0 {
       said ROOM                muc: it has, as far as it will
       awayOver ROOM TEXT       no join of it is to come
       soon CHAT, wake CHAT     what waits is tried, after the caller or now
+      over CHAT WHY            what waits there fails with these words
       up, wakeAll, any         the same for every chat; whether there is any
 
     Asked of the module, what decides: sealing mustEncrypt, saidOrdinary; of omemo ModeWait,
@@ -288,8 +289,7 @@ tacky::type tacky_message_lobby {
         }
         # A contact's: asked about once more, and answered for (away).
         if {![IsRoomChatJid $chatJid]} {
-            set items [dict getdef $Deferred $chatJid {}]
-            dict unset Deferred $chatJid
+            set items [$self Open $chatJid]
             foreach it $items {
                 if {[catch {{*}[lindex $it 0]} err]} { jlog error "message: $chatJid: $err" }
             }
@@ -314,8 +314,7 @@ tacky::type tacky_message_lobby {
             }
         } else {
             $self rejudge $chatJid
-            set items [dict getdef $Deferred $chatJid {}]
-            dict unset Deferred $chatJid
+            set items [$self Open $chatJid]
         }
         foreach it $items {
             if {[catch {{*}[lindex $it 0]} err]} { jlog error "message: $chatJid: $err" }
@@ -331,6 +330,32 @@ tacky::type tacky_message_lobby {
                 timestamp [dict get $row timestamp] \
                 omemo_profiles [dict get $row omemo_profiles]]
         }
+    }
+
+    # What waited in memory for CHATJID and may go on now, taken off the wait:
+    # nothing where the chat turned out encrypted by what cannot take it
+    # (writers closed), which fails it.
+    method Open {chatJid} {
+        set items [dict getdef $Deferred $chatJid {}]
+        dict unset Deferred $chatJid
+        if {![llength $items]} { return {} }
+        set why [$message writers closed $chatJid]
+        if {$why eq ""} { return $items }
+        $self Fails $chatJid $items $why
+        return {}
+    }
+
+    method Fails {chatJid items why} {
+        foreach it $items {
+            if {[catch {{*}[lindex $it 1] $why} err]} { jlog error "message: $chatJid: $err" }
+        }
+    }
+
+    # What waited for CHATJID fails with WHY.
+    method over {chatJid why} {
+        set items [dict getdef $Deferred $chatJid {}]
+        dict unset Deferred $chatJid
+        $self Fails $chatJid $items $why
     }
 
     # The room said what it is: its rows stamped omemo while it had not
@@ -461,8 +486,13 @@ tacky::type tacky_message_lobby {
     #
     # And the first thing in the clear for a contact whose device lists are
     # read once more before it (sealing asksFirst): GO runs when that is over,
-    # or with the next connection.
+    # or with the next connection. And for any chat whose network has yet to
+    # say whether it is encrypted (writers asks).
     method away {chatJid go fail {id ""}} {
+        if {[$message writers asks $chatJid]} {
+            dict lappend Deferred $chatJid [list $go $fail $id]
+            return 1
+        }
         if {![IsRoomChatJid $chatJid]} {
             if {![$message sealing asksFirst $chatJid]} { return 0 }
             dict lappend Deferred $chatJid [list $go $fail $id]

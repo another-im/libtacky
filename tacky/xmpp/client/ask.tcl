@@ -70,6 +70,7 @@ tacky::type tacky_client_ask {
         privately {rule any   none 0   failed 0}
         sealsNow  {rule any   none 0   failed 0}
         sealedWith {rule any  none 0   failed 1}
+        sealUnsaid {rule any  none 0   failed 1}
         sealer    {rule value none ""  failed ""}
         untrusted {rule value none ""  failed ""}
         secret    {rule any   none 0   failed 0}
@@ -153,6 +154,10 @@ tacky::type tacky_client_ask {
     #   sealedWith ENC BARE  the chat is sealed with ENC by what an owner
     #                        knows of it: with nobody to write so, nothing
     #                        goes there
+    #   sealUnsaid CHAT      the chat's network has yet to say whether it is
+    #                        encrypted, and is asked: what would go there in
+    #                        the clear waits (message SealSaid). A failure is
+    #                        a yes
     #   sealer ENC           the command that seals a chat's messages in ENC
     #                        where the user chose it ("" : it is off, and
     #                        the message ends there, never in the clear)

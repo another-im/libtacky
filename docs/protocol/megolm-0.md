@@ -967,6 +967,30 @@ An
 `u%srv@…` mapping are honoured only for that domain; an event that names
 an id or a room is never taken as one between XMPP accounts.
 
+### 10.2 A client that does not write Megolm (since 1.5.0)
+
+A client with Megolm off, or built without it, has to know which chats of
+the gateway are encrypted all the same: the gateway refuses a body in the
+clear there, and would have read it first.
+
+- The gateway answers `<room-info/>` to any local member, whether or not the
+  client announces this protocol or has a device; `encryption` is there when
+  the room is encrypted. It refuses an unencrypted message into such a room
+  with `not-acceptable` and `<not-encrypted xmlns='…megolm/0'/>`, from the
+  chat's JID with the message's id, and passes `m.room.encryption` and
+  `m.room.encrypted` on as `<event/>`s to every client.
+- The client asks for the `<room-info/>` of a room as it joins, and of a
+  one-to-one chat before the first thing it writes there in a session.
+  Messages, files, corrections, reactions and retractions wait for the
+  answer. `item-not-found` (no chat yet) and an answer without `encryption`
+  let them go; an encrypted chat's fail, and so do those of a chat of which
+  the answer is another error.
+- Either event, or the refusal, says as well that the chat is encrypted.
+  That is kept in the store and never taken back (§5.1). It is believed from
+  the account's gateway alone (§10.1).
+- Such a client asks the gateway for nothing else: no node of keys, no
+  claim, no backup.
+
 ## 11. From matrix-e2e/0
 
 Not carried over (since 1.3.0-rc9). A device whose store holds a

@@ -3551,6 +3551,7 @@ tacky::type tacky_message {
             if {$writer ne ""} { return [$client $writer Resend $msg] }
             return
         }
+        if {[$self Closed $chatJid [dict get $msg own_id] [dict getdef $msg encryption ""]]} return
         # A carried chat's is its carrier's to send again; one whose carrier
         # is off waits for it.
         if {[catch {$writers carrier $chatJid} carrier]} {
@@ -3771,6 +3772,18 @@ tacky::type tacky_message {
                     -error $why
                 return
             }
+            # Nor anything into a chat encrypted with Megolm, whether that
+            # is on here or not: `retry` seals it again where it is.
+            if {$raw ne "" && [set why [$writers closed $chatJid]] ne ""} {
+                jlog warn "resend $chatJid oid=$oid: $why"
+                $messagestore setFailText $chatJid [dict get $raw timestamp] $why
+                $client emit message <Status> -jid $chatJid \
+                    -timestamp [dict get $raw timestamp] \
+                    -server_status [dict get $raw server_status] \
+                    -fail_reason [dict getdef $raw fail_reason ""] \
+                    -error $why
+                return
+            }
             # So too a single file and a forwarded one (since 1.5.0-rc2):
             # the body is the encrypted file's url with its key. (A carried
             # chat's row goes by its carrier, sealed all the same.)
@@ -3872,6 +3885,7 @@ tacky::type tacky_message {
     variable ClearTried {}
     method WriteOrFail {chatJid oid stanza} {
         $self NoteSendTry $oid
+        if {[$self SealGate $chatJid $oid $stanza]} return
         # Built in the clear before its MUX channel was known as encrypted
         # (it waited for the join): made again.
         # Once: what comes back in the clear all the same fails with a word.
@@ -3914,6 +3928,77 @@ tacky::type tacky_message {
         } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
             jlog warn "message to $chatJid not sent: too large for the server ($emsg)"
             $self MarkOutgoingFailed $chatJid $oid too-large 0 $emsg
+        }
+    }
+
+    # A line in the clear for a chat of another network's that is encrypted
+    # there, which this client cannot write or could not when the line was
+    # made: failed, 1. The same while that network has yet to say what the
+    # chat is (writers asks): the line is held, and goes or fails by the
+    # answer (SealSaid).
+    variable SealWaits {}
+    method SealGate {chatJid oid stanza} {
+        dict unset SealWaits $oid
+        if {[llength [xsearch $stanza encrypted]] || [llength [xsearch $stanza openpgp]]} { return 0 }
+        set why [$writers closed $chatJid]
+        if {$why ne ""} {
+            $self ClearWired $oid
+            $self MarkOutgoingFailed $chatJid $oid matrix 0 $why
+            return 1
+        }
+        if {![$writers asks $chatJid]} { return 0 }
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq ""} { return 1 }
+        $self ClearWired $oid
+        $messagestore setRawXml $chatJid $oid ""
+        $self Hold $chatJid $oid [dict get $row timestamp]
+        dict set SealWaits $oid $chatJid
+        return 1
+    }
+
+    # Whether the pending row OID is of such a chat: failed then. One sealed
+    # some other way goes on where Megolm is on; where it is not, nothing
+    # leaves this chat and no wait of the row's would end.
+    method Closed {chatJid oid encMode} {
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq "" || [dict get $row server_status] ne "pending" || [$self IsWired $oid]
+                || (([Encrypts $encMode] || [Encrypts [dict get $row encryption]]) && ![$writers Shut $chatJid])} {
+            return 0
+        }
+        set why [$writers closed $chatJid]
+        if {$why eq ""} { return 0 }
+        jlog inform "message: $chatJid oid=$oid: not sent in the clear: $why"
+        $self MarkOutgoingFailed $chatJid $oid matrix 0 $why
+        return 1
+    }
+
+    # The network of the bare JID $bare said whether the chat is encrypted:
+    # what waited goes, or fails where it is. $why: it could not be heard,
+    # and what waited fails with these words.
+    method SealSaid {bare {why ""}} {
+        set chats [list $bare $bare?join]
+        dict for {oid chat} $SealWaits {
+            if {$chat ni $chats && ![catch {jid norm [jid bare [regsub {\?join$} $chat {}]]} b] && $b eq $bare} {
+                lappend chats $chat
+            }
+        }
+        foreach chat $chats {
+            if {$why ne ""} {
+                $lobby over $chat $why
+                $changes fails $chat $why
+                foreach oid [dict keys $SealWaits] {
+                    if {![dict exists $SealWaits $oid] || [dict get $SealWaits $oid] ne $chat} continue
+                    dict unset SealWaits $oid
+                    $self MarkOutgoingFailed $chat $oid matrix 0 $why
+                }
+            } else {
+                foreach oid [dict keys $SealWaits] {
+                    if {[dict get $SealWaits $oid] eq $chat} { dict unset SealWaits $oid }
+                }
+                $lobby wake $chat
+            }
+            $changes pump $chat
+            $self FlushHeld $chat
         }
     }
 
