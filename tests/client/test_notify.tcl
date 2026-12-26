@@ -1481,3 +1481,47 @@ test notify-a-secret-chats-words-with-its-module-gone \
         set out
     } -result {{} {Secret message} mtproto {Secret message} {} {the words} {Secret message}}
 
+# What <Notify> says of a line of $chat, spoilered with a hint or not, told
+# live, by the sweep after a catch-up and as a correction's news: per line
+# {body spoiler file_kind}.
+proc notify_said_of {chat enc spoiler} {
+    set ts [clock microseconds]
+    $::_client message messagestore store [list [dict create timestamp $ts chat_jid $chat \
+        from_jid $chat from_resource "" body "the words" server_id "" own_id "" origin_id o-$ts raw_xml "" \
+        server_status "" encryption $enc spoiler $spoiler spoiler_hint "the hint" \
+        attachments {{url https://up.example.com/a.jpg mime image/jpeg}}]]
+    set said [dict create]
+    mock_rename ::tacky_client emit emit.said
+    oo::define ::tacky_client method emit {module event args} {
+        if {$event eq "<Notify>"} {
+            lappend ::notify_said [list [dict get $args -body] [dict get $args -spoiler] [dict getdef $args -file_kind ""]]
+        }
+    }
+    set ::notify_said {}
+    try {
+        $::_client notify Notify [$::_client notify LiveAlert $chat [$::_client message messagestore lastMessage $chat]]
+        $::_client notify OnUnreadAgain -jid $chat -timestamp $ts -at $ts -mention 0 -unread 0
+        set ts [expr {$ts + 1}]
+        $::_client message messagestore store [list [dict create timestamp $ts chat_jid $chat \
+            from_jid $chat from_resource "" body "the words" server_id "" own_id "" origin_id o-$ts raw_xml "" \
+            server_status "" encryption $enc spoiler $spoiler spoiler_hint "the hint" \
+            attachments {{url https://up.example.com/a.jpg mime image/jpeg}}]]
+        notify_catchup_done $chat
+    } finally {
+        mock_rename ::tacky_client emit {}
+        mock_rename ::tacky_client emit.said emit
+    }
+    return $::notify_said
+}
+
+test notify-a-secret-chats-line-is-told-in-no-words-whoever-tells-it \
+    {a line of a secret chat is "Secret message" with no file, and no spoiler's hint, told live, as a correction's news and by the sweep after a catch-up; a contact's spoiler is its hint in all three} \
+    -constraints mtprotoBuilt {*}$notify_common -body {
+        set out {}
+        foreach {chat enc spoiler} {
+            bob@example.com/phone otr 0        tg+e2e-7@gw.example.com mtproto 0
+            bob@example.com/tablet otr 1       alice@example.com "" 1
+        } { lappend out [lsort -unique [notify_said_of $chat $enc $spoiler]] [llength $::notify_said] }
+        set out
+    } -result {{{{Secret message} 0 {}}} 3 {{{Secret message} 0 {}}} 3 {{{Secret message} 0 {}}} 3 {{{the hint} 1 {}}} 3}
+

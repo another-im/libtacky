@@ -88,7 +88,8 @@
 #                       -silent B (1: the message asked to be quiet, hints-0.md)
 #                       -quiet B (1: the chat is quiet and this is no mention)
 #                       -spoiler B (1: a XEP-0382 spoiler; -body is its hint,
-#                       else `Spoiler`, never its words)
+#                       else `Spoiler`, never its words; 0 of a secret
+#                       chat's line, whose -body is `Secret message`)
 #                       -edited B (1, since 1.4.0: no new message, one read
 #                       already that a correction made unread again, or
 #                       one unread that a correction names us in now;
@@ -765,6 +766,16 @@ tacky::type tacky_notify {
     # What a notification says of a line of a secret chat.
     typevariable SecretPreview "Secret message"
 
+    # {BODY SPOILER} of a notice about a line of WORDS: the one place that
+    # says what of a line may be told. Of a secret chat nothing its people
+    # wrote, a spoiler's hint included; of a XEP-0382 spoiler its hint, else
+    # `Spoiler`.
+    proc NoticeWords {secret spoiler hint words} {
+        if {$secret} { return [list $SecretPreview 0] }
+        if {$spoiler} { return [list [SpoilerPreview $hint] 1] }
+        list $words 0
+    }
+
     # Whether the chat is a secret one, of which a notification tells no word
     # and no file. The message module says it, by the chat's rows too where
     # the module that wrote them is off; with no answer it is one.
@@ -778,19 +789,9 @@ tacky::type tacky_notify {
         set ts [dict get $msg timestamp]
         set mention [$self Store mentionAt $chatJid $ts]
         if {![$self ShouldNotify $chatJid $mention]} { return "" }
-        # A secret chat's text never reaches a notification (IsSecret). Not
-        # expr's ?:, which answers a body that reads as a number as that
-        # number: 0x10 as 16, 007 as 7, NaN as an error.
         set secret [$self IsSecret $chatJid]
-        set body [if {$secret} {
-            string cat $SecretPreview
-        } else {
-            ContentPreview $msg
-        }]
-        # A XEP-0382 spoiler's words stay hidden: its hint, else `Spoiler`.
-        set spoiler [expr {[string is true -strict [dict getdef $msg spoiler 0]]
-            && [dict getdef $msg spoiler 0] ? 1 : 0}]
-        if {$spoiler} { set body [SpoilerPreview [dict getdef $msg spoiler_hint ""]] }
+        lassign [NoticeWords $secret [string is true -strict [dict getdef $msg spoiler 0]] \
+            [dict getdef $msg spoiler_hint ""] [ContentPreview $msg]] body spoiler
         # A silent message (docs/protocol/hints-0.md) alerts quietly: the
         # host posts it with no sound, vibration or banner.
         set silent [expr {[string is true -strict [dict getdef $msg silent 0]]
@@ -1304,14 +1305,8 @@ tacky::type tacky_notify {
                 id [dict getdef $msg origin_id ""] server_id [dict getdef $msg server_id ""]]
         }
         set secret [$self IsSecret $jid]
-        set body [if {$secret} {
-            string cat $SecretPreview
-        } else {
-            ContentPreview $msg
-        }]
-        set spoiler [expr {[string is true -strict [dict getdef $msg spoiler 0]]
-            && [dict getdef $msg spoiler 0] ? 1 : 0}]
-        if {$spoiler} { set body [SpoilerPreview [dict getdef $msg spoiler_hint ""]] }
+        lassign [NoticeWords $secret [string is true -strict [dict getdef $msg spoiler 0]] \
+            [dict getdef $msg spoiler_hint ""] [ContentPreview $msg]] body spoiler
         set nick [$self SenderName $jid [dict get $msg from_jid]]
         if {[styling::is_me $body]} { set body [styling::me_text $body $nick] }
         $client emit notify <Notify> -jid $jid -timestamp $opts(-timestamp) \
@@ -1423,6 +1418,7 @@ tacky::type tacky_notify {
         # mention us and once for the rest: {whether it tells, whether quiet}.
         set policy {}
         set alerts {}
+        set secret [$self IsSecret $opts(-jid)]
         foreach row [$self Store unreadTail $opts(-jid) [$self Floor] $SweepMax] {
             lassign $row ts mention fromJid body attachments silent originId serverId \
                 spoiler spoilerHint spans keyChanged
@@ -1438,14 +1434,16 @@ tacky::type tacky_notify {
             # us in it, or a later message told): told as the edit it is.
             set edited [expr {$mention && [dict exists $EditLeft $key]
                 && $ts <= [dict getdef $LastAlerted $opts(-jid) 0]}]
-            set preview [if {$spoiler eq "1"} {SpoilerPreview $spoilerHint} else {RowPreview $body $attachments $spans}]
+            set file [if {!$secret && $spoiler ne "1"} {notice_file $attachments}]
+            lassign [NoticeWords $secret [expr {$spoiler eq "1"}] $spoilerHint \
+                [RowPreview $body $attachments $spans]] preview spoiler
             # The ids, as a live alert's (OnNew): a host that showed the
             # push for the message tells of it once.
             set alert [dict create jid $opts(-jid) ts $ts mention $mention \
-                from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
+                from $fromJid body $preview spoiler $spoiler \
                 silent [expr {!$edited && $silent eq "1"}] \
                 quiet [expr {$edited || $quiet}] edited $edited \
-                file [if {$spoiler ne "1" && ![$client message SecretChat $opts(-jid)]} {notice_file $attachments}] \
+                file $file \
                 id $originId server_id $serverId key_changed $keyChanged]
             if {!$edited && [$self ToldBefore $alert]} continue
             lappend alerts $alert
