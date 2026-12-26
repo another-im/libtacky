@@ -342,7 +342,7 @@ tacky::type tacky_matrix_verification {
             dict set user verified 1
             lappend ops [$olmrows PutOp user/$mxid $user]
             foreach {d rec} [$olmusers DevicesOf $mxid] {
-                if {[dict get $rec signed_by_ssk] && [dict get $rec trust] ne "blocked"} {
+                if {[dict get $rec signed_by_ssk] && [dict get $rec trust] ne "blocked" && ![TakenBack $rec]} {
                     if {[dict get $rec trust] ne "verified" && $d ni $told} { lappend told $d }
                     dict set rec trust verified
                     dict set rec verified_by master

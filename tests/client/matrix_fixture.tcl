@@ -467,6 +467,12 @@ proc ::mxg::tookItem {item} {
 
 # A client's device id.
 proc ::mxg::devOf {cl} { $cl matrix OwnDevice }
+# The Ed25519 key of our device DEV, as that device itself has it.
+proc ::mxg::edOf {dev} {
+    foreach cl {c e} {
+        if {[devOf $cl] eq $dev} { return [dict get [$cl matrix Get device/$::mxg::ME/$dev] ed25519] }
+    }
+}
 
 # The sync store's entries under PREFIX of tier TIER on client FROM taken
 # by client TO as from the node (merged, its watchers told remote): what TO

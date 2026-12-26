@@ -137,7 +137,7 @@ test matrix-backup-a-restored-session-vouches-for-no-device \
         e matrix Query [list $::mxg::ME] {apply {ok {}}}
         ::mxg::pump
         set cdev [::mxg::devOf c]
-        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified -compared_key [::mxg::edOf $cdev]
         set ::mxg::Events {}
         e matrix OnKeyRequest $::mxg::ME $cdev [::mxg::M jobj action [::mxg::M jstr request] \
             requesting_device_id [::mxg::M jstr $cdev] request_id [::mxg::M jstr r1] \
@@ -183,8 +183,8 @@ test matrix-backup-a-restore-leaves-the-key-request-open \
         c matrix Query [list $::mxg::ME] {apply {ok {}}}
         e matrix Query [list $::mxg::ME $::mxg::BOB] {apply {ok {}}}
         ::mxg::pump
-        c matrix trust -mxid $::mxg::ME -device $edev -trust verified
-        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        c matrix trust -mxid $::mxg::ME -device $edev -trust verified -compared_key [::mxg::edOf $edev]
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified -compared_key [::mxg::edOf $cdev]
         lappend ::mxg::Deaf c
         set ::mxg::Events {}
         e matrix request_keys -jid $::mxg::BOBJID
@@ -242,8 +242,8 @@ test matrix-backup-a-restore-never-replaces-a-verified-devices-forward \
         c matrix Query [list $::mxg::ME] {apply {ok {}}}
         e matrix Query [list $::mxg::ME $::mxg::BOB] {apply {ok {}}}
         ::mxg::pump
-        c matrix trust -mxid $::mxg::ME -device $edev -trust verified
-        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        c matrix trust -mxid $::mxg::ME -device $edev -trust verified -compared_key [::mxg::edOf $edev]
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified -compared_key [::mxg::edOf $cdev]
         e matrix request_keys -jid $::mxg::BOBJID
         ::mxg::pump
         set sid [lindex [dict keys [dict get $::mxg::BkKeys $::mxg::BkCur $room]] 0]

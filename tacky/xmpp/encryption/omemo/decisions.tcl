@@ -183,6 +183,21 @@ tacky::type tacky_omemo_decisions {
         expr {$kept ne "" && [dict get $kept fp] eq $fp && [dict get $kept state] eq "trusted"}
     }
 
+    # Whether the trust in our own device $dev rests on compared keys for
+    # certain: not where it may be a bare tap of before 1.4.0, which counts
+    # as trust still. Such a decision went to 1.3.10's list, whose last stamp
+    # (TrustSyncTs) every one taken since is past (RecordDecision); one with
+    # none on record in a store that had that list may be older yet.
+    method OwnCompared {dev} {
+        set jid [$omemo AccountJid]
+        set row [$omemo Row $jid $dev]
+        if {$row eq "" || [TrustLevel $row] ne "verified"} { return 0 }
+        set d [$self DecisionOf $jid $dev]
+        set last [$omemo TrustSyncTs]
+        if {$d eq "" || [dict get $d fp] ne [dict get $row key]} { return [expr {$last <= 0}] }
+        expr {[dict get $d ts] > $last}
+    }
+
     # Whether the decision kept about $jid's device $dev is a verification
     # of the key it holds now taken back, the key left trusted blind
     # (undecided marked blind).

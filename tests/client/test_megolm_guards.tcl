@@ -181,8 +181,8 @@ test guard-a-senders-key-is-not-replaced-by-a-lesser-one \
         lappend out [dict get $r sender_key] [dict size [dict get $r alts]]
     } -result [list 1 1 1 1 1 1 0 [string repeat A 43] 4]
 
-test guard-a-forwarded-key-comes-from-our-own-verified-device-alone \
-    {a forwarded key from a contact, from an own device not verified and from a blocked one files nothing; from an own verified one it does, its sender the device that owns both the keys it names} \
+test guard-a-forwarded-key-comes-from-our-own-compared-device-alone \
+    {a forwarded key from a contact, from an own device not verified, from a blocked one and from one only marked as trusted files nothing; from one whose codes were compared it does, its sender the device that owns both the keys it names} \
     {*}$::mgx::common -body {
         ::mgx::up
         set room !r:x.lit
@@ -193,18 +193,18 @@ test guard-a-forwarded-key-comes-from-our-own-verified-device-alone \
         set fwd [::mgx::M forwarded_room_key $room [::tacky::olm group id $g] [::tacky::olm inbound export $in 0] \
             [dict get $d curve25519] [dict get $d ed25519]]
         set out {}
-        foreach {who dev trust} [list [::mgx::mxid d] [::mgx::dev d] verified [::mgx::mxid e] [::mgx::dev e] unverified \
-                [::mgx::mxid e] [::mgx::dev e] blocked [::mgx::mxid e] [::mgx::dev e] verified] {
-            set rec [dict replace [c matrix Get device/$who/$dev] trust $trust]
+        foreach {who dev trust} [list [::mgx::mxid d] [::mgx::dev d] {verified sas} [::mgx::mxid e] [::mgx::dev e] unverified \
+                [::mgx::mxid e] [::mgx::dev e] blocked [::mgx::mxid e] [::mgx::dev e] {verified manual} [::mgx::mxid e] [::mgx::dev e] {verified sas}] {
+            set rec [dict replace [c matrix Get device/$who/$dev] trust [lindex $trust 0] verified_by [lindex $trust 1]]
             c matrix OnForwardedKey $who $dev $rec $fwd
             lappend out [c matrix KeyCount megolm_in]
         }
         set r [::mgx::sessionRow c $g $room]
         lappend out [expr {[dict get $r mxid] eq [::mgx::mxid d]}] [dict get $r forwarded]
-    } -result {0 0 0 1 1 1}
+    } -result {0 0 0 0 1 1 1}
 
-test guard-a-key-request-is-answered-to-an-own-verified-device-alone \
-    {a request names the device it comes from, or is not answered; a contact's and an own unverified device's are told m.unauthorised; one for a session not here, and our own, are not answered; an own verified device gets the key} \
+test guard-a-key-request-is-answered-to-an-own-compared-device-alone \
+    {a request names the device it comes from, or is not answered; a contact's, an own unverified device's and that of one only marked as trusted are told m.unauthorised; one for a session not here, and our own, are not answered; an own device whose codes were compared gets the key} \
     {*}$::mgx::common -body {
         ::mgx::both
         c message send -chat $::mgx::ROMEO -body "one"
@@ -215,25 +215,26 @@ test guard-a-key-request-is-answered-to-an-own-verified-device-alone \
             ::mgx::M room_key_request request r1 $dev $room [expr {$s eq "" ? $sid : $s}] K }}
         set out {}
         # (OTHER is a verified device of ours, whose name the request takes.)
-        c matrix Put device/[::mgx::mxid e]/OTHER [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified]
+        c matrix Put device/[::mgx::mxid e]/OTHER [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified verified_by sas]
         foreach {sender from c trust} [list \
                 [::mgx::mxid d] [::mgx::dev d] [apply $ask [::mgx::dev d]] unverified \
                 [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e]] unverified \
-                [::mgx::mxid e] [::mgx::dev e] [apply $ask OTHER] verified \
-                [::mgx::mxid c] [::mgx::dev c] [apply $ask [::mgx::dev c]] verified \
-                [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e] nosuch] verified \
-                [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e]] verified] {
+                [::mgx::mxid e] [::mgx::dev e] [apply $ask OTHER] {verified sas} \
+                [::mgx::mxid c] [::mgx::dev c] [apply $ask [::mgx::dev c]] {verified sas} \
+                [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e] nosuch] {verified sas} \
+                [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e]] {verified manual} \
+                [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e]] {verified sas}] {
             # (A refused one is kept for later, which is another case's.)
             foreach k [c matrix Keys asked/*] { c matrix Del $k }
             set dk device/$sender/$from
-            c matrix Put $dk [dict replace [c matrix Get $dk] trust $trust]
+            c matrix Put $dk [dict replace [c matrix Get $dk] trust [lindex $trust 0] verified_by [lindex $trust 1]]
             set ::mgx::Wire {}
             c matrix OnKeyRequest $sender $from $c
             ::mgx::pump
             lappend out [lmap t [::mgx::wrote c to-device $::mgx::NS] { xsearch $t to-device -get @type }]
         }
         set out
-    } -result {m.room_key.withheld m.room_key.withheld {} {} {} m.room.encrypted}
+    } -result {m.room_key.withheld m.room_key.withheld {} {} {} m.room_key.withheld m.room.encrypted}
 
 test guard-a-node-event-is-heard-of-a-user-we-know-alone \
     {the news of a node of romeo's, met here, is heard, and of our own; of an account never met on another server it is not, nor of what is no JID} \
@@ -602,7 +603,12 @@ proc ::mgx::settle {{n 12}} {
         pump
     }
 }
-proc ::mgx::trusts {a b {t verified}} { $a matrix trust -mxid [mxid $b] -device [dev $b] -trust $t; pump }
+# A trusts B's device (T): its codes compared, or `marked`, by hand alone.
+proc ::mgx::trusts {a b {t compared}} {
+    set more [if {$t eq "compared"} { list -compared_key [dict get [$b matrix Get device/[mxid $b]/[dev $b]] ed25519] }]
+    $a matrix trust -mxid [mxid $b] -device [dev $b] -trust [expr {$t in {compared marked} ? "verified" : $t}] {*}$more
+    pump
+}
 # Juliet's balcony device c and romeo write in Megolm; then her tomb device
 # e comes for the first time and reads the archive.
 proc ::mgx::newDevice {} {
@@ -656,6 +662,58 @@ test guard-a-new-device-asks-when-the-old-one-is-verified-later \
         }
         set out
     } -result {{? ? ?} {{hers 1} {hers 2} {his 1}}}
+
+test guard-a-device-only-marked-as-trusted-gets-the-new-lines-and-none-of-before \
+    {both devices of hers mark each other as trusted with no codes compared: the new one reads the lines written from then on, is refused the older ones and asks nobody for them; once the codes are compared it gets those too, with nothing more asked by the user} \
+    {*}$::mgx::common -body {
+        set out {}
+        ::mgx::quick {
+            ::mgx::newDevice
+            ::mgx::trusts e c marked
+            ::mgx::trusts c e marked
+            ::mgx::settle
+            c message send -chat $::mgx::ROMEO -body "hers 3"
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO] [e.matrix.keysin KeyHolders]
+            # It asks all the same, as an older version would: kept.
+            regexp {^pending/([^/]*)/(.*)$} [lindex [e matrix Keys pending/*] 0] -> room sid
+            c matrix OnKeyRequest [::mgx::mxid e] [::mgx::dev e] [::mgx::M room_key_request request r9 [::mgx::dev e] $room $sid K]
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO] [c matrix KeyCount asked]
+            ::mgx::reconnect c
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO] [c matrix KeyCount asked]
+            ::mgx::trusts c e
+            ::mgx::trusts e c
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO] [c matrix KeyCount asked]
+        }
+        set out
+    } -result {{? ? ? {hers 3}} {} {? ? ? {hers 3}} 1 {? ? ? {hers 3}} 1 {{hers 1} {hers 2} {his 1} {hers 3}} 0}
+
+test guard-a-comparison-is-of-the-key-it-names-and-lasts-until-the-trust-is-taken-back \
+    {a compared key that is another than the device's changes nothing, and goes with no other word than verified; the device's own, spaced as a person reads it, is a comparison, which marking the device again does not undo; the trust taken back, or the device blocked, ends it: marked by hand after that it is not compared until the codes are compared anew} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e}
+        set m [::mgx::mxid e]
+        set dev [::mgx::dev e]
+        set key [dict get [e matrix Get device/$m/$dev] ed25519]
+        set see {{} { upvar 1 m m dev dev
+            foreach x [c matrix devices -mxid $m] {
+                if {[dict get $x device_id] eq $dev} { return [list [dict get $x trust] [dict get $x compared] [llength [c.matrix.keysin KeyHolders]]] }
+            }
+        }}
+        set out [list [::mgx::code [list c matrix trust -mxid $m -device $dev -trust verified -compared_key [string repeat A 43]]] \
+            [apply $see]]
+        lappend out [::mgx::code [list c matrix trust -mxid $m -device $dev -trust blocked -compared_key $key]] [apply $see]
+        foreach w [list [list verified -compared_key "[string range $key 0 3] [string range $key 4 end]"] verified \
+                unverified verified [list verified -compared_key $key] blocked verified] {
+            c matrix trust -mxid $m -device $dev -trust {*}$w
+            ::mgx::pump
+            lappend out [apply $see]
+        }
+        set out
+    } -result {{MATRIX KEY_MISMATCH} {unverified 0 0} {MATRIX ARG} {unverified 0 0} {verified 1 1} {verified 1 1} {unverified 0 0} {verified 0 0} {verified 1 1} {blocked 0 0} {verified 0 0}}
 
 test guard-a-kept-request-outlives-a-restart-and-is-answered-to-the-verified-alone \
     {the refused requests of her new device: none answered while it is unverified, nor over a reconnect; romeo's device, verified, asking for the same gets nothing and is not kept; verified, the new one gets its keys at the next connect} \
@@ -1349,7 +1407,7 @@ test guard-a-line-under-a-forward-of-an-unknown-device-is-marked-until-the-devic
         set g [::tacky::olm group new]
         set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
         c matrix OnForwardedKey [::mgx::mxid e] [::mgx::dev e] \
-            [dict create curve25519 X ed25519 Y trust verified] \
+            [dict create curve25519 X ed25519 Y trust verified verified_by sas] \
             [::mgx::M forwarded_room_key $room [::tacky::olm group id $g] [::tacky::olm inbound export $in 0] [string repeat C 43] $ed]
         lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed]
         set again [::tacky_matrix c.matrix2 -client c]
@@ -1431,7 +1489,7 @@ test guard-a-forward-that-names-a-device-we-know-replaces-one-that-names-none \
         set g [::tacky::olm group new]
         set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
         set d [c matrix Get device/[::mgx::mxid d]/[::mgx::dev d]]
-        set mine [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified]
+        set mine [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified verified_by sas]
         set out {}
         foreach ed [list [string repeat B 43] [dict get $d ed25519] [string repeat B 43]] {
             c matrix OnForwardedKey [::mgx::mxid e] [::mgx::dev e] $mine [::mgx::M forwarded_room_key $room \
@@ -1491,7 +1549,7 @@ test guard-the-lines-of-a-forward-that-named-nobodys-device-read-as-the-devices 
         regexp {^megolm_in/([^/]+)/(.+)$} $k -> room sid
         set rec [c matrix Get $k]
         set h [::tacky::olm inbound from_bytes [binary decode base64 [dict get $rec pickle]]]
-        set mine [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified]
+        set mine [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified verified_by sas]
         # Two lines that come with the session not here.
         [c store] commit [list [c matrix DelOp $k]]
         foreach b {one two} { d message send -chat $::mgx::JULIET -body $b; ::mgx::pump }

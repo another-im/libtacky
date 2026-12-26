@@ -650,6 +650,7 @@ tacky::type tacky_omemo {
     delegate method LowerTrustEntries to decisions
     delegate method PutDecision to decisions
     delegate method DecidedTrusted to decisions
+    delegate method OwnCompared to decisions
     delegate method DecidedTakeBack to decisions
     delegate method RecordDecision to decisions
     delegate method SyncDecision to decisions

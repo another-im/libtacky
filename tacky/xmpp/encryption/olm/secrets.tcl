@@ -307,7 +307,7 @@ tacky::type tacky_matrix_secrets {
                 dict set user verified 1
                 lappend ops [$olmrows PutOp user/$mxid $user]
                 foreach {d drec} [$olmusers DevicesOf $mxid] {
-                    if {[dict get $drec signed_by_ssk] && [dict get $drec trust] ne "blocked"} {
+                    if {[dict get $drec signed_by_ssk] && [dict get $drec trust] ne "blocked" && ![TakenBack $drec]} {
                         dict set drec trust verified
                         dict set drec verified_by master
                         lappend ops [$olmrows PutOp device/$mxid/$d $drec]

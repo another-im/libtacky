@@ -653,15 +653,17 @@ client writes for that type (`m.room.message` and its msgtypes,
   but the sign of [hints-0.md](hints-0.md) that somebody is named.
 - A Megolm index seen under another event id is a replay and dropped. An
   event whose key is not here is a placeholder row, opened in place when
-  the key comes; `m.room_key_request` goes to our own verified devices
-  only, and is answered only to one. The request of an own device not
-  verified is answered `m.room_key.withheld` and kept (a thousand in all, a
-  week long), and answered once the user has verified it, never before. A
-  device asks again when another of its account becomes verified to it, at
+  the key comes; `m.room_key_request` goes only to our own devices whose
+  codes were compared (§8.4; until 1.5-rc3 to every verified one), and is
+  answered only to one. The request of an own device not
+  compared is answered `m.room_key.withheld` and kept (a thousand in all, a
+  week long), and answered once its codes are compared, never before: one
+  the user only marked as trusted gets the new lines' keys and no older. A
+  device asks again when the codes of another of its account are compared, at
   its first start as a new version, and otherwise after ten minutes, twenty
   and so on, eight times, at most twenty requests a minute, for the newest
   messages first. An event from before the first index of the key
-  held goes on waiting: a verified own device's `m.forwarded_room_key` of an
+  held goes on waiting: a compared own device's `m.forwarded_room_key` of an
   earlier index is taken when its ratchet, advanced to the index held, is
   the one held, and changes nothing else of what is known of the session.
 - **Retraction.** Outside a gateway: an `m.room.redaction` event inside
@@ -711,7 +713,7 @@ gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
   current index**: it opens what is sent from then on and nothing sent
   before, whatever the room's archive hands it. There is no setting that
   shares earlier keys with another user. (A new device of *our own*
-  account asks our verified devices, §6.)
+  account asks those of ours whose codes were compared, §6.)
 - **Rotation.** A new outbound session is made when: a member is no
   longer a member (the affiliation change's notice, or a member list read
   again that lacks them); a device we shared it with is gone from its
@@ -816,6 +818,46 @@ A binding that names an OMEMO device the reader does not know, or whose
 signature fails, is ignored and logged; it never lowers a decision. It is
 outside the signed Matrix JSON, so a gateway serves `<keys/>` untouched,
 and a Matrix user is verified by SAS or cross-signing as Matrix has it.
+
+### 8.4 Codes compared, and the user's word alone (since 1.5.0)
+
+Trust given to another device of the reader's own account opens two doors:
+the keys of what is written from then on, and the keys of what was written
+before. The second opens only where codes were compared. That is a device
+verified
+
+- by a SAS (§8.1), or by the host's word that the user compared its Ed25519
+  key, which names the key (`matrix trust` with `compared_key`; one that is
+  not the device's changes nothing);
+- by the chain of the account's own signing key (§8.2): the seeds of that
+  key leave a device in the sync store's secret tier, sealed to the devices
+  the user verified alone;
+- by its bound OMEMO device (§8.3), where the trust in that one is known to
+  rest on a comparison (verify-0.md, a scanned code, a device link).
+
+Not a device the user marked (`matrix trust` with `verified` alone, stored as
+`manual`). It is trusted as before in everything else: it gets the room keys
+of new lines, and its calls are its own. Its `m.room_key_request` is answered
+`m.unauthorised` and kept (§6); it is asked for nothing, and what it forwards
+is refused. A comparison made later, by any of the ways above, opens the door
+and what was kept is answered.
+
+Taking the trust back (`unverified`, or `blocked`) closes it: the signing
+key's signature gives the device no trust any more, and a mark by hand after
+that stays a mark, until the codes are compared anew. What the device was
+given stays with it.
+
+Rows written before 1.5.0: a SAS and the chain were stored as such and count;
+`manual` counts as a mark, though the user may have compared the key before
+he tapped, which nobody can tell. A device verified through its OMEMO device
+counts once the binding is judged again (the next session), unless the OMEMO
+trust may be a tap of before 1.4.0: its decision is no newer than the last
+list of 1.3.10 this device took or wrote (`omemo.trust_sync_ts`), or none is
+on record in a store that had such a list. The user compares the codes of
+such a device once more. What this cannot see: a tap of before 1.4.0 made on
+another device and learnt by a store that never ran 1.3; and a device that,
+trusted by such a tap, was given the seeds and signed itself (it holds the
+key backup's key by the same way).
 
 ## 9. Voice: a MUX voice channel as a MatrixRTC session
 

@@ -6,6 +6,8 @@ Changes since 1.5-rc3.
 
 For the host application
 - omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
+- matrix: a device of the user's own gets the keys of older messages only once its codes were compared, no longer because it was marked as trusted: `devices` says so in `compared`. Offer the comparison for one with `trust` `verified` and `compared` false; one marked before this version, or trusted before 1.4.0, has to be compared once
+- matrix: `trust` takes `compared_key`, the Ed25519 key the user compared: send it where your own window compares keys, never for a tap
 - calls: the `reason` of `<Failed>` for a refused offer names the error: `session-initiate rejected: bad-request`
 - calls: `<VideoPreviewEnded>` tells when our self-view ends while the call goes on; a host that captures by itself has to stop its camera
 - account: `oauth_begin` takes an optional `websocket_url` for an account not made yet, as `add` does: a domain without host-meta no longer waits 15 s
@@ -13,6 +15,7 @@ For the host application
 
 Security
 - calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)
+- matrix: keys of messages from before a device was linked go to a device of the user's own, and are asked of one, only where codes were compared; trust taken back ends that until a new comparison, cross-signed or not
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - log: the `data` of a failed call is left out of a trace, as its `body` is
 - omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too

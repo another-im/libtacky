@@ -921,6 +921,20 @@ tacky::type tacky_matrix {
     # Whether JID is of DOMAIN.
     proc IsAt {jid domain} { expr {$jid ne "" && ![catch {jid norm [jid domain $jid]} d] && $d eq $domain} }
 
+    # Whether the trust of the device/ row D rests on compared codes: ours or
+    # his, a chain to a master key that was, or the bound OMEMO device's
+    # comparison. Not `manual`, the user's word alone; nor `omemo`, whose
+    # device may have been trusted by a tap of before 1.4.0 (BindingOf).
+    proc Compared {d} {
+        expr {[dict getdef $d trust ""] eq "verified"
+            && [dict getdef $d verified_by ""] in {sas master compared omemo_compared}}
+    }
+
+    # Whether the user took back the trust of our own device D (or blocked
+    # it), marked by hand since or not: our signing key's signature gives it
+    # none back, a new comparison does.
+    proc TakenBack {d} { expr {[dict getdef $d verified_by ""] in {user remarked}} }
+
     proc Members {r} {
         set out {}
         dict for {m st} [dict getdef $r members {}] {

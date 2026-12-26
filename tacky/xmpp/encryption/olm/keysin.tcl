@@ -2,8 +2,8 @@ if 0 {
     tacky_matrix_keysin - the keys of others' lines: how they come, which one
     stands, and what waits for one (megolm-0 7): the part `keysin`.
 
-    A room key comes from its sender inside Olm, from a verified device of our
-    own as a forward, or from the key backup, in this order of trust. One
+    A room key comes from its sender inside Olm, from a device of our own whose
+    codes were compared as a forward, or from the key backup, in this order of trust. One
     ladder says which stands (KeyOver): a session belongs to the device whose
     key it named first, and what came from that device gives way to nothing
     but the same session from an earlier index. Another device's copy under
@@ -11,9 +11,11 @@ if 0 {
 
     A line with no key yet waits under its session (AddPending), and is opened
     in its place when the key comes (Opened). The key is asked of our own
-    verified devices, and again, each time later (AskDue). What our own
-    devices ask of us before they are verified is kept and answered then
-    (KeepAsked, AnswerAsked).
+    devices whose codes were compared (matrix.tcl Compared), and again, each
+    time later (AskDue). What our own devices ask of us before that is kept
+    and answered then (KeepAsked, AnswerAsked). A device the user only marked
+    as trusted gets the new lines' keys as any verified one does, and none of
+    the older.
 
     The face:
       start, stop            the stream came, went
@@ -21,15 +23,15 @@ if 0 {
       WaitFor, AddPending    a line that waits; Opened ROOM SESSION, its key is here
       MaybeRequest ROOM SESSION ?FORCE?, AskDue   the key asked for, where it may be
       KeyHolders             our devices that may be asked
-      AnswerAsked DEV        what a device of ours asked, now that it is verified
+      AnswerAsked DEV        what a device of ours asked, now that its codes are compared
       RefileSoon             the lines an older version left waiting for nothing
       SessionNames           every session here as ROOM/SESSION, sorted
       SessionOf ROOM/SESSION its record (megolm_in/), "" for none
       KnownRooms             the rooms with a row, or a line that waits, sorted
 
     What it holds to: a key is the session it names; a forward counts from an
-    own verified device alone, a backup's copy vouches for nobody and replaces
-    nothing vouched; a request is answered to an own verified device alone; a
+    own compared device alone, a backup's copy vouches for nobody and replaces
+    nothing vouched; a request is answered to an own compared device alone; a
     withheld counts from the session's sender, or from who wrote the line.
 
     In the store: megolm_in/, pending/, asked/, refiled, and of `account`
@@ -351,8 +353,8 @@ tacky::type tacky_matrix_keysin {
     }
 
     method OnForwardedKey {sender dev d c} {
-        # Only from an own device the user trusts (rule 4).
-        if {$sender ne [$olmrows OwnMxid] || [dict get $d trust] ne "verified"} {
+        # Only from an own device whose codes were compared (rule 4).
+        if {$sender ne [$olmrows OwnMxid] || ![Compared $d]} {
             jlog inform "matrix: a forwarded room key from $sender $dev refused"
             return
         }
@@ -360,8 +362,9 @@ tacky::type tacky_matrix_keysin {
     }
 
     # An m.room_key_request: answered with the key, exported at its first
-    # index, only to an own verified device; any other gets withheld. That of
-    # an own device not verified (yet) is kept for when it is (KeepAsked).
+    # index, only to an own device whose codes were compared; any other gets
+    # withheld. That of an own device not compared (yet), marked as trusted or
+    # not, is kept for when it is (KeepAsked); a blocked one's is not.
     method OnKeyRequest {sender dev c} {
         set rdev [::tacky::xmpp::matrix::jval $c requesting_device_id]
         if {$dev ne "" && $rdev ne $dev} return
@@ -376,12 +379,13 @@ tacky::type tacky_matrix_keysin {
         if {$sender eq [$olmrows OwnMxid] && $rdev eq [$olmrows OwnDevice]} return
         set d [$olmrows Get device/$sender/$rdev]
         if {![$olmrows Has $k]} return
-        if {$sender eq [$olmrows OwnMxid] && [dict getdef $d trust unverified] eq "unverified"} {
+        if {$sender eq [$olmrows OwnMxid] && [dict getdef $d trust unverified] ne "blocked"
+                && ![Compared $d]} {
             $self KeepAsked $rdev $room $sid [::tacky::xmpp::matrix::jval $c request_id]
         }
         if {$d eq ""} return
         set rec [$olmrows Get $k]
-        if {$sender ne [$olmrows OwnMxid] || [dict get $d trust] ne "verified"} {
+        if {$sender ne [$olmrows OwnMxid] || ![Compared $d]} {
             $todevices ToDevice m.room_key.withheld [list [list $sender $rdev \
                 [::tacky::xmpp::matrix::withheld $room $sid [dict get $rec sender_key] m.unauthorised]]]
             return
@@ -402,8 +406,8 @@ tacky::type tacky_matrix_keysin {
         $olmsessions SendOlm [list $sender $rdev] m.forwarded_room_key $fwd ""
     }
 
-    # The request of our own device DEV, not verified, for a session held
-    # here: answered when DEV is verified (OwnVerified), never before. At most
+    # The request of our own device DEV, not compared, for a session held
+    # here: answered when it is (OwnVerified), never before. At most
     # ASKED_MAX are kept, ASKED_DEV of one device, ASKED_KEEP_MS long, the
     # oldest let go first, a tenth more than are over at a time.
     method KeepAsked {dev room sid rid} {
@@ -442,7 +446,7 @@ tacky::type tacky_matrix_keysin {
         }
     }
 
-    # Our device DEV has become verified, at SINCE: what it asked for is
+    # The codes of our device DEV are compared, since SINCE: what it asked for is
     # answered, and what waits here for a key and was not asked for since is
     # asked for anew, of it too.
     method OwnVerified {dev since} {
@@ -454,7 +458,7 @@ tacky::type tacky_matrix_keysin {
     # What waits for a key and was asked for before SINCE is due at once, as
     # if never asked for. With no SINCE (a session's start): when the library
     # is another version than the one that asked, or a device of ours is
-    # verified now that was not asked, the account's row says which; a
+    # compared now that was not asked, the account's row says which; a
     # person opens a new version, or verifies a device, and looks just then.
     method AskAnew {{since ""}} {
         set now [list [::tacky_disco::SoftwareVersion] [lsort [$self KeyHolders]]]
@@ -481,7 +485,7 @@ tacky::type tacky_matrix_keysin {
     method AnswerAsked {dev} {
         if {!$Live || [dict exists $Answering $dev]} return
         set d [$olmrows Get device/[$olmrows OwnMxid]/$dev]
-        if {[dict getdef $d trust ""] ne "verified"} return
+        if {![Compared $d]} return
         set n [expr {[llength [$olmrows Keys olm/[dict get $d curve25519]/*]]
             ? $::tacky::xmpp::client::matrix::ANSWER_BATCH : 1}]
         set ks [lrange [$olmrows Keys asked/$dev/*] 0 $n-1]
@@ -613,7 +617,7 @@ tacky::type tacky_matrix_keysin {
         $self MaybeRequest $room $sid
     }
 
-    # An m.room_key_request to our own verified devices, at most once per
+    # An m.room_key_request to our own compared devices, at most once per
     # KEYREQ_MS a session (FORCE 1: now); one that may not go yet goes with
     # AskDue.
     method MaybeRequest {room sid {force 0}} {
@@ -643,7 +647,7 @@ tacky::type tacky_matrix_keysin {
     method KeyHolders {} {
         set out {}
         foreach {dev d} [$olmusers DevicesOf [$olmrows OwnMxid]] {
-            if {$dev eq [$olmrows OwnDevice] || [dict get $d trust] ne "verified"} continue
+            if {$dev eq [$olmrows OwnDevice] || ![Compared $d]} continue
             lappend out $dev
         }
         return $out

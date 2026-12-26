@@ -37,7 +37,7 @@ if 0 {
     An end whose own commit fails lets its ops go: kept, a ratchet by then old
     would ride into a later commit, over a newer row.
 
-    Whoever stores a device of ours as verified need tell nobody: PutOp sees it
+    Whoever stores a device of ours as compared need tell nobody: PutOp sees it
     (NoteVerified), and keysin.tcl hears of it (OwnVerified).
 
     The rows (module_state, module `matrix`, text dicts but where said), each
@@ -88,8 +88,8 @@ if 0 {
       pending/<room>/<sid>  the lines waiting for that session's key {events
                             requested_at tries request_id sender_key withheld},
                             events {{chat event} ...} (keysin)
-      asked/<dev>/<room>/<sid>  {at id}: a device of our own that is not
-                            verified asked for that session's key (keysin)
+      asked/<dev>/<room>/<sid>  {at id}: a device of our own whose codes were
+                            not compared asked for that session's key (keysin)
       refiled               1 once the lines an older version left waiting for
                             nothing were filed as pending, or when they are to
                             be looked for again, ms (keysin)
@@ -242,11 +242,11 @@ tacky::type tacky_matrix_rows {
     }
     method trustSerial {} { return $TrustSerial }
 
-    # A device/ row KEY about to be VALUE: another device of ours that
-    # becomes verified, by whatever road, is told (OwnVerified) once the
-    # row stands.
+    # A device/ row KEY about to be VALUE: another device of ours whose codes
+    # were compared, by whatever road (Compared), is told (OwnVerified) once
+    # the row stands.
     method NoteVerified {key value} {
-        if {[dict getdef $value trust ""] ne "verified" || [dict getdef [$self Get $key] trust ""] eq "verified"} return
+        if {![Compared $value] || [Compared [$self Get $key]]} return
         set me [$self A mxid]
         if {$me eq "" || ![string equal -length [string length device/$me/] device/$me/ $key]} return
         set dev [string range $key [string length device/$me/] end]
@@ -408,3 +408,4 @@ tacky::type tacky_matrix_rows {
         $self Put account $a
     }
 }
+namespace eval ::tacky_matrix_rows { namespace path [list ::tacky_matrix {*}[namespace path]] }

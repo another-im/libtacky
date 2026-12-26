@@ -1230,6 +1230,75 @@ test megolm-a-tap-on-an-own-device-does-not-trust-its-omemo-device \
         lappend out {*}[::mgx::ownOmemo]
     } -result {1 verified undecided 0 0 undecided 0 0}
 
+# c's view of e's Megolm device: {trust compared}, and whether it is asked for
+# the keys of older lines.
+proc ::mgx::ownSeen {} {
+    foreach x [c matrix devices -mxid [mxid c]] {
+        if {[dict get $x device_id] eq [dev e]} {
+            return [list [dict get $x trust] [dict get $x compared] [llength [c.matrix.keysin KeyHolders]]]
+        }
+    }
+}
+
+test megolm-a-comparison-in-omemo-makes-a-device-marked-by-hand-a-compared-one \
+    {juliet marks her other device as trusted: it is asked for no older keys; she compares the codes in the verify window (OMEMO's comparison): it is one whose codes were compared, and is asked; she takes the OMEMO trust back: neither} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        c matrix trust -mxid [::mgx::mxid e] -device [::mgx::dev e] -trust verified
+        ::mgx::pump
+        set out [list [::mgx::ownSeen]]
+        foreach t {trusted undecided} {
+            c omemo SetTrust -jid $::mgx::JULIET -device [e omemo VoiceDevice] -state $t
+            ::mgx::pump
+            lappend out [::mgx::ownSeen]
+        }
+        set out
+    } -result {{verified 0 0} {verified 1 1} {unverified 0 0}}
+
+test megolm-a-key-the-user-compared-trusts-the-omemo-device-bound-to-it \
+    {the host says that juliet compared the Ed25519 key of her other device: the bound OMEMO device is trusted with it, as after a SAS} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        c matrix trust -mxid [::mgx::mxid e] -device [::mgx::dev e] -trust verified \
+            -compared_key [dict get [e matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] ed25519]
+        ::mgx::pump
+        list [::mgx::ownSeen] {*}[::mgx::ownOmemo]
+    } -result {{verified 1 1} trusted 1 1}
+
+test megolm-an-omemo-trust-from-before-1.4.0-is-not-taken-for-a-comparison \
+    {a store of 1.3.10: juliet's other device was trusted in OMEMO while a tap could do that, and its Megolm device with it. It stays trusted, for new lines; it is asked for no older keys and the row of the store is not read as a comparison; its codes compared now, it is} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        set odev [e omemo VoiceDevice]
+        c omemo SetTrust -jid $::mgx::JULIET -device $odev -state trusted
+        ::mgx::pump
+        # As that store has it: the last list of 1.3.10 holds the decision.
+        c setting set -key omemo.trust_sync_ts -value [dict get [c omemo DecisionOf $::mgx::JULIET $odev] ts]
+        set k device/[::mgx::mxid e]/[::mgx::dev e]
+        c matrix Put $k [dict replace [c matrix Get $k] trust verified verified_by omemo]
+        set out [list [llength [c.matrix.keysin KeyHolders]]]
+        ::mgx::reconnect c
+        ::mgx::pump
+        lappend out [::mgx::ownSeen] {*}[::mgx::ownOmemo]
+        c omemo SetTrust -jid $::mgx::JULIET -device $odev -state trusted
+        ::mgx::pump
+        lappend out [::mgx::ownSeen]
+    } -result {0 {verified 0 0} trusted 1 1 {verified 1 1}}
+
+test megolm-an-omemo-comparison-of-an-older-store-counts-at-the-next-start \
+    {a store of 1.4: the Megolm device is verified by its OMEMO device, whose codes were compared; the row says no more than that, and counts once the binding is judged at the next session} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        c omemo SetTrust -jid $::mgx::JULIET -device [e omemo VoiceDevice] -state trusted
+        ::mgx::pump
+        set k device/[::mgx::mxid e]/[::mgx::dev e]
+        c matrix Put $k [dict replace [c matrix Get $k] verified_by omemo]
+        set out [llength [c.matrix.keysin KeyHolders]]
+        ::mgx::reconnect c
+        ::mgx::pump
+        lappend out [llength [c.matrix.keysin KeyHolders]]
+    } -result {0 1}
+
 test megolm-a-trust-word-omemo-does-not-take-is-logged \
     {omemo throws at a block of the device: the block stands here, and the log says that the OMEMO device did not follow} \
     {*}$::mgx::common -body {

@@ -392,8 +392,10 @@ tacky::type tacky_matrix_users {
                 # until verified (PlanSession), and the user is asked.
                 $client emit matrix <NewDevice> -mxid $mxid -device $dev
             }
-            # A device that chains to a verified master key is verified.
-            if {[dict get $d trust] ne "blocked" && $ssk && [dict getdef $user verified 0]} {
+            # A device that chains to a verified master key is verified. Not
+            # one of ours the user took the trust back from (TakenBack).
+            if {[dict get $d trust] ne "blocked" && $ssk && [dict getdef $user verified 0]
+                    && ![TakenBack $d]} {
                 dict set d trust verified
                 dict set d verified_by master
             } elseif {[dict get $d verified_by] eq "master"} {

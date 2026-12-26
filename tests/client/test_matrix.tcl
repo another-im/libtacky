@@ -218,8 +218,8 @@ test matrix-a-missing-key-is-asked-of-our-own-verified-device \
         ::mxg::pump
         set out [list [dict get [lindex [::mxg::rows e $::mxg::BOBJID] 0] unreadable] \
             [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] body]]
-        c matrix trust -mxid $::mxg::ME -device $edev -trust verified
-        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        c matrix trust -mxid $::mxg::ME -device $edev -trust verified -compared_key [::mxg::edOf $edev]
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified -compared_key [::mxg::edOf $cdev]
         e matrix request_keys -jid $::mxg::BOBJID
         ::mxg::pump
         set types [lmap x $::mxg::Events { if {[lindex $x 0] ne "todevice"} continue; lindex $x 3 }]
@@ -237,7 +237,7 @@ test matrix-a-key-request-from-an-unverified-own-device-is-withheld \
         ::mxg::pump
         ::mxg::peer::say BOBPHONEAA $room "still for c" {} 0
         ::mxg::pump
-        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified
+        e matrix trust -mxid $::mxg::ME -device $cdev -trust verified -compared_key [::mxg::edOf $cdev]
         e matrix request_keys -jid $::mxg::BOBJID
         ::mxg::pump
         set row [lindex [::mxg::rows e $::mxg::BOBJID] 0]
@@ -687,6 +687,34 @@ test matrix-cross-signing-is-made-once-and-signs-every-own-device \
         set d [lindex [lmap x [c matrix devices -mxid $::mxg::ME] { if {[dict get $x device_id] ne $edev} continue; set x }] 0]
         lappend out [dict get $d signed_by_ssk] [dict get $d trust]
     } -result {1 1 {} 0 1 1 1 1 verified}
+
+test matrix-a-chain-of-our-signing-key-counts-as-compared-until-the-trust-is-taken-back \
+    {our second device, signed by our own signing key, is asked for older messages' keys without a comparison of its own; the user takes its trust back: the next reading of our devices does not bring it back, nor does it make a device marked by hand after that a compared one; the codes compared do} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ::mxg::Deaf [lsearch -all -inline -not -exact $::mxg::Deaf e]
+        e conn fire_ready 0
+        ::mxg::pump
+        ::mxg::syncTo c e secret matrix-secrets
+        ::mxg::pump
+        set edev [::mxg::devOf e]
+        set see {
+            c matrix QueryOwn
+            ::mxg::pump
+            foreach x [c matrix devices -mxid $::mxg::ME] {
+                if {[dict get $x device_id] eq $edev} {
+                    lappend out [list [dict get $x signed_by_ssk] [dict get $x trust] [dict get $x compared] [llength [c.matrix.keysin KeyHolders]]]
+                }
+            }
+        }
+        set out {}
+        eval $see
+        foreach more [list unverified verified [list verified -compared_key [::mxg::edOf $edev]]] {
+            c matrix trust -mxid $::mxg::ME -device $edev -trust {*}$more
+            eval $see
+        }
+        set out
+    } -result {{1 verified 1 1} {1 unverified 0 0} {1 verified 0 0} {1 verified 1 1}}
 
 test matrix-cross-signing-seeds-that-do-not-come-are-said-unavailable \
     {the account has a master key and the second device's secret tier gave it no seeds it can open: it waits (cross_signing `waiting`), makes none of its own, and when the wait runs out says `unavailable` (own_keys and <CrossSigning>); the seeds coming after all make it ready with the account's master key} \

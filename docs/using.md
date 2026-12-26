@@ -396,6 +396,13 @@ verified device puts its own copy back. If it does not, only the user can end
 it, so say so: "Verify this device or remove it", with `omemo trust_list` for
 which one.
 
+A Matrix device of the user's own that was only marked as trusted (`matrix
+trust` with `verified`) reads new messages. The messages from before it was
+linked come to it once codes were compared, on both devices: `matrix devices`
+says `compared`. Offer `verify start` or `matrix verify_user` for it rather
+than a tap. Where your own window shows both Ed25519 keys and the user says
+that they are the same, pass the key as `compared_key`.
+
 ## Messages told once
 
 `notify <Notify>` tells of each message once (since 1.5-rc3). It does not

@@ -758,7 +758,7 @@ test matrix-audit-b20-random-session-ids-are-bounded \
     {*}$::mxg::common -body {
         ::mxg::up
         set room [::mxg::dm]
-        c matrix trust -mxid $::mxg::ME -device [::mxg::devOf e] -trust verified
+        c matrix trust -mxid $::mxg::ME -device [::mxg::devOf e] -trust verified -compared_key [::mxg::edOf [::mxg::devOf e]]
         set ::mxg::Events {}
         set me [::mxg::peer::id BOBPHONEAA]
         for {set i 0} {$i < 100} {incr i} {

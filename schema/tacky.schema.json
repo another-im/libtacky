@@ -1320,6 +1320,7 @@
       "kind": "object",
       "fields": {
         "bound": {"type": "bool", "required": false, "doc": "Since 1.3.0-rc9 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision (since 1.4.0 a bare `matrix trust` tap on a device of the account's own does not trust its OMEMO device: megolm-0 section 8.3)."},
+        "compared": {"type": "bool", "required": false, "doc": "Since 1.5.0. For a device of the account's own: its trust rests on compared codes (an emoji or key verification, `matrix trust` with `compared_key`, the verify window for its OMEMO device, or cross-signing). Only then does it get the keys of messages from before it was linked, and is asked for ours. false with `trust` `verified`: the user only marked it, or it was trusted by a version that did not keep how; comparing its codes makes it true. Always false for another user's device."},
         "curve25519": {"type": "string", "required": true, "doc": "Its Curve25519 key, unpadded base64."},
         "device_id": {"type": "string", "required": true, "doc": "The Matrix device id."},
         "ed25519": {"type": "string", "required": true, "doc": "Its Ed25519 key, unpadded base64 (Message.sender_fp of its messages)."},
@@ -8213,10 +8214,11 @@
         },
         "trust": {
           "kind": "notify",
-          "doc": "Set a device's trust by hand: `verified` after comparing its Ed25519 key, `blocked` to withhold room keys from it (the sessions it had rotate), `unverified` to accept a changed key.",
+          "doc": "Set a device's trust: `verified` by the user's word alone, or, with `compared_key`, because the user compared its key; `blocked` to withhold room keys from it (the sessions it had rotate); `unverified` to accept a changed key or to take a trust back. Since 1.5.0 a device of the account's own that is `verified` with no `compared_key` gets the keys of new messages alone: the keys of older ones go to, and are asked of, a device whose codes were compared (MatrixDevice's `compared`), whether by this, by `matrix verify_user` or by `verify start`. A device already compared stays so when it is only marked again.",
           "since": "1.1.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "compared_key": {"type": "string", "required": false, "doc": "Since 1.5.0, with trust `verified` alone. The device's Ed25519 key as the user compared it with what the device itself shows (own_keys' `ed25519`), spaces ignored: the host says with it that a comparison took place, and of which key. When the device has another key by now nothing changes and no `<DeviceTrust>` comes (MATRIX KEY_MISMATCH). Never sent for a tap."},
             "device": {"type": "string", "required": true, "doc": "The device id."},
             "mxid": {"type": "string", "required": true, "doc": "A Matrix user id, @user:server."},
             "trust": {"type": "MatrixTrust", "required": true, "doc": "verified, unverified or blocked."}

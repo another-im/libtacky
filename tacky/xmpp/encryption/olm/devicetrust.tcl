@@ -2,8 +2,13 @@ if 0 {
     tacky_matrix_devicetrust - which device is trusted, and what is said of it
     (megolm-0 8): the part `devicetrust`.
 
-    A device/ row is `unverified`, `verified` (by a comparison `sas`, through the
-    chain `master`, by hand `manual`, by its OMEMO device `omemo`) or `blocked`.
+    A device/ row is `unverified`, `verified` (by a comparison `sas`, by one the
+    host made and named the key of `compared`, through the chain `master`, by
+    hand `manual`, for one of ours whose trust was taken back before `remarked`,
+    by its OMEMO device `omemo`, or `omemo_compared` where that is
+    a device of ours whose keys were compared for certain) or `blocked`. A
+    device of our own gets the keys of older lines only where codes were
+    compared (matrix.tcl Compared); by hand it is trusted for new ones.
     A user of whom nothing was verified is trusted as he comes; once anything
     of his was, only his verified devices are.
 
@@ -159,7 +164,8 @@ tacky::type tacky_matrix_devicetrust {
             ed25519 [dict get $d ed25519] curve25519 [dict get $d curve25519] \
             trust [dict get $d trust] signed_by_ssk [dict get $d signed_by_ssk] \
             first_seen [dict getdef $d first_seen 0] last_used [dict getdef $d last_used 0] \
-            omemo_device [dict get $b omemo_device] bound [dict get $b bound] gone 0
+            omemo_device [dict get $b omemo_device] bound [dict get $b bound] gone 0 \
+            compared [expr {$mxid eq [$olmrows OwnMxid] && ($dev eq [$olmrows OwnDevice] || [Compared $d])}]
     }
 
     method MemberView {mxid} {
@@ -242,18 +248,22 @@ tacky::type tacky_matrix_devicetrust {
         # crosses both ways; this one verified (a SAS, a chain) verifies
         # the OMEMO device; a tap (`manual`) does too for a contact's, never
         # for one of the account's own, which only a comparison trusts
-        # (OWN_VERIFY, since 1.4.0: MegolmVerified's COMPARED).
+        # (OWN_VERIFY, since 1.4.0: MegolmVerified's COMPARED). A comparison of
+        # our own device in OMEMO makes one trusted by hand a compared one.
         set trust [dict get $d trust]
+        set by [dict get $d verified_by]
+        set vouch [expr {$mxid eq [$olmrows OwnMxid] && [$client omemo OwnCompared $od] ? "omemo_compared" : "omemo"}]
         set otrust [dict getdef $v trust ""]
         if {$otrust in {untrusted compromised} && $trust ne "blocked"} {
             $self SetTrust $mxid $dev blocked omemo
-        } elseif {[dict getdef $v verified 0] && $trust eq "unverified"} {
-            $self SetTrust $mxid $dev verified omemo
-        } elseif {$trust eq "verified" && ![dict getdef $v verified 0] && [dict get $d verified_by] ne "omemo"} {
-            $self TellOmemo MegolmVerified $jid $od [expr {[dict get $d verified_by] in {sas master}}]
-        } elseif {$trust eq "blocked" && [dict get $d verified_by] eq "user"} {
+        } elseif {[dict getdef $v verified 0] && ($trust eq "unverified"
+                || ($vouch eq "omemo_compared" && $trust eq "verified" && ![Compared $d]))} {
+            $self SetTrust $mxid $dev verified $vouch
+        } elseif {$trust eq "verified" && ![dict getdef $v verified 0] && $by ni {omemo omemo_compared}} {
+            $self TellOmemo MegolmVerified $jid $od [Compared $d]
+        } elseif {$trust eq "blocked" && $by eq "user"} {
             $self TellOmemo MegolmBlocked $jid $od
-        } elseif {$trust eq "verified" && [dict get $d verified_by] eq "omemo" && ![dict getdef $v verified 0]} {
+        } elseif {$trust eq "verified" && ![dict getdef $v verified 0]} {
             $self SetTrust $mxid $dev unverified ""
         }
         dict create omemo_device $od bound 1
@@ -310,7 +320,12 @@ tacky::type tacky_matrix_devicetrust {
         return ""
     }
 
-    # A notify: no reply (the schema's kind notify).
+    # A notify: no reply (the schema's kind notify). `verified` alone is the
+    # user's word (`manual`); with -compared_key, the Ed25519 key the user
+    # compared, it is a comparison, for that key and no other. A device whose
+    # codes were compared stays so when it is only marked again; any other
+    # word ends it, and what has our signing key's signature does not give our
+    # own device its trust back (TakeUserKeys).
     method trust {args} {
         set mxid [dict get $args -mxid]
         set dev [dict get $args -device]
@@ -320,8 +335,24 @@ tacky::type tacky_matrix_devicetrust {
         }
         set d [$olmrows Get device/$mxid/$dev]
         if {$d eq ""} { return -code error -errorcode {MATRIX NO_DEVICE} "no device $dev of $mxid" }
+        set key [regsub -all {[\s=]} [dict getdef $args -compared_key ""] ""]
+        if {$key ne "" && $t ne "verified"} {
+            return -code error -errorcode {MATRIX ARG} "compared_key goes with trust verified alone"
+        }
+        if {$key ne "" && $key ne [dict get $d ed25519]} {
+            return -code error -errorcode {MATRIX KEY_MISMATCH} "$dev of $mxid has another key than the one compared"
+        }
+        set own [expr {$mxid eq [$olmrows OwnMxid]}]
+        set by [switch -- $t {
+            blocked { string cat user }
+            unverified { string cat [expr {$own ? "user" : ""}] }
+            default {
+                expr {$key ne "" ? "compared" : [Compared $d] ? [dict get $d verified_by]
+                    : $own && [TakenBack $d] ? "remarked" : "manual"}
+            }
+        }]
         dict set d trust $t
-        dict set d verified_by [expr {$t eq "verified" ? "manual" : ($t eq "blocked" ? "user" : "")}]
+        dict set d verified_by $by
         dict set d attention 0
         $olmrows Put device/$mxid/$dev $d
         # A device blocked no longer reads what follows: the sessions it had
@@ -350,7 +381,7 @@ tacky::type tacky_matrix_devicetrust {
                 ed25519 [dict getdef $g ed25519 ""] curve25519 [dict getdef $g curve25519 ""] \
                 trust [dict getdef $g trust unverified] signed_by_ssk 0 \
                 first_seen [dict getdef $g first_seen 0] last_used [dict getdef $g last_used 0] \
-                omemo_device 0 bound 0 gone 1]
+                omemo_device 0 bound 0 gone 1 compared 0]
         }
         return $out
     }

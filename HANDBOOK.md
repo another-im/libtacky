@@ -546,6 +546,13 @@ verified device puts its own copy back. If it does not, only the user can end
 it, so say so: "Verify this device or remove it", with `omemo trust_list` for
 which one.
 
+A Matrix device of the user's own that was only marked as trusted (`matrix
+trust` with `verified`) reads new messages. The messages from before it was
+linked come to it once codes were compared, on both devices: `matrix devices`
+says `compared`. Offer `verify start` or `matrix verify_user` for it rather
+than a tap. Where your own window shows both Ed25519 keys and the user says
+that they are the same, pass the key as `compared_key`.
+
 ## Messages told once
 
 `notify <Notify>` tells of each message once (since 1.5-rc3). It does not
@@ -4090,7 +4097,7 @@ Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS em
     matrix sas_mismatch {acc: jid, txn: string}                 -> string
     matrix set_encrypted {acc: jid, jid: jid}                   -> string
     matrix state {acc: jid, jid: jid}                           -> MatrixChatState
-    matrix trust {acc: jid, device: string, mxid: string, trust: MatrixTrust}
+    matrix trust {acc: jid, device: string, mxid: string, trust: MatrixTrust, compared_key?: string}
     matrix verify_user {acc: jid, mxid: string, device?: string} -> MatrixSas
 
     MatrixBackupStatus = {backed_up: int, enabled: bool, error: string, key_held: bool,
@@ -4098,8 +4105,8 @@ Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS em
     MatrixBackupState = "off" | "unavailable" | "waiting" | "ready" | "uploading" | "restoring"
     MatrixDevice = {curve25519: string, device_id: string, ed25519: string,
                     first_seen: timestamp_ms, last_used: timestamp_ms, mxid: string, name: string,
-                    signed_by_ssk: bool, trust: MatrixTrust, bound?: bool, gone?: bool,
-                    omemo_device?: int}
+                    signed_by_ssk: bool, trust: MatrixTrust, bound?: bool, compared?: bool,
+                    gone?: bool, omemo_device?: int}
     MatrixTrust = "verified" | "unverified" | "blocked"
     MatrixMember = {devices: [MatrixDevice], mxid: string, name: string, verified: bool,
                     jid?: string}
@@ -4131,14 +4138,14 @@ Since 1.2.0. Matrix end-to-end encryption (Olm and Megolm, cross-signing, SAS em
 - `sas_mismatch`: The user says the emoji differ: cancelled m.mismatched_sas.
 - `set_encrypted`: Turn on encryption in the chat (m.room.encryption); a new DM is created encrypted. Errorcode {MATRIX FORBIDDEN} when our power level is below the room's.
 - `state`: A Matrix chat's encryption.
-- `trust`: Set a device's trust by hand: `verified` after comparing its Ed25519 key, `blocked` to withhold room keys from it (the sessions it had rotate), `unverified` to accept a changed key.
+- `trust`: Set a device's trust: `verified` by the user's word alone, or, with `compared_key`, because the user compared its key; `blocked` to withhold room keys from it (the sessions it had rotate); `unverified` to accept a changed key or to take a trust back. Since 1.5.0 a device of the account's own that is `verified` with no `compared_key` gets the keys of new messages alone: the keys of older ones go to, and are asked of, a device whose codes were compared (MatrixDevice's `compared`), whether by this, by `matrix verify_user` or by `verify start`. A device already compared stays so when it is only marked again.
 - `verify_user`: Start an emoji verification: to-device to one device, or in-room in the DM when -device is absent. The rest is told as matrix \<Sas\>. Errorcode {MATRIX NO_CHAT} when -device is absent and there is no DM with them.
 
 `MatrixBackupStatus`: Since 1.3.0. The account's Matrix key backup on this device (`matrix backup_status`; matrix \<BackupChanged\> carries the same fields). `backed_up`: This device's Megolm sessions on the backup's current version. `enabled`: The backup is on for the account (the default while Matrix E2EE is on). `error`: The last failure in words, for the user; "" for none. `key_held`: This device holds the backup's private key (`backup_recovery_key` answers). `state`: Where it stands. `total`: The Megolm sessions this device holds. `version`: The backup's version on the gateway, "" for none known.
 
 `MatrixBackupState`: Since 1.3.0. Where the account's Matrix key backup stands on this device: `off` (turned off by `backup_disable` on a device of the account, or Matrix E2EE off), `unavailable` (the gateway has no key backup), `waiting` (not asked yet this session, the device not cross-signed yet, or a backup whose key this device does not hold: the sealed key from a verified device of the account, or `backup_restore -recovery_key`, opens it), `ready`, `uploading` (sessions being put up), `restoring` (sessions being fetched).
 
-`MatrixDevice`: One Matrix device (`matrix devices`). `bound`: Since 1.3.0-rc9 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision (since 1.4.0 a bare `matrix trust` tap on a device of the account's own does not trust its OMEMO device: megolm-0 section 8.3). `curve25519`: Its Curve25519 key, unpadded base64. `device_id`: The Matrix device id. `ed25519`: Its Ed25519 key, unpadded base64 (Message.sender_fp of its messages). `first_seen`: When this device first saw it. `gone`: Since 1.3.0-rc9 (megolm/0). The device is no longer in its user's node. `last_used`: When a message last came from or went to it, 0 for never. `mxid`: The owner. `name`: Its display name, "" for none. `omemo_device`: Since 1.3.0-rc9 (megolm/0). The OMEMO device id its item names, 0 for none. `signed_by_ssk`: Its keys carry its owner's self-signing signature (cross-signed). `trust`: How it is trusted.
+`MatrixDevice`: One Matrix device (`matrix devices`). `bound`: Since 1.3.0-rc9 (megolm/0). The device's item binds it to the OMEMO device `omemo_device` and both signatures verify: the two are one device, with one trust decision (since 1.4.0 a bare `matrix trust` tap on a device of the account's own does not trust its OMEMO device: megolm-0 section 8.3). `compared`: Since 1.5.0. For a device of the account's own: its trust rests on compared codes (an emoji or key verification, `matrix trust` with `compared_key`, the verify window for its OMEMO device, or cross-signing). Only then does it get the keys of messages from before it was linked, and is asked for ours. false with `trust` `verified`: the user only marked it, or it was trusted by a version that did not keep how; comparing its codes makes it true. Always false for another user's device. `curve25519`: Its Curve25519 key, unpadded base64. `device_id`: The Matrix device id. `ed25519`: Its Ed25519 key, unpadded base64 (Message.sender_fp of its messages). `first_seen`: When this device first saw it. `gone`: Since 1.3.0-rc9 (megolm/0). The device is no longer in its user's node. `last_used`: When a message last came from or went to it, 0 for never. `mxid`: The owner. `name`: Its display name, "" for none. `omemo_device`: Since 1.3.0-rc9 (megolm/0). The OMEMO device id its item names, 0 for none. `signed_by_ssk`: Its keys carry its owner's self-signing signature (cross-signed). `trust`: How it is trusted.
 
 `MatrixTrust`: How a Matrix device is trusted here: `verified` (by emoji, by hand, or through a verified master key), `unverified` (keys shared to it and its messages read: Element's grey shield) or `blocked` (withheld m.blacklisted; its messages marked untrusted_sender; also a device whose key changed under its id, until the user decides).
 

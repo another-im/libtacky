@@ -340,15 +340,20 @@ tacky::type tacky_omemo_trust {
         set new [dict remove [dict replace $row trust $newState] kept]
         if {$blind} { dict set new blind 1 } else { dict unset new blind }
         set moved [expr {[TrustLevel $new] ne [TrustLevel $row]}]
+        # Our own device compared now, whose trust may have been a tap until
+        # then: a new decision, and the host and the Matrix device bound to it
+        # hear of it as of one.
+        set again [expr {!$moved && [TrustLevel $new] eq "verified" && [jid bare $peerJid] eq $accountJid
+            && ![$omemo OwnCompared $peerDev]}]
         set wasVerified [expr {[TrustLevel $row] eq "verified"}]
-        $self TrustSet $peerJid $peerDev $row $new $newState $blind $moved $wasVerified
+        $self TrustSet $peerJid $peerDev $row $new $newState $blind [expr {$moved || $again}] $wasVerified $again
     }
 
     # What follows from the user's word on a device, $row its row before and
     # $new the one it has now: the ORDER, written here alone. The row and
     # its verified mark, the entry for our other devices, the trust message
     # on the wire, then the host.
-    method TrustSet {peerJid peerDev row new newState blind moved wasVerified} {
+    method TrustSet {peerJid peerDev row new newState blind moved wasVerified {again 0}} {
         set current [dict get $row trust]
         $omemo PutRow $peerJid $peerDev $new
         $self NoteVerified $peerJid $peerDev [expr {$blind ? "blind" : $newState}]
@@ -368,7 +373,7 @@ tacky::type tacky_omemo_trust {
         }
         # XEP-0450: and goes out as trust messages when auto trust is on.
         if {!$blind} { $omemo AtmDecided $peerJid $peerDev $newState }
-        if {$current eq $newState} {
+        if {$current eq $newState && !$again} {
             if {$new ne $row} { $omemo EmitTrustList $peerJid }
             return
         }
