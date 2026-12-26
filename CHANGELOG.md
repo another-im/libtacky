@@ -77,6 +77,7 @@ Fixes
 - calls: in a group call on a slow server, two sides calling each other at once no longer warn of another device of yours in the room
 - deltachat: a part of a mail without headers of its own is shown whole; its first paragraph was taken for headers
 - deltachat: a message reaches Delta Chat with the line breaks, indents and lines of `-- ` it was typed with
+- deltachat: a large message whose link could not be fetched for a passing reason is tried again whatever the server's name is; it was given up where the name had "over" or "exceed" in it, as upload.hannover.example
 
 ## 1.5-rc3 — 2026-12-26
 

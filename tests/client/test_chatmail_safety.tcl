@@ -925,6 +925,27 @@ test chatmail-a-ciphertext-that-did-not-come-is-asked-again {
     }]
 } -result {{waiting {}} a.pgp {{late openpgp} {{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0}}}
 
+test chatmail-a-fetch-is-given-up-by-its-kind-of-failure {
+    a ciphertext whose host answers 404 or 410, or that is over its size, is the notice for good; one that failed for any other reason waits, whatever words of the host's name are in it
+} {*}$::mf::common -body {
+    ::cs::hello
+    set n 0
+    lmap why {"status 404" "status 410" "too large"
+            "connecting to upload.hannover.example:443: Connection refused" "resolving status404.exceed.example: no address"
+            "TLS with toolarge.example:443: closed" "response head too large" "status 500" timeout} {
+        set u https://upload.example.org/get/8[incr n]/a.pgp
+        set s [::cs::mail c [::cs::bob] bob@example.org [dict create text x$n] [e ox secret] -url $u]
+        set ::cs::Why $why
+        rename ::mf::owner ::mf::owner_was
+        proc ::mf::owner {args} {
+            if {[lrange $args 0 1] eq "http DownloadSealed"} { error $::cs::Why }
+            ::mf::owner_was {*}$args
+        }
+        try { ::cs::feed c $s } finally { rename ::mf::owner {}; rename ::mf::owner_was ::mf::owner }
+        dict get [::cs::last c [::cs::bob]] unreadable
+    }
+} -result {{} {} {} waiting waiting waiting waiting waiting waiting}
+
 test chatmail-a-live-mail-on-its-way-survives-the-process {
     a live mail whose ciphertext is still fetched when the client goes is read by the next one: kept until it is here
 } {*}$::mf::common -body {

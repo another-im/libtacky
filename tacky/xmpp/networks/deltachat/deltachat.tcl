@@ -1775,7 +1775,9 @@ tacky::type tacky_chatmail {
     method OnFetchFailed {url part why args} {
         if {$Gone} return
         jlog inform "chatmail: an encrypted mail could not be fetched: $why"
-        set gone [regexp {status 4(04|10)|too.?large|over|exceed} $why]
+        # The whole word: OnFetched's own, and http.tcl's for the size. Any
+        # other is the transport's text, which names the host.
+        set gone [expr {$why in {"status 404" "status 410" "too large"}}]
         foreach w [$self FetchOver $url $part] {
             lassign $w stanza ctx
             # Of a stranger there is no row yet that could wait: the mail
