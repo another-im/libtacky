@@ -776,6 +776,10 @@ tacky::type tacky_vcard {
     variable TempQueue {}
     variable TempBusy 0
     variable TempTurn 0
+    # What to wait between the reads of our card for the new PHOTO (reread),
+    # and 1 once a server that says it writes it let all of that pass.
+    typevariable REREAD_MS {50 100 200 400 800}
+    variable PhotoNeverCame 0
     # bare JID -> the XEP-0153 photo hash its presence last carried
     # (PhotoHash), at most MaxHashes of them.
     variable PhotoHashes {}
@@ -831,6 +835,7 @@ tacky::type tacky_vcard {
         set OwnV4 ""
         set OwnV4Known 0
         set PhotoHashes {}
+        set PhotoNeverCame 0
         # What waits is for a session that is gone; the publish out is
         # answered (failed) by the iq layer, and frees the line then.
         set V4Queue {}
@@ -1148,13 +1153,16 @@ tacky::type tacky_vcard {
     # XEP-0153: our photo's hash, for our presence.
     method AnnouncePhoto {} {
         if {$CachedVCard eq ""} return
-        set hash ""
+        catch {$client presence ownPhoto [$self OwnPhotoHash]}
+    }
+
+    # The SHA-1 of the PHOTO in our card as last read, "" for none.
+    method OwnPhotoHash {} {
+        if {$CachedVCard eq ""} { return "" }
         set b64 [string map {\n "" \r "" " " "" \t ""} \
             [xsearch $CachedVCard PHOTO BINVAL -get body]]
-        if {$b64 ne "" && ![catch {binary decode base64 $b64} raw]} {
-            set hash [::tacky::xmpp::sha1hex $raw]
-        }
-        catch {$client presence ownPhoto $hash}
+        if {$b64 eq "" || [catch {binary decode base64 $b64} raw]} { return "" }
+        ::tacky::xmpp::sha1hex $raw
     }
 
     method set_name {args} {
@@ -1255,8 +1263,38 @@ tacky::type tacky_vcard {
         $self Change [mymethod DoSetPhoto {*}$do] $opts(-onerror) [Answering $opts(-command) ""]
     }
 
-    method reread {} {
-        $self Fetch
+    # Our card read again after the server had the avatar's publish, or its
+    # taking away, to write into it. HASHES, the new picture's: read until
+    # the PHOTO is one of them, with REREAD_MS between, and before any
+    # change that waits in the line (InLine). Openfire answers the publish
+    # first and writes the PHOTO after it, so a nickname set that read the
+    # card in between put the old picture back. A server that let all of
+    # REREAD_MS pass is waited for no more, but read once a picture, until
+    # its card has one.
+    method reread {{hashes {}}} {
+        if {![llength $hashes]} {
+            $self Fetch
+            return
+        }
+        set waits $REREAD_MS
+        if {$PhotoNeverCame} { set waits {} }
+        set TempQueue [linsert $TempQueue 0 [list [mymethod AwaitPhoto $hashes $waits] ""]]
+        $self NextTemp
+    }
+
+    method AwaitPhoto {hashes waits} {
+        $self ReadInLine [mymethod PhotoRead $hashes $waits] ""
+    }
+
+    method PhotoRead {hashes waits} {
+        set in [expr {[$self OwnPhotoHash] in $hashes}]
+        if {$in || ![llength $waits]} {
+            set PhotoNeverCame [expr {!$in}]
+            $self Over ""
+            return
+        }
+        set waits [lassign $waits ms]
+        $client after $ms [mymethod Step [mymethod AwaitPhoto $hashes $waits] ""]
     }
 
     method clear_photo {args} {

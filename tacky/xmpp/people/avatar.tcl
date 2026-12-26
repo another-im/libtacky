@@ -557,8 +557,8 @@ tacky::type tacky_avatar {
         if {![$self Converts]} {
             $client vcard set_photo -type image/png -data $rawData
         } else {
-            # The server has written the PHOTO: our copy and presence follow.
-            $client vcard reread
+            # The server writes the PHOTO: our copy and presence follow.
+            $client vcard reread [lmap r [dict get $publishCtx renditions] {dict get $r hash}]
         }
         $self Answer $tag $command ""
     }

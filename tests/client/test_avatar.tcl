@@ -761,6 +761,11 @@ proc avatar_converting_server {{card {}}} {
     set seen {}
     set ::av_card $card
     if {![llength $card]} { set ::av_meta "" }
+    # ::av_late, where set: how many reads of the card are still answered as
+    # it was before a published picture is written into it. What a call has
+    # answered the next one does not again then (::av_seen).
+    set late [expr {[info exists ::av_late] && $::av_late ne ""}]
+    if {$late} { set seen $::av_seen }
     set photos [dict create]
     while 1 {
         set answers {}
@@ -768,11 +773,15 @@ proc avatar_converting_server {{card {}}} {
             set id [xsearch $iq -get @id]
             if {[dict get $iq tag] ne "iq" || $id in $seen || [xsearch $iq -get @type] ni {get set}} continue
             lappend seen $id
+            set ::av_seen $seen
             set node [lindex [xsearch $iq pubsub publish -get @node] 0]
             set card [lindex [xsearch $iq vCard -ns vcard-temp] 0]
             if {$node eq "urn:xmpp:avatar:data"} {
                 dict set photos [xsearch $iq pubsub publish item -get @id] \
                     [xsearch $iq pubsub publish item data -get body]
+            } elseif {$node eq "urn:xmpp:avatar:metadata" && $late} {
+                set ::av_meta [xsearch $iq pubsub publish item metadata info -get @id]
+                set ::av_photo [dict get $photos $::av_meta]
             } elseif {$node eq "urn:xmpp:avatar:metadata"} {
                 set ::av_meta [xsearch $iq pubsub publish item metadata info -get @id]
                 set ::av_card [lmap c_ $::av_card {
@@ -790,6 +799,18 @@ proc avatar_converting_server {{card {}}} {
                 lappend answers [j iq -type result -id $id {
                     j vCard -ns vcard-temp { foreach c_ $::av_card { j #as-is $c_ } }
                 }]
+                incr ::av_reads
+                if {$late && $::av_photo ne "" && [incr ::av_late -1] <= 0} {
+                    set ::av_card [lmap c_ $::av_card {
+                        if {[dict get $c_ tag] eq "PHOTO"} continue
+                        set c_
+                    }]
+                    lappend ::av_card [j PHOTO {
+                        j TYPE -body image/png
+                        j BINVAL -body $::av_photo
+                    }]
+                    set ::av_photo ""
+                }
                 continue
             } elseif {$card ne ""} {
                 set ::av_card [dict get $card children]
@@ -810,6 +831,62 @@ proc avatar_converting_server {{card {}}} {
         update
     }
 }
+
+# A picture and a nickname in one breath, the server's answers served until
+# the nickname's is in: {what was answered, the card's picture, its nickname}.
+proc avatar_late_pair {picture nick} {
+    c.conn clear
+    set ::av_got {}
+    set ::av_seen {}
+    set done {apply {{what args} { lappend ::av_got $what }}}
+    c avatar publish -acc user@test.example.com -data $picture -command [list {*}$done picture]
+    c vcard set_nick -nick $nick -command [list {*}$done nick]
+    set end [expr {[clock milliseconds] + 5000}]
+    while {"nick" ni $::av_got && [clock milliseconds] < $end} {
+        avatar_converting_server $::av_card
+        after 5 { set ::av_tick 1 }
+        vwait ::av_tick
+    }
+    set card [j x { foreach c_ $::av_card { j #as-is $c_ } }]
+    list $::av_got [binary decode base64 [xsearch $card PHOTO BINVAL -get body]] \
+        [xsearch $card NICKNAME -get body]
+}
+
+proc avatar_late_first {} {
+    c.conn feed [discoinfo_result [xsearch [avatar_disco_info_iq] -get @id] \
+        user@test.example.com {urn:xmpp:pep-vcard-conversion:0}]
+    update idletasks
+    set ::av_late ""
+    set ::av_photo ""
+    set ::av_undone 0
+    c avatar publish -acc user@test.example.com -data first
+    avatar_converting_server
+}
+
+test avatar-and-nick-together-where-the-photo-is-written-after-the-answer \
+    {a picture and a nickname in one breath on a server that answers the publish and writes the PHOTO two reads of the card later (Openfire): the nickname waits for the new picture and keeps it} \
+    {*}$avatar_ready_common \
+    -body {
+        avatar_late_first
+        set ::av_late 2
+        set out [avatar_late_pair second One]
+        unset ::av_late
+        set out
+    } -result {{picture nick} second One}
+
+test avatar-and-nick-together-where-the-photo-is-never-written \
+    {on a server that says it writes the PHOTO and never does, a nickname set with a picture is held up a moment and goes out, and with the next picture it is not held up again} \
+    {*}$avatar_ready_common \
+    -body {
+        avatar_late_first
+        set ::av_late 1000
+        set ::av_reads 0
+        set out [list [avatar_late_pair second One] [expr {$::av_reads > 3}]]
+        set ::av_reads 0
+        lappend out [avatar_late_pair third Two] $::av_reads
+        unset ::av_late
+        set out
+    } -result {{{picture nick} first One} 1 {{picture nick} first Two} 2}
 
 test avatar-publish-that-fails-lets-the-nickname-go \
     {a nickname set while a picture's upload, or its taking away, is on its way waits for it, and goes out and is answered when that is refused, never answered, or cut off by the end of the stream} \
