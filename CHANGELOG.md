@@ -80,6 +80,7 @@ Fixes
 - deltachat: a large message whose link could not be fetched for a passing reason is tried again whatever the server's name is; it was given up where the name had "over" or "exceed" in it, as upload.hannover.example
 - deltachat: an answer to an invite by a wrong key no longer fails the messages that wait for the contact's key; they wait on for the contact's own answer, 2 days at most
 - deltachat: with strangers kept out, a contact's group message from another address of theirs that was read from the archive before they were known as a member waits for that as a live one does; it was lost
+- deltachat: a read receipt that had not left when the application was locked or closed is sent at the next read, and goes to who asked for it first under that message's id
 
 ## 1.5-rc3 — 2026-12-26
 

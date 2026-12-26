@@ -925,6 +925,33 @@ test chatmail-a-ciphertext-that-did-not-come-is-asked-again {
     }]
 } -result {{waiting {}} a.pgp {{late openpgp} {{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0}}}
 
+test chatmail-a-receipt-is-kept-till-it-is-written {
+    the first who asks for a receipt under a Message-ID is told, not who asks under it later; read again before the receipt left it is one receipt, and one that was in the line when the module went away leaves at the next read
+} {*}$::mf::common -body {
+    ::cs::hello
+    c chatmail SavePeer carol@example.com [dict replace [c chatmail Peer carol@example.com] \
+        public_key [dict get [::tacky::openpgp keygen Carol carol@example.com] public]]
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text x request_mdn 1] [e ox secret]]
+    set row [::cs::last c [::cs::bob]]
+    set id [dict get $row origin_id]
+    c chatmail AskedReceipt $id carol@example.com
+    set out [list [c chatmail Get mdn/$id]]
+    set n [llength [::mf::mails c]]
+    c chatmail Displayed [::cs::bob] [dict get $row timestamp]
+    c chatmail Displayed [::cs::bob] [dict get $row timestamp]
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    c chatmail OnReady
+    ::mf::pump
+    lappend out [expr {[llength [::mf::mails c]] - $n}]
+    c chatmail Displayed [::cs::bob] [dict get $row timestamp]
+    c chatmail Displayed [::cs::bob] [dict get $row timestamp]
+    ::mf::pump
+    c chatmail Displayed [::cs::bob] [dict get $row timestamp]
+    ::mf::pump
+    lappend out [expr {[llength [::mf::mails c]] - $n}] [c chatmail Keys mdn/*]
+} -result {bob@example.org 0 1 {}}
+
 test chatmail-a-fetch-is-given-up-by-its-kind-of-failure {
     a ciphertext whose host answers 404 or 410, or that is over its size, is the notice for good; one that failed for any other reason waits, whatever words of the host's name are in it
 } {*}$::mf::common -body {

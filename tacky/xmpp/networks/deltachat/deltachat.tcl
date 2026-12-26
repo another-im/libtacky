@@ -2264,8 +2264,10 @@ tacky::type tacky_chatmail {
     }
 
     # A receipt SENDER asked for of its message MSGID (Displayed).
+    # The first to ask under a Message-ID, which everybody in the group knows,
+    # is told.
     method AskedReceipt {msgid sender} {
-        if {$msgid eq ""} return
+        if {$msgid eq "" || [dict exists $St mdn/$msgid]} return
         set ops {}
         set have [dict keys $St mdn/*]
         if {[llength $have] >= $::tacky::xmpp::client::chatmail::MDNS_MAX} {
@@ -4154,17 +4156,22 @@ tacky::type tacky_chatmail {
         if {[catch {$client message MarkersEnabled} on] || !$on || ![llength [dict keys $St mdn/*]]} return
         set own [if {[$self GidOf $chat] eq ""} {$client bare}]
         set to {}
+        # Asked for till the receipt is written (WriteMail): the line is lost
+        # at a lock or when the process ends.
+        set inLine [concat {*}[lmap job [concat {*}[dict values $SendQ]] { dict getdef $job mdn_for {} }]]
         foreach r [$client message messagestore inboundRowsBetween $chat 0 $ts $own 50] {
             set row [$client message messagestore rowAt $chat [dict get $r timestamp]]
             set id [dict get $row origin_id]
             set addr [$self Get mdn/$id]
-            if {$id eq "" || [string first @ $addr] <= 0 || [dict get $row encryption] ne "openpgp"} continue
-            $self Del mdn/$id
+            if {$id eq "" || [string first @ $addr] <= 0 || [dict get $row encryption] ne "openpgp" || $id in $inLine} continue
             dict lappend to $addr $id
         }
         dict for {addr ids} $to {
             set jid [$self ContactJid $addr]
-            if {$jid eq "" || [$self KeptOut $addr]} continue
+            if {$jid eq "" || [$self KeptOut $addr]} {
+                foreach id $ids { $self Del mdn/$id }
+                continue
+            }
             $self Enqueue [dict create kind mdn chat $jid msgid [$self NewMsgid $jid] mdn_for $ids]
         }
     }
@@ -4481,6 +4488,7 @@ tacky::type tacky_chatmail {
             $self FailJob $job "not written: $err"
             return 0
         }
+        foreach id [dict getdef $job mdn_for {}] { $self Del mdn/$id }
         if {$isRow} {
             catch {$client message messagestore setRawXml [dict get $job chat] $msgid [::tacky::core::xml::write $stanza]}
         }
