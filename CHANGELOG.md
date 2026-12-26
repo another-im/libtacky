@@ -7,8 +7,10 @@ Changes since 1.5-rc3.
 For the host application
 - omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
 - calls: the `reason` of `<Failed>` for a refused offer names the error: `session-initiate rejected: bad-request`
+- calls: `<VideoPreviewEnded>` tells when our self-view ends while the call goes on; a host that captures by itself has to stop its camera
 
 Security
+- calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - log: the `data` of a failed call is left out of a trace, as its `body` is
 - omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too

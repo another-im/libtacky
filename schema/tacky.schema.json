@@ -288,7 +288,7 @@
         "state": {"type": "string", "doc": "`proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed."},
         "video_local": {"type": "bool", "required": true},
         "video_muted": {"type": "bool", "required": true, "doc": "We muted our video (set_mute, set_video off)."},
-        "video_preview": {"type": "string", "doc": "Since 1.5.0. Our self-view, as the last <VideoPreview> told it: its `name` with a native media backend, its `id` with the `host` one. Absent while there is none, and always on a page with its own peer connection."},
+        "video_preview": {"type": "string", "doc": "Since 1.5.0. Our self-view, as the last <VideoPreview> told it: its `name` with a native media backend, its `id` with the `host` one. Absent while there is none (with a native backend while our video is off or the call held, <VideoPreviewEnded>), and always on a page with its own peer connection."},
         "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.5.0; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."},
         "video_track": {"type": "string", "doc": "Since 1.5.0. The peer's video, as the last <VideoTrack> told it: its `name` or `id`, as video_preview. Absent while there is none; it promises no picture (video_remote and peer_video_muted say that)."}
       }
@@ -889,7 +889,7 @@
         "jid": {"type": "jid", "required": true, "doc": "The call's room: the id every groupcall method and event uses."},
         "kind": {"type": "string", "doc": "Since 1.3.0. `matrixrtc` for a Matrix chat's call (MatrixRTC), `muxvoice` for a MUX voice channel's (muxvoice); absent for a Muji call."},
         "mode": {"type": "string", "required": true, "doc": "`mesh`. Since 1.3.0 `sfu` for a MatrixRTC call."},
-        "preview": {"type": "GroupcallPreview", "doc": "Our self-view for the whole call, empty until it is up or without the backend's `preview` capability (then each leg's `calls <VideoPreview>` is the self-view)."},
+        "preview": {"type": "GroupcallPreview", "doc": "Our self-view for the whole call, empty until it is up, while our camera is off (an in-process backend, since 1.5.0), or without the backend's `preview` capability (then each leg's `calls <VideoPreview>` is the self-view)."},
         "video": {"type": "bool", "required": true, "doc": "We joined with video."}
       }
     },
@@ -4969,7 +4969,7 @@
         },
         "set_hold": {
           "kind": "request",
-          "doc": "Put a call on hold or take it off (XEP-0167 session-info <hold/>, <unhold/>): held, we neither send nor listen, and the peer is told. Needs the Jingle session to exist (after the session-initiate); an error before that or for a call that is not live. The host and remote backends leave muting their own tracks to the host.",
+          "doc": "Put a call on hold or take it off (XEP-0167 session-info <hold/>, <unhold/>): held, we neither send nor listen, and the peer is told; where the backend owns the camera it is let go until the call is taken off hold (see set_video, since 1.5.0). Needs the Jingle session to exist (after the session-initiate); an error before that or for a call that is not live. The host and remote backends leave muting their own tracks to the host.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4980,7 +4980,7 @@
         },
         "set_mute": {
           "kind": "request",
-          "doc": "Stop or resume sending audio, video or both on a call (XEP-0167 session-info <mute/>, <unmute/>, naming the contents of that medium, or unnamed for both), and tell the peer. The mic goes to zero gain and the camera stops where the backend owns them. Needs the Jingle session to exist; an error before that, for a call that is not live, or for a medium the call does not carry.",
+          "doc": "Stop or resume sending audio, video or both on a call (XEP-0167 session-info <mute/>, <unmute/>, naming the contents of that medium, or unnamed for both), and tell the peer. The mic goes to zero gain and the camera is let go (see set_video) where the backend owns them. Needs the Jingle session to exist; an error before that, for a call that is not live, or for a medium the call does not carry.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5004,7 +5004,7 @@
         },
         "set_video": {
           "kind": "request",
-          "doc": "Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told <mute/> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0), on adds a video content: the camera is added and offered in a Jingle content-add, and <Renegotiated> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description). While the screen is shared beside the camera (CallRow.screen_with_camera) this turns the camera alone (since 1.5.0).",
+          "doc": "Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told <mute/> for the video content once the session exists. Since 1.5.0 off lets the camera go where the backend owns it: the device closes unless another call or a preview has it, and <VideoPreviewEnded> comes; on opens the camera last chosen, with a new <VideoPreview>, and one that does not open leaves our video off, with a <Warning>, the call going on. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0), on adds a video content: the camera is added and offered in a Jingle content-add, and <Renegotiated> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description). While the screen is shared beside the camera (CallRow.screen_with_camera) this turns the camera alone (since 1.5.0).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5422,7 +5422,7 @@
           }
         },
         "VideoPreview": {
-          "doc": "The local preview started.",
+          "doc": "The local preview started. Since 1.5.0 with a native media backend it ends with our video off or the call held (<VideoPreviewEnded>) and starts anew, under a new name, when the camera is on again.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -5431,6 +5431,14 @@
             "name": {"type": "string", "doc": "With a native media backend: the frame stream's name, the full path of the Unix socket the video frames are read from (on Windows the named pipe's), in the frame directory and open to this user alone; a host connects to it to show the video, and it goes when the video ends. Absent with a backend whose video the host renders. Documented since 1.5.0 (it was always sent)."},
             "sid": {"type": "string"},
             "source": {"type": "string", "doc": "Since 1.5.0. `screen`: the self-view of the screen shared beside the camera, which keeps its own. Absent for the camera's."}
+          }
+        },
+        "VideoPreviewEnded": {
+          "doc": "Our self-view is over while the call goes on: with a native media backend our video off (set_video, set_mute) or the call held lets the camera go, its device closed unless another call or a preview has it. Its frame stream is gone or no longer this call's; the next picture of ours comes with a <VideoPreview> of its own. The screen shared beside the camera keeps its self-view.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "sid": {"type": "string", "required": true, "doc": "The call."}
           }
         },
         "VideoTrack": {
@@ -7163,7 +7171,7 @@
         },
         "set_video": {
           "kind": "request",
-          "doc": "Turn our camera off or on in every leg of the call (the peers hear a <mute/>). Video is set up at join; this does not add it to a call joined without. Off while we share a screen that the media backend captures on the camera's video sender ends the share too (since 1.5.0): on a backend with one video sender; where the screen has a track of its own (`calls status` screen_with_camera) the camera alone goes off and the share goes on.",
+          "doc": "Turn our camera off or on in every leg of the call (the peers hear a <mute/>). Since 1.5.0, where the backend is in-process, off closes the camera (unless another call or a preview has it) and empties <State>'s `preview`; on opens it again, and one that does not open leaves `camera` 0 with a <Warning>. Video is set up at join; this does not add it to a call joined without. Off while we share a screen that the media backend captures on the camera's video sender ends the share too (since 1.5.0): on a backend with one video sender; where the screen has a track of its own (`calls status` screen_with_camera) the camera alone goes off and the share goes on.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7375,7 +7383,7 @@
           }
         },
         "VideoPreview": {
-          "doc": "Our self-view for the whole call is up (a backend with the `preview` capability): it runs while we are alone in the call and outlives every leg. Without the capability each leg's `calls <VideoPreview>` is the self-view.",
+          "doc": "Our self-view for the whole call is up (a backend with the `preview` capability): it runs while we are alone in the call and outlives every leg. With an in-process backend it ends while our camera is off (<State>'s `preview` is empty) and comes again, under a new name, with the camera (since 1.5.0). Without the capability each leg's `calls <VideoPreview>` is the self-view.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

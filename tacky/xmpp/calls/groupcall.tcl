@@ -232,7 +232,9 @@
 # and a <Warning> says so.
 # The whole call's self-view is a media preview (`preview` capability:
 # tacky::media openPreview), held from joining to leaving; without it each
-# leg's calls <VideoPreview> is the self-view.
+# leg's calls <VideoPreview> is the self-view. Where the backend is this
+# process's own, our camera off ends it too (the camera closes with its last
+# holder), and on opens it again.
 #
 # Per-room state ([dict] Rooms($room), only while we are in or joining):
 #   state    : preparing|announced
@@ -245,6 +247,7 @@
 #              <preparing/> echo, then the wait on peers still preparing
 #   echoed   : 1 once the room echoed our <preparing/>
 #   preview  : the media preview held for the self-view, "" when none
+#   viewed   : 1 once there was one: our camera on opens it again
 #   view     : its channel, {name $n} or {id $i}, {} until it is up
 #   expect   : nick -> the after id of the fallback dial (Tie-breaks)
 #   device   : the OMEMO device our <muji/> announces, "" for none (Sealed
@@ -690,6 +693,7 @@ tacky::type tacky_groupcall {
                 jlog debug "groupcall: camera of leg [dict get $peer sid] in $room not set: $err"
             }
         }
+        $self ViewFollows $room
         $self Touch $room
         return
     }
@@ -945,6 +949,7 @@ tacky::type tacky_groupcall {
             if {[$client calls VideoOn [dict get $peer sid]]} return
         }
         dict set StateX($room) camera 0
+        $self ViewFollows $room
         $self Touch $room
     }
 
@@ -2409,6 +2414,7 @@ tacky::type tacky_groupcall {
         set cam ""
         catch {set cam [[$client cget -owner] video get_preferred_camera]}
         dict set Rooms($room) preview $name
+        dict set Rooms($room) viewed 1
         # -emit and -room are for the remote backend, which tells the page
         # (calls <MediaPreviewOpen>) under the call's room.
         if {[catch {::tacky::media openPreview $name \
@@ -2416,6 +2422,22 @@ tacky::type tacky_groupcall {
                 -emit [list $client emit calls] -room $room} err]} {
             if {[info exists Rooms($room)]} { dict set Rooms($room) preview "" }
             $client emit groupcall <Warning> -jid $room -reason "camera: $err"
+        }
+    }
+
+    # The self-view as the camera is, where the backend is this process's
+    # own: closed with our camera off, or it would hold the device open, and
+    # opened again with it. An app or a page shows and hides its own.
+    method ViewFollows {room} {
+        if {![info exists Rooms($room)] || ![$client calls NativeBackend]} return
+        set on [dict getdef $StateX($room) camera [dict get $Rooms($room) video]]
+        set name [dict get $Rooms($room) preview]
+        if {!$on && $name ne ""} {
+            catch {::tacky::media closePreview $name}
+            dict set Rooms($room) preview ""
+            dict set Rooms($room) view {}
+        } elseif {$on && $name eq "" && [dict getdef $Rooms($room) viewed 0]} {
+            $self OpenPreview $room
         }
     }
 

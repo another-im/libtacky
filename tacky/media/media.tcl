@@ -68,9 +68,9 @@
 #   trickleIce    candidates arrive one at a time as iceCandidate events
 #   sharedCapture one microphone and one camera can feed several peer
 #                 connections at once (a mesh group call). webrtc opens one
-#                 camera for the process, held while any sender or preview
-#                 uses it, and declares 1, as do the page and the app, which
-#                 own their devices; datachannel shares one capture of each
+#                 camera for the process, held while any sender with its
+#                 video on or any preview uses it, and declares 1, as do
+#                 the page and the app, which own their devices; datachannel shares one capture of each
 #                 camera among every pc's sender since 1.2.0 (rtc-mv's
 #                 camshare) and declares 1 too; a backend that leaves it 0
 #                 sends a group call's camera to one leg
@@ -278,6 +278,13 @@
 #   tacky::media attachVideoSender   <pc> <track> ?-device-id <id>?
 #   tacky::media attachVideoReceiver <pc> <track>
 #   tacky::media setVideoEnabled <pc> -on 0|1
+#     ;# our video off or on, also before attachVideoSender. A backend of
+#     ;# this process (webrtc, datachannel) lets the camera go while it is
+#     ;# off, since 1.5.0: the device closes unless another pc's sender or a
+#     ;# preview holds it, and the pc's preview is over with no event of its
+#     ;# own; on opens the camera last chosen again, with a new videoChannel
+#     ;# direction preview, or says deviceFallback or `error op
+#     ;# setVideoDevice`. The app gets the command, the page follows the call
 #   tacky::media setVideoDevice  <pc> -id <id>
 #   tacky::media setScreenEnabled <pc> -on 0|1
 #     ;# since 1.5.0: the picture of the screen's own track (addTrack

@@ -571,6 +571,7 @@ tacky::type tacky_calls {
     delegate method ScreenLost to pictures
     delegate method CameraLost to pictures
     delegate method VideoOn to pictures
+    delegate method PreviewEnded to pictures
 
     component peerconnection -public peerconnection
     delegate method can to peerconnection
@@ -3115,7 +3116,8 @@ tacky::type tacky_calls {
     # Our video call's accept left the video out: a voice call, and the host
     # is told so (<Renegotiated>), its flags and a native backend's as after
     # a content-reject. A backend that renegotiates let the rejected line's
-    # camera go; another holds it until the pc closes, so it is turned off.
+    # camera go; another keeps the sender until the pc closes, so it is
+    # turned off, which lets the camera go.
     method VideoLeftOut {sid} {
         if {[$peerconnection can ownsPc] && [$record get $sid vsend]
                 && ![$peerconnection can renegotiate]} {

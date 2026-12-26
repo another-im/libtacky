@@ -72,6 +72,23 @@ gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
 the camera on again opens the camera. Android, Windows and macOS have no
 screen source yet, and the `remote` backend's host shares its own.
 
+### The camera off
+
+Since 1.5.0, on `webrtc` and `datachannel`, `set_video -on 0` lets the camera
+go. The device closes (its light goes out) unless another call or a preview
+still has it. The self-view's stream ends, the host gets
+`<VideoPreviewEnded>`, and `video_preview` leaves the call's row. The same
+happens on `set_mute` of the video and while the call is on hold. The peer is
+told as before, and on `webrtc` it is sent black frames, not the last picture.
+
+`set_video -on 1` opens the camera again, the one chosen last, also when it
+was changed while off. `<VideoPreview>` comes with a new stream name. If no
+camera opens, the host gets a `<Warning>`, our video stays off, and the call
+goes on. A call answered or joined with the camera off does not open it at
+all. With the `host` and `remote` backends the app or the page owns the
+camera: stop the capture when the call's row says `video_muted`, or the
+light stays on.
+
 ### Camera and screen at the same time
 
 Since 1.5.0 a call can carry both, for a host that can show both. Say so when

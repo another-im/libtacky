@@ -586,6 +586,137 @@ test video-rtc-camera-joins-audio-call {juliet turns her camera on in an audio c
         set r
     } -result {{before 0 0} {renegotiated 1 1 {} 1 1 {}} {juliet-video 1 1 1} {romeo-muted 1 0} {romeo-video 1 1 1 0} {list-video 1 1} {ended 1 1 0 0}}
 
+# The camera's device as webrtc's test hook tells it: open, users, opens.
+proc vc_cam {} { dict filter [::tacky::media::native::TestCamera] key open users }
+proc vc_cam_opens {} { dict get [::tacky::media::native::TestCamera] opens }
+
+proc vc_row {client} { lindex [$client.calls list] 0 }
+
+# Whether romeo got $n frames more than $at; not counted on datachannel.
+proc vc_flows {sid at n} {
+    expr {[tacky_native_backend] ne "webrtc" || [vc_frames c2 $sid incoming] > $at + $n}
+}
+
+# A video call from juliet to romeo, up on both sides; $off: each turned the
+# camera off before it was there to open, she as she calls and he as it rings.
+proc vc_video_call {{off 0}} {
+    set sid [c.calls start -to $::test::vc::RBARE -video 1]
+    if {$off} { c.calls set_video -sid $sid -on 0 }
+    vc_wait {[vc_has $::test::vc::RBARE <Incoming>]}
+    if {$off} { c2.calls set_video -sid $sid -on 0 }
+    c2.calls accept -sid $sid
+    vc_wait {[vc_has $::test::vc::JBARE <Active>] && [vc_has $::test::vc::RBARE <Active>]
+        && [vc_has $::test::vc::JBARE <VideoTrack>] && [vc_has $::test::vc::RBARE <VideoTrack>]}
+    vc_settle
+    return $sid
+}
+
+# (issue #166) Both backends: the self-view's stream and event; webrtc's
+# device is in the test after.
+test video-rtc-camera-off-ends-the-self-view {juliet turns her camera off in a video call: her self-view's stream ends and <VideoPreviewEnded> says so, romeo sees her muted; on again a new self-view comes and romeo's frames go on, with no renegotiation; a hold does the same; and off then on fast, over and over, leaves it on} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        set waits {}
+        set sid [vc_video_call]
+        lappend waits [vc_wait {[vc_has $J <VideoPreview>] && [vc_flows $sid 0 5]}]
+        # In this one process webrtc's camera is his too, and its one stream.
+        c2.calls set_video -sid $sid -on 0
+        vc_run 200
+        set view [dict get [vc_row c] video_preview]
+        foreach {off on} {
+            {set_video -on 0} {set_video -on 1}
+            {set_hold -on 1} {set_hold -on 0}
+            {set_mute -media video -on 1} {set_mute -media video -on 0}
+        } {
+            set ::_emitted {}
+            c.calls [lindex $off 0] -sid $sid {*}[lrange $off 1 end]
+            lappend waits [vc_wait {[vc_has $J <VideoPreviewEnded>] && ![file exists $view]}]
+            vc_run 300
+            set out [list [llength [lsearch -all -inline -index 0 [vc_events $J] <VideoPreviewEnded>]] \
+                [vc_has $J <VideoPreview>] [dict exists [vc_row c] video_preview]]
+            set ::_emitted {}
+            set at [vc_frames c2 $sid incoming]
+            c.calls [lindex $on 0] -sid $sid {*}[lrange $on 1 end]
+            lappend waits [vc_wait {[vc_has $J <VideoPreview>] && [vc_flows $sid $at 10]}]
+            set was $view
+            set view [dict get [vc_row c] video_preview]
+            lappend out [expr {$view ne $was}] [file exists $view] [vc_has $J <Warning>] [vc_has $J <Renegotiated>]
+            lappend r $out
+        }
+        for {set i 0} {$i < 5} {incr i} {
+            c.calls set_video -sid $sid -on 0
+            c.calls set_video -sid $sid -on 1
+        }
+        vc_run 300
+        set at [vc_frames c2 $sid incoming]
+        lappend waits [vc_wait {[vc_flows $sid $at 10]}]
+        lappend r [file exists [dict get [vc_row c] video_preview]] [dict get [vc_row c] video_muted]
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {{1 0 0 1 1 0 0} {1 0 0 1 1 0 0} {1 0 0 1 1 0 0} 1 0}
+
+test video-rtc-camera-off-closes-the-device {the device behind it: closed while nobody's video is on, held for romeo's while juliet's is off, opened again with her video, or not when no camera is there: a <Warning>, her video off, the call up, and the next try opens it; hung up while off} \
+    -constraints {nativeMedia webrtcMedia} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        set waits {}
+        try {
+            set sid [vc_video_call]
+            lappend waits [vc_wait {[vc_frames c2 $sid incoming] > 5 && [vc_frames c $sid incoming] > 5}]
+            lappend r [vc_cam]
+            c.calls set_video -sid $sid -on 0
+            lappend r [vc_cam]
+            c2.calls set_video -sid $sid -on 0
+            lappend r [vc_cam]
+            c.calls set_video -sid $sid -on 1
+            lappend r [vc_cam]
+            vc_run 200
+            c.calls set_video -sid $sid -on 0
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) none
+            set ::_emitted {}
+            c.calls set_video -sid $sid -on 1
+            lappend waits [vc_wait {[vc_has $J <Warning>]}]
+            vc_run 300
+            lappend r [vc_cam] [dict get [vc_row c] video_muted] [dict get [vc_row c] state] \
+                [vc_has $J <VideoPreview>]
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+            c.calls set_video -sid $sid -on 1
+            lappend waits [vc_wait {[vc_has $J <VideoPreview>]}]
+            lappend r [vc_cam] [dict get [vc_row c] video_muted]
+            c.calls set_video -sid $sid -on 0
+            c.calls hangup -sid $sid
+            lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+            lappend r [vc_cam]
+        } finally {
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+        }
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {{open 1 users 2} {open 1 users 1} {open 0 users 0} {open 1 users 1} {open 0 users 0} 1 active 0 {open 1 users 1} 0 {open 0 users 0}}
+
+test video-rtc-joined-with-the-camera-off {juliet and romeo each turn their camera off before their pc attaches one: the device is not opened in the whole call, no self-view is told, until juliet turns hers on} \
+    -constraints {nativeMedia webrtcMedia} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set waits {}
+        set opens [vc_cam_opens]
+        set sid [vc_video_call 1]
+        lappend waits [vc_wait {[vc_frames c2 $sid incoming] > 2}]
+        set r [list [expr {[vc_cam_opens] - $opens}] [vc_cam] [vc_has $J <VideoPreview>] [vc_has $R <VideoPreview>]]
+        c.calls set_video -sid $sid -on 1
+        lappend waits [vc_wait {[vc_has $J <VideoPreview>]}]
+        lappend r [expr {[vc_cam_opens] - $opens}] [vc_cam]
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {0 {open 0 users 0} 0 0 1 {open 1 users 1}}
+
 test video-rtc-camera-refused-keeps-audio {a peer that rejects the content-add: juliet's camera goes, the call stays up and can try again} \
     -constraints {nativeMedia webrtcMedia} {*}$vc_env -body {
         set J $::test::vc::JBARE
@@ -755,7 +886,7 @@ test video-rtc-screen-stop-releases {juliet stops sharing with her camera off (-
         set r
     } -result {{sharing {open 1 users 1}} {off {open 0 users 0} 1 1 0} {again {open 1 users 1}} {camera {open 0 users 0} 0 1}}
 
-test video-rtc-screen-given-up-for-no-camera {juliet ends her share by going back to a camera no one can open (issue #139): the capture stops, romeo gets no frame more, her video is off on both sides; set_screen_share 0 and set_video off end it too, and the camera comes back once there is one} \
+test video-rtc-screen-given-up-for-no-camera {juliet ends her share by going back to a camera no one can open (issue #139): the capture stops, romeo gets nothing but the few black frames of a video that is off, on both sides; set_screen_share 0 and set_video off end it too, and the camera comes back once there is one} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
@@ -775,11 +906,12 @@ test video-rtc-screen-given-up-for-no-camera {juliet ends her share by going bac
                 c.calls [lindex $end 0] -sid $sid {*}[lrange $end 1 end]
                 lappend waits [vc_wait {[vc_get $R <PeerState> -video_muted] eq "1"
                     && [vc_get $R <ScreenShare> -enabled] eq "0"}]
-                # What was on its way, then nothing.
+                # What was on its way, then black, some 5 a second (that it
+                # is black: test_contract's camera_off and camera_hold).
                 vc_run 700
                 set at [vc_frames c2 $sid incoming]
                 vc_run 1000
-                lappend r [list [::tacky::media::native::TestScreen] [expr {[vc_frames c2 $sid incoming] - $at}] \
+                lappend r [list [::tacky::media::native::TestScreen] [expr {[vc_frames c2 $sid incoming] - $at < 10}] \
                     [dict get [lindex [c.calls list] 0] video_muted] [vc_has $J <Warning>]]
             }
             set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
@@ -795,7 +927,7 @@ test video-rtc-screen-given-up-for-no-camera {juliet ends her share by going bac
         lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
         if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
         set r
-    } -result {{{open 0 users 0} 0 1 1} {{open 0 users 0} 0 1 0} {{open 0 users 0} 0 1 0} {camera 1 0}}
+    } -result {{{open 0 users 0} 1 1 1} {{open 0 users 0} 1 1 0} {{open 0 users 0} 1 1 0} {camera 1 0}}
 
 test video-rtc-screen-released-at-hangup {a call ended while sharing lets the screen go} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
@@ -837,7 +969,7 @@ test video-rtc-screen-ends-by-itself {the screen share stops from the system: ju
         set r
     } -result {{ended {screen sharing ended: the screen share was stopped} 0 0 1 active}}
 
-test video-rtc-screen-of-another-call {juliet's share to romeo ends by itself, then she shares in another call and unmutes her video to romeo, with no camera to open: romeo gets no frame of that screen, and it is no longer captured once the other call stops sharing it} \
+test video-rtc-screen-of-another-call {juliet's share to romeo ends by itself, then she shares in another call and unmutes her video to romeo, with no camera to open: romeo gets the few black frames of a video that is off and none of that screen, and it is no longer captured once the other call stops sharing it} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
         set J $::test::vc::JBARE
         set R $::test::vc::RBARE
@@ -861,7 +993,7 @@ test video-rtc-screen-of-another-call {juliet's share to romeo ends by itself, t
             vc_run 700
             set at [vc_frames c2 $sid incoming]
             vc_run 1500
-            lappend r [expr {[vc_frames c2 $sid incoming] - $at}]
+            lappend r [expr {[vc_frames c2 $sid incoming] - $at < 15}]
             ::tacky::media setVideoDevice other -id ""
             lappend r [::tacky::media::native::TestScreen]
             ::tacky::media closePeer other
@@ -873,7 +1005,7 @@ test video-rtc-screen-of-another-call {juliet's share to romeo ends by itself, t
         lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
         if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
         set r
-    } -result {{open 0 users 0} {open 1 users 1} 0 {open 0 users 0}}
+    } -result {{open 0 users 0} {open 1 users 1} 1 {open 0 users 0}}
 
 test video-rtc-screen-ended-camera-shut {a share that ended by itself leaves juliet's camera shut until she turns her video on} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
@@ -1165,7 +1297,6 @@ proc vc_call {client sid} {
         if {[string match *::Calls $v] && [dict exists [set $v] $sid]} { return [dict get [set $v] $sid] }
     }
 }
-proc vc_row {client} { lindex [$client.calls list] 0 }
 
 # A video call up, both sides having said that they take two videos.
 proc vc_both_call {} {

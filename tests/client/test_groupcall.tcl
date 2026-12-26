@@ -2127,6 +2127,38 @@ test groupcall-preview-outlives-peers {the preview stays while peers leave, in e
             [llength [mockmedia::calls OpenPreview]] [lsort [gc_nicks_left]]
     } -result {2 0 {0 1} 1 1 {bob carol}}
 
+# (issue #166) A backend of this process: the preview holds the device.
+test groupcall-preview-goes-with-the-camera {our camera off closes the room's preview and empties the state's, on opens it again under the camera preferred by then; a camera no leg can open takes it down too; a backend whose app owns the camera keeps it} \
+    {*}$groupcall_env -body {
+        set r {}
+        foreach native {1 0} {
+            mockmedia::reset
+            if {$native} { gc_native_screen } else { ::tacky::media open mock }
+            set ::_emitted {}
+            set sids [gc_two_video_legs]
+            c.groupcall set_video -jid $ROOM -on 0
+            c.groupcall set_video -jid $ROOM -on 0
+            set out [list [llength [mockmedia::calls ClosePreview]] \
+                [expr {[dict get [gc_row] preview] eq {}}] [dict get [gc_row] camera]]
+            c.groupcall set_video -jid $ROOM -on 1
+            c.groupcall set_video -jid $ROOM -on 1
+            lappend out [llength [mockmedia::calls OpenPreview]] [llength [gc_event_args <VideoPreview>]] \
+                [expr {[dict get [gc_row] preview] eq {}}]
+            # No leg's camera opened: off for the call.
+            if {$native} {
+                foreach sid $sids {
+                    ::tacky::media::emit [gc_pc_of $sid] error \
+                        op setVideoDevice reason "no camera could be opened" fatal 0
+                }
+            }
+            lappend out [llength [mockmedia::calls ClosePreview]]
+            c.groupcall leave -jid $ROOM
+            lappend r $out [expr {[llength [mockmedia::calls OpenPreview]] == [llength [mockmedia::calls ClosePreview]]}]
+        }
+        ::tacky::media open mock
+        set r
+    } -result {{1 1 0 2 2 0 2} 1 {0 0 0 1 1 0 0} 1}
+
 test groupcall-preview-camera-switch {a new preferred camera reaches the self-view while we are alone} \
     {*}$groupcall_env -body {
         gc_room

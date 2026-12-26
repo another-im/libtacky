@@ -32,7 +32,8 @@ tacky::type tacky_calls_pictures {
     # which renegotiate by themselves) the camera on adds a video content
     # (since 1.2.0): a video track on the live pc and a new offer,
     # which "Renegotiation" below turns into a content-add; <Renegotiated>
-    # tells how it ended. Off stays the mute, as Conversations does it.
+    # tells how it ended. Off stays the mute, as Conversations does it, and
+    # lets the camera go (holdmute.tcl).
     #
     # -source screen|camera (since 1.2.0, an in-process backend
     # declaring screenCapture): what the camera on sends, the screen the
@@ -122,6 +123,21 @@ tacky::type tacky_calls_pictures {
         $record set $sid vsource $source
         if {![$record get $sid vsend]} return
         $calls media $sid setVideoDevice -id [$self VideoDeviceId $sid]
+        # A share given up with our video off: its self-view is over, and no
+        # camera's comes in its place.
+        if {[$record has $sid] && ![$calls MaySend $sid video]} { $self PreviewEnded $sid }
+    }
+
+    # Our self-view is over while the call goes on: the camera let go by a
+    # backend of this process (our video off, the call held), or a share
+    # ended with our video off. The host is told (<VideoPreviewEnded>, since
+    # 1.5.0) and the next picture has a <VideoPreview> of its own. A shared
+    # screen's stays: its capture goes on.
+    method PreviewEnded {sid} {
+        if {[$record get $sid video_preview] eq "" || ![$calls can ownsPc]
+                || [$record get $sid vsource] eq "screen"} return
+        $record set $sid video_preview ""
+        $client emit calls <VideoPreviewEnded> -sid $sid
     }
 
     # Our share of the screen over, our video off: the sender goes back to
@@ -304,6 +320,9 @@ tacky::type tacky_calls_pictures {
             if {[$record get $sid peer_screen] ne ""} { $calls ShowPeerScreen $sid }
             return
         }
+        # Said by the backend before our video went off: that stream is gone.
+        if {[dict get $ev direction] eq "preview" && [$calls can ownsPc]
+                && [$record get $sid vsource] ne "screen" && ![$calls MaySend $sid video]} return
         $record set $sid [expr {[dict get $ev direction] eq "preview" ? "video_preview" : "video_track"}] \
             [lindex $args 1]
         if {[dict get $ev direction] eq "preview"} {
@@ -397,6 +416,8 @@ tacky::type tacky_calls_pictures {
         } else {
             $record set $sid video_muted 1
         }
+        if {![$record has $sid]} return
+        $self PreviewEnded $sid
         if {![$record has $sid]} return
         if {[$record get $sid screen]} {
             $calls set_screen_share -sid $sid -enabled 0

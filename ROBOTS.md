@@ -2608,8 +2608,9 @@ receives); the native backends ignore it. The app and the page announce `multiRe
 and `sendonly` with tacky_type's `-media-sfu-caps` (`-sfu-caps` to the
 backend's open); unsaid they are 0 as before. matrixrtc.tcl's publisher
 attaches the microphone and camera (its `Publish`, as calls.tcl's
-AttachMedia/AttachVideoSender: preferred devices, the camera off at once
-when set_video said so while joining), set_video also mutes our video
+AttachMedia/AttachVideoSender: preferred devices, the camera off before
+it is attached when set_video said so while joining, so that a backend in
+this process opens none), set_video also mutes our video
 track at the SFU once TrackPublished gave its sid, the subscriber's
 `videoChannel` fills `participants[].stream` (the publisher's preview fills
 `preview`), and the JoinResponse's RTCIceServer dicts become the

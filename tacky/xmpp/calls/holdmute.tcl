@@ -9,8 +9,11 @@ if 0 {
     sending one medium, or both when -media is left out, and the peer is
     told <mute/> naming the contents of that medium (no name: all of
     them), <unmute/> after. Locally the mic and the speaker go to zero
-    gain and the camera stops, where the backend owns its devices; the
-    host and remote backends' hosts mute their own tracks. The peer's
+    gain and the camera is let go, where the backend owns its devices: it
+    closes unless another call or a preview holds it, our self-view ends
+    (<VideoPreviewEnded>), and it opens again with the picture, a new
+    <VideoPreview> with it. The host and remote backends' hosts mute their
+    own tracks. The peer's
     own hold and mute arrive as <PeerState> and are in `list`.
 }
 
@@ -230,8 +233,8 @@ tacky::type tacky_calls_holdmute {
     # content-remove). The
     # mic and the speaker go through their gain, since a pc cannot drop a
     # direction without renegotiating, and the camera through
-    # setVideoEnabled; a backend whose host owns its devices (no
-    # audioVolume) is left to the host.
+    # setVideoEnabled, which lets it go while off; a backend whose host owns
+    # its devices (no audioVolume) is left to the host.
     method ApplyLocalMedia {sid} {
         if {![$record has $sid]} return
         set call [$record get $sid]
@@ -249,7 +252,10 @@ tacky::type tacky_calls_holdmute {
             if {![$record has $sid]} return
         }
         if {[dict get $call vsend]} {
-            $calls media $sid setVideoEnabled -on [$self MaySend $sid video]
+            set on [$self MaySend $sid video]
+            $calls media $sid setVideoEnabled -on $on
+            if {![$record has $sid]} return
+            if {!$on} { $calls PreviewEnded $sid }
             if {![$record has $sid]} return
         }
         $calls ApplyScreen $sid

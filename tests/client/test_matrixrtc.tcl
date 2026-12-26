@@ -2509,6 +2509,60 @@ proc ::mxr::answered {} {
 }
 set ::mxr::SDP_AVV "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n"
 
+# (issue #166) A backend in this process lets the camera go while it is off.
+test matrixrtc-the-camera-off-is-let-go \
+    {in a call on a backend in this process the camera off empties the self-view, on asks for the camera again, the one preferred by then; a camera that does not open is a <Warning>, our camera off, muted at the SFU, the call going on; a preview said late, with the camera off, is not taken} \
+    {*}$::mxr::env -body {
+        ::mxr::webrtcMock
+        ::mxr::joined 1
+        ::mxr::answered
+        set jid $::mxg::BOBJID
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        ::mxr::sfu [dict create type TrackPublished cid video track [dict create sid TR_cam muted 0]]
+        ::mxg::pump
+        set row { lindex [c groupcall get -jid $jid] 0 }
+        set d [llength [mockmedia::calls SetVideoDevice]]
+        set e [llength [mockmedia::calls SetVideoEnabled]]
+        set out [list [dict exists [dict get [eval $row] preview] name]]
+        c groupcall set_video -jid $jid -on 0
+        ::tacky::media::emit $pub videoChannel track video direction preview mid video \
+            channel {kind stream name /tmp/late.sock}
+        lappend out [dict get [eval $row] preview]
+        c groupcall set_video -jid $jid -on 1
+        lappend out [::mxr::since SetVideoDevice $d] [::mxr::since SetVideoEnabled $e]
+        c groupcall set_video -jid $jid -on 0
+        [c cget -owner] setting set -key video_camera -value cam2
+        c groupcall set_video -jid $jid -on 1
+        lappend out [::mxr::since SetVideoDevice $d]
+        ::tacky::media::emit $pub error op setVideoDevice reason "no camera could be opened" fatal 0
+        ::mxg::pump
+        set st [eval $row]
+        lappend out [dict get $st camera] [dict get $st phase] [lrange [lindex [::mxr::lk::calls session mute] end] 1 end] \
+            [llength [::mxr::ev <Warning>]] [llength [::mxr::ev <Left>]]
+        ::tacky::media open mock
+        set out
+    } -result {1 {} {} {{-on 0} {-on 1}} {{-id cam2}} 0 live {TR_cam 1} 1 0}
+
+test matrixrtc-joined-with-the-camera-off-opens-none \
+    {the camera turned off while the call is being joined: a backend in this process is told so before the camera's sender is attached, so it opens no device} \
+    {*}$::mxr::env -body {
+        ::mxr::webrtcMock
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID -video 1
+        c groupcall set_video -jid $::mxg::BOBJID -on 0
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers {} participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"]]]
+        ::mxg::pump
+        set out [lmap x $::mockmedia::Log {
+            if {[lindex $x 0] ni {SetVideoEnabled AttachVideoSender}} continue
+            list [lindex $x 0] {*}[lrange $x 2 end]
+        }]
+        ::tacky::media open mock
+        set out
+    } -result {{SetVideoEnabled -on 0} {AttachVideoSender video -device-id {}} {SetVideoEnabled -on 0}}
+
 test matrixrtc-with-a-screen-track-the-screen-is-shared-beside-the-camera \
     {on a backend in this process that declares screenTrack, set_screen_share in a call with the camera on adds the screen's own sendonly track (addTrack -source screen) on the screen device, bound to the call's E2EE, announced as screen_share, in one new offer, the camera's sender untouched; the camera off and on leaves the share, and the share's end mutes it at the SFU, takes the track off and offers again, the camera still on} \
     {*}$::mxr::env -body {

@@ -101,15 +101,22 @@ tacky::type tacky_calls_peerconnection {
 
     # Camera -> the peer, plus a self-view: the backend answers with a
     # preview videoChannel, which OnVideoChannel turns into <VideoPreview>.
+    # The camera muted (or the call held) before it comes up stays off, and a
+    # backend of this process, told so first, does not open it before it is
+    # on; told after as well, for the hosts that take the attach first.
     method AttachVideoSender {sid track} {
         if {[$record get $sid vsend]} return
         if {[$record get $sid vsource] eq "lost"} { $record set $sid vsource camera }
         set camId [$calls VideoDeviceId $sid]
         $record set $sid vsend 1
         $record set $sid video_preview ""
+        set off [expr {![$calls MaySend $sid video]}]
+        if {$off && [$self can ownsPc]} {
+            ::tacky::media setVideoEnabled [$record get $sid pc] -on 0
+            if {![$record has $sid]} return
+        }
         ::tacky::media attachVideoSender [$record get $sid pc] $track \
             -device-id $camId
-        # The camera muted (or the call held) before it came up stays off.
         if {[$record has $sid] && ![$calls MaySend $sid video]} {
             ::tacky::media setVideoEnabled [$record get $sid pc] -on 0
         }

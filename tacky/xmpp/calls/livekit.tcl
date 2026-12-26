@@ -170,7 +170,7 @@ tacky::type::macro livekit_engine {ns} {
         if {![catch {::tacky::media backend} b] && $b ne "remote"} {
             if {$cid ne "screen_audio"} {
                 $self MediaCatch $jid setVideoEnabled $pc -on 0
-                if {$cid eq "screen"} { $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId] }
+                if {$cid eq "screen"} { $self MediaCatch $jid setVideoDevice $pc -id [$self CameraFor $jid] }
             }
             dict set Sess $jid withheld $cid 1
         }
@@ -822,9 +822,7 @@ tacky::type::macro livekit_engine {ns} {
     # that lost an offer. Only where the offers are made when we ask (the
     # backends in this process): the page and the host app make theirs
     # themselves, and those go out as they come, as before.
-    method OffersOurs {} {
-        expr {![catch {::tacky::media backend} b] && $b in {webrtc datachannel}}
-    }
+    method OffersOurs {} { Native }
 
     proc PubWaitMs {} "
         if {\[info exists ${ns}::PUB_WAIT_MS\]} { return \[set ${ns}::PUB_WAIT_MS\] }
@@ -1030,7 +1028,7 @@ tacky::type::macro livekit_engine {ns} {
         # calls.tcl attaches a 1:1 call's (AttachMedia, AttachVideoSender).
         set camera [dict get $Sess $jid camera]
         Publish [list $self MediaCatch $jid] $pub [dict get $s video] $camera \
-            [$self MicOpts] [$self CameraId] [$self CameraLayers]
+            [$self MicOpts] [$self CameraFor $jid] [$self CameraLayers]
         if {![$self E2eeOrFail bind $jid $pub audio -direction send]} return
         # A microphone muted while joining starts muted (SetMute).
         if {[dict get $Sess $jid muted]} { $self MicGain $jid $pub 0 }
@@ -1062,16 +1060,23 @@ tacky::type::macro livekit_engine {ns} {
     # Our side of the call on the publisher PC through MEDIA (a
     # tacky::media prefix): the microphone on a sendonly audio track with
     # MIC's options (attachAudio's), and for a VIDEO call the camera CAM on
-    # a sendonly video track, disabled at once unless CAMERA is on, in
-    # LAYERS simulcast layers when more than one (CameraLayers).
+    # a sendonly video track, off unless CAMERA is on, in LAYERS simulcast
+    # layers when more than one (CameraLayers). A backend of this process is
+    # told it is off first, and opens no device before it is on.
     proc Publish {media pc video camera mic cam {layers 1}} {
         {*}$media addTrack $pc audio -kind audio -direction sendonly
         {*}$media attachAudio $pc audio {*}$mic
         if {!$video} return
         {*}$media addTrack $pc video -kind video -direction sendonly \
             {*}[expr {$layers > 1 ? [list -layers $layers] : {}}]
+        if {!$camera && [Native]} { {*}$media setVideoEnabled $pc -on 0 }
         {*}$media attachVideoSender $pc video -device-id $cam
         if {!$camera} { {*}$media setVideoEnabled $pc -on 0 }
+    }
+
+    # Whether the media backend is this process's own.
+    proc Native {} {
+        expr {![catch {::tacky::media backend} b] && $b in {webrtc datachannel}}
     }
 
     # The microphone's and the speakers' attachAudio options: the host's
@@ -1114,6 +1119,14 @@ tacky::type::macro livekit_engine {ns} {
     method CameraId {} {
         set cam ""
         catch {set cam [[$client cget -owner] video get_preferred_camera]}
+        return $cam
+    }
+
+    # The preferred camera, for this call to open: kept, so that one chosen
+    # while our camera is off is opened with it (SetVideo).
+    method CameraFor {jid} {
+        set cam [$self CameraId]
+        dict set Sess $jid camera_id $cam
         return $cam
     }
 
@@ -1183,14 +1196,18 @@ tacky::type::macro livekit_engine {ns} {
                 }
             }
             error {
-                if {$which eq "pub" && [dict getdef [dict get $Sess $jid screen] native 0]
+                if {$which eq "pub" && [$self ScreenInstead $jid]
                         && [dict getdef $ev op ""] in {attachVideoSender setVideoDevice}} {
                     $self ScreenEnded $jid [dict getdef $ev reason ""]
+                    return
                 }
                 # The page could not add the camera it was asked for
                 # (<MediaAddVideo>: getUserMedia refused): AddCamera's.
                 if {$which eq "pub" && [dict get $Sess $jid adding] ne ""} {
                     $self CameraFailed $jid [dict getdef $ev reason ""]
+                } elseif {$which eq "pub" && [Native]
+                        && [dict getdef $ev op ""] in {attachVideoSender setVideoDevice}} {
+                    $self CameraLost $jid [dict getdef $ev reason ""]
                 }
             }
             frameCryptorState {
@@ -1333,6 +1350,10 @@ tacky::type::macro livekit_engine {ns} {
                 # camera's stays the call's.
                 if {[dict getdef $ev track ""] eq "screen" && [dict getdef [dict get $Sess $jid screen] own 0]} {
                     dict set Sess $jid screen_preview $view
+                } elseif {[Native] && ![dict get $Sess $jid camera] && [dict get $Sess $jid adding] ne "1"
+                        && ![$self ScreenInstead $jid]} {
+                    # Said before the camera went off: that stream is gone.
+                    return
                 } else {
                     dict set Sess $jid preview $view
                 }
@@ -2364,12 +2385,17 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict get $Sess $jid adding] ne ""} {
             # The camera being added (AddCamera): what it comes up as.
             dict set Sess $jid adding $on
+            if {[Native] && $pc ne ""} {
+                $self MediaCatch $jid setVideoEnabled $pc -on $on
+                if {!$on} { $self ViewEnded $jid }
+            }
             return
         }
         if {$on && ![dict get $Sess $jid video] && $pc ne ""} {
             $self AddCamera $jid $pc
             return
         }
+        set was [dict get $Sess $jid camera]
         dict set Sess $jid camera $on
         if {!$on && [dict getdef [dict get $Sess $jid screen] on 0]
                 && [dict getdef [dict get $Sess $jid screen] native 0]} {
@@ -2378,7 +2404,17 @@ tacky::type::macro livekit_engine {ns} {
             $self SetScreenShare -jid $jid -enabled 0
             return
         }
-        if {$pc ne ""} { $self MediaCatch $jid setVideoEnabled $pc -on $on }
+        if {$pc ne ""} {
+            # The camera chosen meanwhile, if another is; a backend of this
+            # process opens it with the picture.
+            if {$on && !$was && [Native] && ![$self ScreenInstead $jid]
+                    && [$self CameraId] ne [dict getdef [dict get $Sess $jid] camera_id ""]} {
+                $self MediaCatch $jid setVideoDevice $pc -id [$self CameraFor $jid]
+            }
+            $self MediaCatch $jid setVideoEnabled $pc -on $on
+        }
+        # A backend of this process let the camera go, and our self-view.
+        if {!$on && [Native]} { $self ViewEnded $jid }
         # The others told through the SFU, as LiveKit's clients mute a
         # camera (the track stays published).
         set sid [dict getdef [dict get $Sess $jid published] video ""]
@@ -2388,6 +2424,30 @@ tacky::type::macro livekit_engine {ns} {
         }
         $self Touch $jid
         return
+    }
+
+    # Whether our screen is shared in the camera's place, on the one video
+    # sender of a backend of this process.
+    method ScreenInstead {jid} {
+        set sh [dict get $Sess $jid screen]
+        expr {[dict getdef $sh on 0] && [dict getdef $sh native 0]}
+    }
+
+    # Our camera's self-view over (<State>'s preview empty).
+    method ViewEnded {jid} {
+        dict set Sess $jid preview {}
+        $self Touch $jid
+    }
+
+    # No camera opened on a backend of this process, with the call or our
+    # video turned on: nothing is sent, so our camera is off and said to be,
+    # with a <Warning>; the call goes on and the next camera on tries again.
+    method CameraLost {jid reason} {
+        if {![dict get $Sess $jid video] || ![dict get $Sess $jid camera]} return
+        set w "camera: $reason"
+        dict set Sess $jid warning $w
+        $client emit groupcall <Warning> -jid $jid -reason $w -kind [$self Kind $jid]
+        if {[dict exists $Sess $jid]} { $self SetVideo -jid $jid -on 0 }
     }
 
     # Whether a track we add to a pc that is up renegotiates it (webrtc,
@@ -2444,7 +2504,7 @@ tacky::type::macro livekit_engine {ns} {
         if {![$self MediaCatch $jid addTrack $pc video -kind video -direction sendonly \
                 {*}[expr {$layers > 1 ? [list -layers $layers] : {}}]]} return
         dict set Sess $jid adding 1
-        $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraId]
+        $self MediaCatch $jid attachVideoSender $pc video -device-id [$self CameraFor $jid]
         if {![$self E2ee bind $jid $pc video -direction send]} {
             # Not encrypted, not sent: the camera alone stays off.
             dict set Sess $jid adding ""
@@ -2790,8 +2850,9 @@ tacky::type::macro livekit_engine {ns} {
                 # The sender stays (the pc keeps its tracks): muted, and the
                 # screen let go for the camera's device, which stays off.
                 $self MediaCatch $jid setVideoEnabled $pc -on 0
-                $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId]
+                $self MediaCatch $jid setVideoDevice $pc -id [$self CameraFor $jid]
                 dict set Sess $jid screen [dict create on 0 track 1 native 1]
+                $self ViewEnded $jid
             } else {
                 # The page takes the screen's sound line off with its picture's.
                 $self MediaCatch $jid removeTrack $pc screen
