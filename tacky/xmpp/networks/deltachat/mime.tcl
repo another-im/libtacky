@@ -71,30 +71,56 @@ proc ::tacky::xmpp::chatmail::mime::Fail {what text} {
     return -code error -errorcode [list CHATMAIL MIME $what] $text
 }
 
-# Split BYTES at the first empty line: {headerText body}. A message with no
-# empty line is all headers when it ends in one, else BAD.
-proc ::tacky::xmpp::chatmail::mime::SplitHead {bytes} {
+# The parser works on places in the one message, FROM up to TO (exclusive):
+# a level of a multipart copies nothing of what is in it, so eight levels
+# around a large part cost what the part alone does. BYTES has to stay a byte
+# array without a string beside it (`parse` makes it so), and so has every
+# needle looked for in it: else Tcl spreads the whole message to four bytes a
+# character.
+proc ::tacky::xmpp::chatmail::mime::Needle {s} { binary format a* $s }
+
+# The place of NEEDLE in BYTES within FROM..TO, -1 for none. By windows that
+# grow, since `string first` knows no end: of a part it would read on to the
+# end of the message.
+proc ::tacky::xmpp::chatmail::mime::Seek {bytes needle from to} {
+    set len [string length $needle]
+    set step 4096
+    while {$from + $len <= $to} {
+        set upto [expr {min($from + $len + $step, $to)}]
+        set i [string first $needle [string range $bytes $from $upto-1]]
+        if {$i >= 0} { return [expr {$from + $i}] }
+        set from [expr {$upto - $len + 1}]
+        set step [expr {min($step * 4, 1048576)}]
+    }
+    return -1
+}
+
+# Where the header block of the entity at FROM..TO ends and its body begins:
+# {headEnd bodyFrom}, at the first empty line. An entity that begins with one
+# has no headers (RFC 2046 5.1); one without any is all headers.
+proc ::tacky::xmpp::chatmail::mime::HeadAt {bytes from to} {
     variable MAX_HEADER_BYTES
-    # Looked for in a header block's largest size alone: the body, copied
-    # again at every level, is not searched for it.
-    set lead [string range $bytes 0 [expr {$MAX_HEADER_BYTES + 3}]]
-    set i [string first "\r\n\r\n" $lead]
-    set j [string first "\n\n" $lead]
-    if {$i >= 0 && ($j < 0 || $i <= $j)} {
-        return [list [string range $bytes 0 [expr {$i + 1}]] [string range $bytes [expr {$i + 4}] end]]
+    # Looked for in a header block's largest size alone.
+    set lead [expr {min($to, $from + $MAX_HEADER_BYTES + 4)}]
+    set i [Seek $bytes [Needle "\r\n\r\n"] $from $lead]
+    set j [Seek $bytes [Needle "\n\n"] $from $lead]
+    if {$i >= 0 && ($j < 0 || $i <= $j)} { return [list [expr {$i + 2}] [expr {$i + 4}]] }
+    if {$j >= 0} { return [list [expr {$j + 1}] [expr {$j + 2}]] }
+    if {$from < $to && [string index $bytes $from] in {"\r" "\n"}} {
+        if {[string index $bytes $from] eq "\n"} { return [list $from [expr {$from + 1}]] }
+        if {$from + 1 < $to && [string index $bytes $from+1] eq "\n"} { return [list $from [expr {$from + 2}]] }
+        return [list $from $from]
     }
-    if {$j >= 0} {
-        return [list [string range $bytes 0 $j] [string range $bytes [expr {$j + 2}] end]]
-    }
-    if {[string length $bytes] > $MAX_HEADER_BYTES && [string index $bytes 0] ni {"\r" "\n"}} {
+    if {$to - $from > $MAX_HEADER_BYTES} {
         Fail TOO_LARGE "a header block over $MAX_HEADER_BYTES bytes"
     }
-    # Only headers, or an entity that starts with its body (no headers).
-    if {[string index $bytes 0] in {"\r" "\n"}} {
-        regsub {^\r?\n} $bytes "" rest
-        return [list "" $rest]
-    }
-    return [list $bytes ""]
+    list $to $to
+}
+
+# An entity's BYTES split so: {headerText body}.
+proc ::tacky::xmpp::chatmail::mime::SplitHead {bytes} {
+    lassign [HeadAt $bytes 0 [string length $bytes]] headEnd at
+    list [string range $bytes 0 $headEnd-1] [string range $bytes $at end]
 }
 
 # The header block into {{Name value} ...}, unfolded (RFC 5322 2.2.3).
@@ -322,15 +348,15 @@ proc ::tacky::xmpp::chatmail::mime::B64Decode {bytes} {
 proc ::tacky::xmpp::chatmail::mime::parse {bytes} {
     variable MAX_BYTES
     if {[string length $bytes] > $MAX_BYTES} { Fail TOO_LARGE "the message is over $MAX_BYTES bytes" }
-    if {![string is ascii $bytes] && [regexp {[^\x00-\xff]} $bytes]} {
-        # A string, not bytes: take its UTF-8.
-        set bytes [encoding convertto utf-8 $bytes]
-    }
+    # Bytes and nothing beside them (Seek); a string that is none: its UTF-8.
+    if {[catch {binary format a* $bytes} raw]} { set raw [encoding convertto utf-8 $bytes] }
+    unset bytes
     array set spent {count 0 headers 0 qp 0 structured 0}
-    Entity $bytes 0 spent text/plain
+    Entity $raw 0 [string length $raw] 0 spent text/plain
 }
 
-proc ::tacky::xmpp::chatmail::mime::Entity {bytes depth spentVar defaultType} {
+# The entity at FROM..TO of the message BYTES.
+proc ::tacky::xmpp::chatmail::mime::Entity {bytes from to depth spentVar defaultType} {
     upvar 1 $spentVar spent
     variable MAX_DEPTH
     variable MAX_PARTS
@@ -339,7 +365,8 @@ proc ::tacky::xmpp::chatmail::mime::Entity {bytes depth spentVar defaultType} {
     variable MAX_BOUNDARY
     if {$depth > $MAX_DEPTH} { Fail TOO_DEEP "MIME nesting over $MAX_DEPTH" }
     if {[incr spent(count)] > $MAX_PARTS} { Fail TOO_MANY "more than $MAX_PARTS MIME entities" }
-    lassign [SplitHead $bytes] head body
+    lassign [HeadAt $bytes $from $to] headEnd at
+    set head [string range $bytes $from $headEnd-1]
     if {[incr spent(headers) [string length $head]] > $MAX_HEADERS_ALL} {
         Fail TOO_LARGE "more than $MAX_HEADERS_ALL bytes of headers"
     }
@@ -366,18 +393,19 @@ proc ::tacky::xmpp::chatmail::mime::Entity {bytes depth spentVar defaultType} {
         set boundary [dict getdef $params boundary ""]
         if {$boundary eq ""} {
             dict set e type text/plain
-            dict set e body $body
+            dict set e body [string range $bytes $at $to-1]
             return $e
         }
         if {[string length $boundary] > $MAX_BOUNDARY} { Fail BAD "a boundary over $MAX_BOUNDARY characters" }
         set childDefault [expr {$type eq "multipart/digest" ? "message/rfc822" : "text/plain"}]
         set parts {}
-        foreach chunk [SplitParts $body $boundary] {
-            lappend parts [Entity $chunk [expr {$depth + 1}] spent $childDefault]
+        foreach part [SplitParts $bytes $at $to $boundary] {
+            lappend parts [Entity $bytes {*}$part [expr {$depth + 1}] spent $childDefault]
         }
         dict set e parts $parts
         return $e
     }
+    set body [string range $bytes $at $to-1]
     set cte [string tolower [string trim [lindex [Find $headers Content-Transfer-Encoding] 0]]]
     switch -- $cte {
         base64 { set body [B64Decode $body] }
@@ -392,58 +420,60 @@ proc ::tacky::xmpp::chatmail::mime::Entity {bytes depth spentVar defaultType} {
     return $e
 }
 
-# A multipart body's parts, between "--B" lines up to "--B--": a line
-# (split on LF) that is "--B" or "--B--" once CR, space and tab are taken
-# off its end. Only the lines that begin with "--B" are looked at, found
-# by `string first` with the LF before them (which a long run of the
-# boundary's own characters does not hold up), and a part is the range of
-# the body between two; the body is not split into lines and joined again
-# at every level (bodies run to MAX_BYTES). At most MAX_PARTS parts, and
-# MAX_NEAR lines that only begin like a delimiter.
-proc ::tacky::xmpp::chatmail::mime::SplitParts {body boundary} {
+# The parts of the multipart body at FROM..TO, each its {from to}, between
+# "--B" lines up to "--B--": a line (split on LF) that is "--B" or "--B--"
+# once CR, space and tab are taken off its end. Only the lines that begin
+# with "--B" are looked at, found with the LF before them (which a long run
+# of the boundary's own characters does not hold up). At most MAX_PARTS
+# parts, and MAX_NEAR lines that only begin like a delimiter.
+proc ::tacky::xmpp::chatmail::mime::SplitParts {bytes from to boundary} {
     variable MAX_PARTS
     variable MAX_NEAR
+    # A boundary of characters that are no bytes is in no message.
+    if {[catch {Needle "\n--$boundary"} needle]} { return {} }
+    set lf [Needle "\n"]
+    set delim "--$boundary"
     set parts {}
     set near 0
-    set delim "--$boundary"
-    set n [string length $body]
     # Where the current part begins (-1: before the first delimiter).
-    set from -1
-    set at [expr {[string equal -length [string length $delim] $delim $body] ? 0 : -1}]
-    if {$at < 0 && [set at [string first "\n$delim" $body]] >= 0} { incr at }
+    set start -1
+    set at $from
+    if {[string range $bytes $from [expr {min($to, $from + [string length $delim]) - 1}]] ne $delim
+            && [set at [Seek $bytes $needle $from $to]] >= 0} { incr at }
     set closed 0
     while {$at >= 0} {
-        set end [string first "\n" $body $at]
-        if {$end < 0} { set end $n }
-        set l [string trimright [string range $body $at $end-1] "\r \t"]
+        set end [Seek $bytes $lf $at $to]
+        if {$end < 0} { set end $to }
+        set l [string trimright [string range $bytes $at $end-1] "\r \t"]
         if {$l eq $delim || $l eq "$delim--"} {
             # The part runs to the LF before this line (none for a part
             # with no line).
-            if {$from >= 0} {
-                lappend parts [string range $body $from $at-2]
+            if {$start >= 0} {
+                lappend parts [CutLineEnd $bytes $start [expr {$at - 1}]]
                 if {[llength $parts] > $MAX_PARTS} { Fail TOO_MANY "more than $MAX_PARTS MIME entities" }
             }
             if {$l ne $delim} { set closed 1; break }
-            set from [expr {$end + 1}]
+            set start [expr {$end + 1}]
         } elseif {[incr near] > $MAX_NEAR} {
             Fail BAD "a boundary the body is full of"
         }
         # The next line that begins with the delimiter, this line's end
         # included: two delimiters may follow each other.
-        set at [string first "\n$delim" $body $end]
+        set at [Seek $bytes $needle $end $to]
         if {$at >= 0} { incr at }
     }
     # An unterminated last part counts (mail software truncates): the
     # lines after the last delimiter, when it was not the body's last.
-    if {!$closed && $from >= 0 && $from <= $n} { lappend parts [string range $body $from end] }
-    # The line end before a delimiter belongs to it (RFC 2046 5.1.1).
-    lmap p $parts { CutLineEnd $p }
+    if {!$closed && $start >= 0 && $start <= $to} { lappend parts [CutLineEnd $bytes $start $to] }
+    return $parts
 }
 
-proc ::tacky::xmpp::chatmail::mime::CutLineEnd {p} {
-    if {[string index $p end] eq "\n"} { set p [string range $p 0 end-1] }
-    if {[string index $p end] eq "\r"} { set p [string range $p 0 end-1] }
-    return $p
+# FROM..TO without a line end at its end: the one before a delimiter belongs
+# to that (RFC 2046 5.1.1).
+proc ::tacky::xmpp::chatmail::mime::CutLineEnd {bytes from to} {
+    if {$to > $from && [string index $bytes $to-1] eq "\n"} { incr to -1 }
+    if {$to > $from && [string index $bytes $to-1] eq "\r"} { incr to -1 }
+    list $from [expr {max($from, $to)}]
 }
 
 # A text part's body as a string, by its charset.

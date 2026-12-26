@@ -374,20 +374,60 @@ proc ::t::hostile {name} {
             for {set i 0} {$i < 100} {incr i} { append ps "--b\r\nX: [string repeat a 50000]\r\n\r\nx\r\n" }
             return $mixed$ps
         }
+        open-parts {
+            set ps ""
+            for {set i 0} {$i < 120} {incr i} { append ps "--b\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\nx\r\n" }
+            return "$mixed$ps[string repeat \n [expr {$big - 10000}]]"
+        }
         boundary { return "Content-Type: multipart/mixed; boundary=[string repeat a 129]\r\n\r\nx" }
     }
 }
 test chatmail-mime-hostile-shapes-are-bounded {
     the largest mail of each hostile shape is refused, or read, without holding the caller
 } -body {
-    lmap n {dashes dash-lines empty-parts structured addresses long-list quoted headers parts-headers boundary} {
+    lmap n {dashes dash-lines empty-parts structured addresses long-list quoted headers parts-headers open-parts boundary} {
         set m [::t::hostile $n]
         set at [clock milliseconds]
         set failed [catch {$::t::C read $m} e o]
         set took [expr {[clock milliseconds] - $at}]
         list $n [expr {$failed ? [lindex [dict get $o -errorcode] 2] : "read"}] [expr {$took < 8000 ? "" : "$took ms"}]
     }
-} -result {{dashes read {}} {dash-lines BAD {}} {empty-parts TOO_MANY {}} {structured TOO_LARGE {}} {addresses TOO_MANY {}} {long-list TOO_LARGE {}} {quoted TOO_LARGE {}} {headers TOO_MANY {}} {parts-headers TOO_LARGE {}} {boundary BAD {}}}
+} -result {{dashes read {}} {dash-lines BAD {}} {empty-parts TOO_MANY {}} {structured TOO_LARGE {}} {addresses TOO_MANY {}} {long-list TOO_LARGE {}} {quoted TOO_LARGE {}} {headers TOO_MANY {}} {parts-headers TOO_LARGE {}} {open-parts read {}} {boundary BAD {}}}
+
+# The most memory the process held while BODY ran, over what it held before
+# it, in MiB (Linux: the mark is set back by /proc/self/clear_refs).
+testConstraint memorymark [expr {![catch {
+    set f [open /proc/self/clear_refs w]
+    puts $f 5
+    close $f
+}]}]
+proc ::t::grew {body} {
+    set st {{k} {
+        set f [open /proc/self/status]
+        set d [::read $f]
+        close $f
+        regexp "$k:\\s+(\\d+)" $d -> v
+        expr {$v / 1024}
+    }}
+    set f [open /proc/self/clear_refs w]
+    puts $f 5
+    close $f
+    set was [apply $st VmRSS]
+    uplevel 1 $body
+    expr {[apply $st VmHWM] - $was}
+}
+test chatmail-mime-nesting-costs-no-more-than-the-part {
+    a large part inside eight levels of multipart is read in about the memory the part alone takes
+} -constraints memorymark -body {
+    set size [expr {20 * 1048576}]
+    set m "Content-Type: text/plain\r\n\r\n[string repeat "0123456789 abcdefghijklmnopqrstu\r\n" [expr {$size / 34}]]"
+    for {set i 0} {$i < 8} {incr i} {
+        set m "Content-Type: multipart/mixed; boundary=b$i\r\n\r\n--b$i\r\n$m\r\n--b$i--\r\n"
+    }
+    set m [binary format a* $m]
+    set mib [::t::grew { set r [$::t::C read $m] }]
+    list [dict get $r cut] [expr {$mib < 6 * $size / 1048576 ? "" : "$mib MiB"}]
+} -cleanup { unset -nocomplain m r } -result [list [expr {20 * 1048576 / 34 * 34}] {}]
 
 test chatmail-text-is-cut-not-halved {
     a text over the bound is cut to it, and no character is halved on the way
