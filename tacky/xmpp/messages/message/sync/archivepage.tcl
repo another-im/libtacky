@@ -632,8 +632,12 @@ tacky::type tacky_message_archivepage {
         $message mds resolve
         foreach jid $chats {
             if {[dict get [$store ownRead $jid] read_ts] != 0} continue
-            set own [$store newestOwnTs $jid]
-            if {$own ne ""} { $message mds noteOwn $jid $own }
+            # (of a room also what is from before we first came into it,
+            # whoever wrote it: the later of the two)
+            foreach ts [list [$store newestOwnTs $jid] \
+                    [if {[string match {*\?join} $jid]} { $message RoomHistoryEdge $jid }]] {
+                if {$ts ne ""} { $message mds noteOwn $jid $ts }
+            }
         }
         $message mds seed
     }

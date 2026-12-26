@@ -327,6 +327,7 @@ tacky::type tacky_message {
     delegate method PumpRoomWalks to roomwalks
     delegate method RoomFrontier to roomwalks
     delegate method RoomSyncing to roomwalks as syncing
+    delegate method RoomHistoryEdge to roomwalks as historyEdge
     component unreadspans -public unreadspans
     delegate method StoredEdge to unreadspans as storedEdge
     delegate method MarkOlderThanStored to unreadspans as olderThanStored

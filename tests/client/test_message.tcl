@@ -2682,7 +2682,7 @@ proc first_join_general {results} {
     $::_client conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
         j query -ns http://jabber.org/protocol/disco#info {
             j identity -category conference -type text -name General
-            foreach f {http://jabber.org/protocol/muc https://ns.another.im/mux/0 urn:xmpp:mam:2 urn:xmpp:sid:0} { j feature -var $f }
+            foreach f {http://jabber.org/protocol/muc https://ns.another.im/mux/0 urn:xmpp:mam:2 urn:xmpp:sid:0 urn:xmpp:occupant-id:0} { j feature -var $f }
             foreach {type fields} [list https://ns.another.im/room/1 {kind forum} \
                     https://ns.another.im/mux/0#channel [list kind lobby room $room]] {
                 j x -ns jabber:x:data -type result {
@@ -2694,6 +2694,7 @@ proc first_join_general {results} {
     }]
     $::_client conn feed [j presence -from $room/me {
         j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member; j status -code 110 }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
     }]
     update
     tacky_mam_answer [tacky_room_query $room] $results true
@@ -2727,6 +2728,26 @@ foreach {what earlier unread told} {
             first_join_general [first_join_general_lines [msg_recent_stamp 1]]
             list [$::_client message messagestore unreadCount forum@tg.example.com?join] $::told
         } -result [list $unread $told]
+}
+
+# A line of ours, written by another device, is no end of the history a first
+# join brings: what others wrote after it is from before we came as well.
+foreach answered {1 0} {
+    test message-room-first-join-past-our-own-line-$answered \
+        "a first join whose page has a line of ours and then two of others: nothing of it is unread, the read points' answer in before the page ($answered) or after it" \
+        {*}$msg_common -body {
+            $::_client conn configure -bound-jid $::acc/res
+            $::_client conn fire_ready 0
+            if {$answered} { first_join_points }
+            set own [mam_result_with g0 [msg_recent_stamp 9] [j message -type groupchat -from forum@tg.example.com/me -id mine-0 {
+                j body -body "my line"
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-me
+            }]]
+            first_join_general [list $own {*}[first_join_general_lines [msg_recent_stamp 8]]]
+            if {!$answered} { first_join_points }
+            list [expr {[$::_client message messagestore newestOwnTs forum@tg.example.com?join] ne ""}] \
+                [$::_client message messagestore unreadCount forum@tg.example.com?join]
+        } -result {1 0}
 }
 
 # A MUC/Sub copy of the room's in our own archive says that the account was in

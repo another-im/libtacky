@@ -24,6 +24,7 @@ if 0 {
       pinStart CHAT ?TS?  where its walk is to start is kept before a copy
                           the account's archive had becomes its newest row
       joining ROOM        our join of it is on its way
+      historyEdge CHAT    the stamp of its newest line from before we came
       askAgain CHAT ?ON?  a room we are in is asked on the resumed stream, as
                           one whose walk the drop cut
 
@@ -898,12 +899,19 @@ tacky::type tacky_message_roomwalks {
         if {[lindex $came 1] eq "0"} { $self Came $roomChatJid [lreplace $came 1 1 1] }
     }
 
+    # The stamp of the newest line stored of the room from before we came into
+    # it, "" for none.
+    method historyEdge {roomChatJid} {
+        set at [lindex [$self Came $roomChatJid] 0]
+        if {$at in {"" 0}} { return "" }
+        lindex [$walkstarts storedBelow [list $roomChatJid] [$message ToServerClock $at]] 2
+    }
+
     # The room's page is stored: what is from before we came is read, unless
     # a read point of ours, or of another device's (mds seed), says how far.
     method HistoryRead {roomChatJid} {
-        set at [lindex [$self Came $roomChatJid] 0]
-        if {$at in {"" 0} || [dict get [$store ownRead $roomChatJid] read_ts] != 0} return
-        lassign [$walkstarts storedBelow [list $roomChatJid] [$message ToServerClock $at]] - - ts
+        if {[dict get [$store ownRead $roomChatJid] read_ts] != 0} return
+        set ts [$self historyEdge $roomChatJid]
         if {$ts eq ""} return
         $message mds noteOwn $roomChatJid $ts
         $message mds seed
