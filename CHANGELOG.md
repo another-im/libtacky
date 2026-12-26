@@ -8,6 +8,9 @@ Security
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - log: the `data` of a failed call is left out of a trace, as its `body` is
 
+Fixes
+- avatar: on Openfire a nickname set right after a new picture no longer brings the old picture back in the vCard
+
 ## 1.5-rc3 — 2026-12-26
 
 Changes since 1.5.0-rc2. Versions are named 1.5-rc3, 1.5, 1.5-1 from here on.
