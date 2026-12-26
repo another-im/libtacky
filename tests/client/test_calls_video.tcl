@@ -2807,6 +2807,62 @@ test video-two-a-screen-over-before-its-stream-came {the peer's screen, accepted
         list [dict get [lindex [c.calls list] 0] video_track] [v_events $sid <VideoTrack>]
     } -result {/f/camera {}}
 
+test video-native-peer-adds-twice-while-the-path-is-broken {a second content-add while the first waits for the path: rejected, or for a peer that takes two videos turned away with a tie-break, and the first is taken once the path is back} \
+    {*}$native_env -body {
+        v2_caps
+        lmap how {one two} {
+            set sid [v2_call $how 0]
+            mockrtc::fire [vn_pc $sid] connectionState state disconnected
+            c.conn feed [v_action $sid content-add [list [v_content responder v1]] ca1]
+            c.conn feed [v_action $sid content-add [list [v_content responder v2]] ca2]
+            set row [list [v_sent] [v2_error ca2] [llength [vn_calls set-remote-description]]]
+            mockrtc::fire [vn_pc $sid] connectionState state connected
+            v2_settle
+            lappend row [v_mlines [vn_remote_sdp offer]] [dict get [calls_state] $sid held_add]
+            c.calls hangup -sid $sid
+            set row
+        }
+    } -result {{{{content-reject v2}} {} 0 {{audio 9 0} {video 9 v1}} {}} {{} {conflict tie-break} 0 {{audio 9 0} {video 9 v1}} {}}}
+
+test video-native-hung-up-while-an-add-waits-for-the-path {a call that ends while the peer's content-add waits for the path: its timer goes with it} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call two 0]
+        mockrtc::fire [vn_pc $sid] connectionState state disconnected
+        c.conn feed [v_action $sid content-add [list [v_content responder v1]] ca1]
+        set out [c.calls.record timed $sid held]
+        c.calls hangup -sid $sid
+        lappend out [c.calls.record timed $sid held] [dict exists [calls_state] $sid]
+    } -result {1 0 0}
+
+test video-native-camera-on-before-the-first-connect {a camera turned on after the accept and before the path first connects is offered at once: only a path that ran and broke is waited for} \
+    {*}$native_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+        v_answer_extdisco
+        mockrtc::fire [vn_pc $sid] localDescription sdp $::AUDIO_OFFER sdpType offer
+        c.conn feed [v_accept $sid]
+        vn_mark
+        c.calls set_video -sid $sid -on 1
+        list [llength [vn_calls add-track]] [dict get [calls_state] $sid video_due]
+    } -result {1 {}}
+
+test video-the-page-adds-and-never-reports-a-state {a page that never reports a connection state: its content-add goes out and the peer's is given to it, nothing waits} \
+    {*}$page_two_env -body {
+        set sid [c.calls start -to peer@example.com -video 1]
+        c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+        v_answer_extdisco
+        v2_answers two
+        c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+        c.conn feed [va_accept $sid [list [va_audio 0] [va_video 1]]]
+        c.conn clear
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.calls local_description -sid $sid -type offer -sdp [v2_offer {1 video sendrecv 9 2 screen sendonly 9}]
+        v2_taken $sid
+        v2_theirs $sid
+        list [v_sent] [v_mlines [v_remote_sdp $sid offer]] [dict get [calls_state] $sid held_add]
+    } -result {{{content-add 2}} {{audio 9 0} {video 9 1} {video 9 2} {video 9 s1}} {}}
+
 test video-two-the-page-offers-into-a-stop-and-share {the peer stops its share and shares again at once while the page offers its own: the page is told to offer again and gets no answer, its share goes on, the peer's new screen is taken, and the page's next offer goes out} \
     {*}$page_two_env -body {
         set sid [v2_page_callee]

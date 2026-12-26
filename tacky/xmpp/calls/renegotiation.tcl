@@ -570,7 +570,14 @@ tacky::type tacky_calls_renegotiation {
             return
         }
         set why [$self RenegBlocked $sid]
-        if {$why eq "" && !$late && [$self PathDown $sid] && [$record get $sid held_add] eq ""} {
+        if {$why eq "" && [$record get $sid held_add] ne ""} {
+            # One at a time: its add before this one still waits here.
+            if {[$calls TwoVideoPeer $sid]} {
+                $calls IqError $stanza tie-break
+                return
+            }
+            set why "another content-add of the peer's waits for the media path"
+        } elseif {$why eq "" && !$late && [$self PathDown $sid]} {
             $record set $sid held_add [list $stanza $jingle $sid $from]
             $self HoldForPath $sid
             return
