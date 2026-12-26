@@ -510,6 +510,7 @@ tacky::type tacky_omemo_host {
         switch -- $opts(-event) {
             <TrustList>  { $omemo EmitTrustList $opts(-jid) }
             <BlindTrust> { $client emit omemo <BlindTrust> -value [$omemo blind_trust] }
+            <Listed>     { $omemo TellListed }
             <NewDevice>  { $omemo PullNewDevice [if {[info exists opts(-jid)]} {string cat $opts(-jid)}] }
             <Enabled>    {
                 $client emit omemo <Enabled> -jid $opts(-jid) -value [$self IsEnabled $opts(-jid)]

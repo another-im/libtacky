@@ -884,6 +884,7 @@ tacky::type tacky_omemo {
     delegate method SchedulePublishBundle to publishing
     delegate method PruneOwnDevice to publishing
     delegate method RequireOwnListed to publishing
+    delegate method TellListed to publishing
     delegate method ByHand to publishing
     delegate method OffByHand to publishing
     delegate method Retired to publishing
@@ -904,7 +905,12 @@ tacky::type tacky_omemo {
     delegate method InboundListFetch to listing
     delegate method ListKnown to listing
     delegate method ListOf to listing
-    delegate method OwnListIs to listing
+    # Our $p list as the server holds it: the host is told of this device's
+    # place on it.
+    method OwnListIs {p devices} {
+        $listing OwnListIs $p $devices
+        $publishing NoteListed
+    }
     delegate method OwnListUnknown to listing
     delegate method OwnListCount to listing
     delegate method OwnFlight to listing
@@ -1551,6 +1557,7 @@ tacky::type tacky_omemo {
             # of ours added or removed, or one our prune took off, is every
             # send's recipient or no longer one.
             if {$changed} { $self EmitTrustList $jid 1 }
+            $publishing NoteListed
             $client bus publish omemo:<SelfReady>
             return
         }

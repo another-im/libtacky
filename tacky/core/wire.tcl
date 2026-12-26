@@ -808,6 +808,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/<FingerprintChanged> {dict {device int}}
         omemo/<DecryptFailed>      {dict {device int}}
         omemo/<IdentityReady>      {dict {device int}}
+        omemo/<Listed>             {dict {device int profiles list}}
         omemo/<NewDevice>          {dict {device int profiles list own bool}}
         omemo/<TrustSynced>        {dict {device_ids {list int}}}
 

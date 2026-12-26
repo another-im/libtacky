@@ -9,6 +9,8 @@ if 0 {
     again, seldom, sooner when many went (SchedulePublishBundle). Our
     devices found gone are taken off a list together (PruneOwnDevice).
 
+    The host is told when others can write to this device (NoteListed).
+
     The checks it keeps: nothing is encrypted while a list that is to name
     us waits (RequireOwnListed); what a wipe takes off, and this device once
     retired, is on no list this builds (PublishDevicelist); a list that
@@ -73,6 +75,12 @@ tacky::type tacky_omemo_publish {
     variable ListHeld {}
     variable BundlesUp {}
 
+    # Profile -> 1: the server said on this connection that it has a bundle
+    # of this device's identity; and {device profiles} as <Listed> last told
+    # it, "" before the first on a connection (TellListed).
+    variable BundleThere {}
+    variable ListedTold ""
+
     # Wipes of our own identities (WipeOwn): whether one runs, profile -> the
     # ids it takes off that list (PublishDevicelist leaves them out
     # meanwhile), and the readings of our publications in flight
@@ -99,6 +107,35 @@ tacky::type tacky_omemo_publish {
         jlog debug "OMEMO $n spent pre-keys still on our bundles, near the store's cap: up again now"
         set RepublishAt $now
         set RepublishToken [tacky::clock after idle [mymethod FlushPublishBundle]]
+    }
+
+    # <Listed>, when what it says changed: the profiles under which others
+    # can write to this device, our list naming it and its bundle being there
+    # both by the server's word (an answer, an ack, a +notify), never by what
+    # we sent. The first on a connection waits until there is one.
+    method NoteListed {} {
+        if {![$omemo IdentityLoaded]} return
+        set now [$self ListedNow]
+        if {$now eq $ListedTold || ($ListedTold eq "" && ![llength [lindex $now 1]])} return
+        $self TellListed
+    }
+    method TellListed {} {
+        set ListedTold [$self ListedNow]
+        lassign $ListedTold device profiles
+        $client emit omemo <Listed> -device $device -profiles $profiles
+    }
+    method ListedNow {} {
+        set own [$omemo DeviceId]
+        list $own [lmap p $::xmpp::client::omemo::PROFILES {
+            if {![dict exists $BundleThere $p] || $own ni [$omemo ListOf [$omemo AccountJid] $p]} continue
+            set p
+        }]
+    }
+
+    # Whether the server has a bundle of ours under $p, by its word.
+    method BundleIs {p there} {
+        if {$there} { dict set BundleThere $p 1 } else { dict unset BundleThere $p }
+        $self NoteListed
     }
 
     # This device put on our $p list when it is missing there, taken off
@@ -273,12 +310,16 @@ tacky::type tacky_omemo_publish {
                 if {$holdList} { $self ReleaseOwnList $p }
                 return
             }
+            $self BundleIs $p 0
             $self DoPublishBundle $p $local $holdList $gone
             return
         }
         set server [$omemo FindBundle $stanza $p $Device]
-        if {$server ne "" && ![catch {bundleFromNode $server $p} published]
-            && [sameBundle $published $local]} {
+        set readable [expr {$server ne "" && ![catch {bundleFromNode $server $p} published]}]
+        # An older one of ours counts too: we hold what it offers.
+        $self BundleIs $p [expr {$readable
+            && [dict get $published identity_key] eq [dict get $local identity_key]}]
+        if {$readable && [sameBundle $published $local]} {
             $omemo SpentPublished $p $gone
             if {$holdList} { $self ReleaseOwnList $p }
             return
@@ -329,6 +370,8 @@ tacky::type tacky_omemo_publish {
             # bundle was removed.
             if {$Retired == 2 && $Device ni [$omemo ListOf $accountJid $p]} {
                 $client iq request -type set -payload [$omemo OwnBundleRemoval $p]
+            } else {
+                $self BundleIs $p 1
             }
         }
         # Refused: the list goes out all the same rather than leave this
@@ -505,9 +548,14 @@ tacky::type tacky_omemo_publish {
     method down {} {
         set ListHeld {}
         set LabelFixed 0
+        set BundleThere {}
+        set ListedTold ""
     }
-    # The pre-keys counted were of the keys that are gone.
-    method closed {} { set SpentSince 0 }
+    # The pre-keys counted, and the bundles, were of the keys that are gone.
+    method closed {} {
+        set SpentSince 0
+        set BundleThere {}
+    }
 }
 # The module's procs by their bare names, as its methods call them.
 namespace eval ::tacky_omemo_publish { namespace path [list ::xmpp::client::omemo ::tacky_omemo {*}[namespace path]] }

@@ -194,3 +194,98 @@ test omemo-publish-nothing-encrypted-before-we-are-listed {while our lists wait 
         catch {c omemo PlanWith romeo@montague.lit legacy} msg
         list $before [expr {$::ompub_ready > 0}] [string match "our device is not on our*" $msg]
     } -result {{1 TACKY_OMEMO_NOT_READY 1} 1 0}
+
+# -- <Listed>: when others can write to this device --------------------------------
+
+# What <Listed> said since the last `clear`: its profiles, "?" beside those
+# told with another device id than device_id's.
+proc ::test::ompub::listed {} {
+    lmap e [c events <Listed>] {
+        set ps [dict get $e -profiles]
+        if {[dict get $e -device] != [c omemo device_id]} { lappend ps ? }
+        set ps
+    }
+}
+
+test omemo-listed-after-the-server-has-the-lists {at a first sign-in <Listed> names a version once the server has acknowledged the bundle and the list, not when they were sent, and grows to both} \
+    {*}$common -body {
+        srv hold [::xmpp::client::omemo::devicesNode v2]
+        srv hold [::xmpp::client::omemo::devicesNode legacy]
+        c ready
+        ::test::ompub::settle
+        set sent [llength [lmap s [c written] {
+            if {![string match *device* [xsearch $s pubsub publish -get @node]]} continue
+            set s
+        }]]
+        set before [::test::ompub::listed]
+        srv unhold [::xmpp::client::omemo::devicesNode legacy]
+        ::test::ompub::settle
+        set half [::test::ompub::listed]
+        srv unhold [::xmpp::client::omemo::devicesNode v2]
+        ::test::ompub::settle
+        list $sent $before $half [::test::ompub::listed]
+    } -result {2 {} legacy {legacy {v2 legacy}}}
+
+test omemo-listed-not-for-a-refused-list {a list or a bundle the server refuses leaves its version out, whatever was sent} \
+    {*}$common -body {
+        srv refuse [::xmpp::client::omemo::devicesNode v2] forbidden
+        ::test::ompub::up
+        c omemo pull -event <Listed>
+        set list [::test::ompub::listed]
+        c disconnect
+        c clear
+        srv accept [::xmpp::client::omemo::devicesNode v2]
+        srv drop $::test::ompub::JBARE [::xmpp::client::omemo::bundlesNode v2]
+        srv refuse [::xmpp::client::omemo::bundlesNode v2] forbidden
+        c ready
+        ::test::ompub::settle
+        list $list [::test::ompub::listed]
+    } -result {legacy legacy}
+
+test omemo-listed-once-a-connection {a reconnect tells it again once the server was asked, a resumed stream and a bundle put up again do not} \
+    {*}$common -body {
+        ::test::ompub::up
+        c disconnect
+        set down [::test::ompub::listed]
+        c ready
+        set asked [::test::ompub::listed]
+        ::test::ompub::settle
+        set again [lindex [::test::ompub::listed] end]
+        c clear
+        c resumed
+        ::test::ompub::settle
+        foreach p {v2 legacy} { c omemo PublishBundle $p }
+        ::test::ompub::settle
+        set quiet [::test::ompub::listed]
+        c omemo pull -event <Listed>
+        list $down $asked $again $quiet [::test::ompub::listed]
+    } -result {{} {} {v2 legacy} {} {{v2 legacy}}}
+
+test omemo-listed-overwritten-by-another-device {a list another device of ours writes without this one takes its version away, and gives it back once this device's own is acknowledged} \
+    {*}$common -body {
+        ::test::ompub::up
+        srv hold [::xmpp::client::omemo::devicesNode v2]
+        c omemo ApplyDevicelist $::test::ompub::JBARE v2 5151
+        ::test::ompub::settle
+        set gone [::test::ompub::listed]
+        srv unhold [::xmpp::client::omemo::devicesNode v2]
+        ::test::ompub::settle
+        list $gone [::test::ompub::listed]
+    } -result {legacy {legacy {v2 legacy}}}
+
+test omemo-listed-nothing-once-retired {a device that takes itself off the lists is on none, and says so} \
+    {*}$common -body {
+        ::test::ompub::up
+        c omemo retireDevice
+        ::test::ompub::settle
+        ::test::ompub::listed
+    } -result {legacy {}}
+
+test omemo-listed-anew-for-a-new-identity {a wiped device's new identity stands nowhere at first, then under both versions} \
+    {*}$common -body {
+        ::test::ompub::up
+        c omemo wipe_own_device -device [c omemo device_id]
+        ::test::ompub::settle
+        set told [::test::ompub::listed]
+        list [expr {"" in $told || "?" in [join $told]}] [lindex $told end]
+    } -result {1 {v2 legacy}}

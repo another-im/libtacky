@@ -5,6 +5,7 @@
 Changes since 1.5-rc3.
 
 For the host application
+- omemo: `<Listed>` says under which OMEMO versions others can write to this device now, once the server has its device list and bundle; also by `pull`. A message sent to the account before that cannot be read on this device
 - omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
 - matrix: a device of the user's own gets the keys of older messages only once its codes were compared, no longer because it was marked as trusted: `devices` says so in `compared`. Offer the comparison for one with `trust` `verified` and `compared` false; one marked before this version, or trusted before 1.4.0, has to be compared once
 - matrix: `trust` takes `compared_key`, the Ed25519 key the user compared: send it where your own window compares keys, never for a tap

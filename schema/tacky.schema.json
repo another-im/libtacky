@@ -12009,12 +12009,12 @@
         },
         "pull": {
           "kind": "request",
-          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <ChatState>, <BlindTrust>, <RoomStatus>, <NewDevice>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>. <NewDevice> is re-emitted for every device still waiting for the user (undecided and not taken by blind trust), of `jid` alone when it is given, of every JID (our own account's included) when it is not. Since 1.2.0, a pull while the session's read of the account's trust decisions (since 1.4.0 the sync store's verified tier, and on a device that has not moved them yet the old node https://ns.another.im/omemo-trust/0 after it; before, that node) is still out -- at a start, from the account's `connected` -- is answered once that read is in, or after 20 seconds at most, so a device our other device decided about while this one was away is not told; one while no session is up or coming up, or once the read is in, is answered at once.",
+          "doc": "Re-emit an OMEMO event (<TrustList>, <Enabled>, <ChatState>, <BlindTrust>, <Listed>, <RoomStatus>, <NewDevice>) for a late listener; `jid` is the chat's, or the room's for <RoomStatus>. <NewDevice> is re-emitted for every device still waiting for the user (undecided and not taken by blind trust), of `jid` alone when it is given, of every JID (our own account's included) when it is not. Since 1.2.0, a pull while the session's read of the account's trust decisions (since 1.4.0 the sync store's verified tier, and on a device that has not moved them yet the old node https://ns.another.im/omemo-trust/0 after it; before, that node) is still out -- at a start, from the account's `connected` -- is answered once that read is in, or after 20 seconds at most, so a device our other device decided about while this one was away is not told; one while no session is up or coming up, or once the read is in, is answered at once.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "event": {"type": "string", "required": true, "doc": "An event name, without the angle brackets."},
-            "jid": {"type": "jid", "required": false, "doc": "The JID the call is about (a contact, a room or a service, as the method says); needed by every event but <BlindTrust> and <NewDevice>."}
+            "jid": {"type": "jid", "required": false, "doc": "The JID the call is about (a contact, a room or a service, as the method says); needed by every event but <BlindTrust>, <Listed> and <NewDevice>."}
           },
           "reply": "string"
         },
@@ -12208,7 +12208,7 @@
           }
         },
         "IdentityReady": {
-          "doc": "A new OMEMO identity was made for the account: device_id and own_fingerprint answer it from now on. Sent once, when a new account (or one restored from a backup, which makes a new device) has read both of our own device lists; an identity kept in the store is there from the start and sends none.",
+          "doc": "A new OMEMO identity was made for the account: device_id and own_fingerprint answer it from now on. Sent once, when a new account (or one restored from a backup, which makes a new device) has read both of our own device lists; an identity kept in the store is there from the start and sends none. Nobody can write to the device yet: <Listed> says when.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -12234,6 +12234,15 @@
             "device": {"type": "int", "doc": "The other device of ours."},
             "reason": {"type": "string", "doc": "Why, one word: `key_mismatch`."},
             "role": {"type": "string", "doc": "`shown` or `scanned`, as in <LinkVerified>."}
+          }
+        },
+        "Listed": {
+          "doc": "Under which OMEMO versions others can write to this device now: our device list on the server names it and its bundle is there, both by the server's word. A message sent to this account before that cannot be read here. Sent once per connection when the first version is so, again when the versions change: one more, one gone (another device of ours wrote a list without this one: it puts itself back, and is told again), or a new identity (`profiles` empty until it is listed). Before the first on a connection nothing is known; a version whose list or bundle could not be read or published stays out. Pullable.",
+          "since": "1.5",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "device": {"type": "int", "required": true, "doc": "Our device id, as device_id; 0 (by a pull) while there is no identity."},
+            "profiles": {"type": "list<string>", "required": true, "doc": "The versions, newest first: `v2` (OMEMO 2) and `legacy` (OMEMO 0.3). A contact that speaks one version alone reaches this device only under that one."}
           }
         },
         "MembersUnreachable": {
