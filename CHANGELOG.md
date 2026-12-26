@@ -43,6 +43,7 @@ Security
 - omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too
 - http: what a crash left on the disk of an `upload` of `data` is deleted at the next start
 - deltachat: a mail of many levels, one part inside another, is read in the memory its content takes; a mail of 40 MiB in eight levels took 3 GB
+- deltachat: the header of a call's mail that is made of thousands of pieces no longer holds the library for many seconds
 
 Fixes
 - notify: with the inbox of a locked store full, `<Sealed>` and `<SealedRead>` still tell of new messages and of chats read elsewhere; they stopped

@@ -120,12 +120,15 @@ proc ::tacky::xmpp::client::chatmailcall::Unword {value} {
     if {[string length $value] > 2 * $SDP_MAX} { return "" }
     set v [regsub -all {\s+} $value ""]
     if {$v eq ""} { return "" }
+    # The words in one pass, and nothing between them.
     set out ""
-    while {$v ne ""} {
-        if {![regexp -nocase {^=\?utf-8\?b\?([A-Za-z0-9+/=]*)\?=(.*)$} $v -> b64 v]} { return "" }
+    set size 0
+    foreach {word b64} [regexp -all -inline -nocase {=\?utf-8\?b\?([A-Za-z0-9+/=]*)\?=} $v] {
+        incr size [string length $word]
         if {[catch {binary decode base64 -strict $b64} bytes]} { return "" }
         append out $bytes
     }
+    if {$size != [string length $v]} { return "" }
     if {[catch {encoding convertfrom -profile strict utf-8 $out} text]} { return "" }
     if {[string length $text] > $SDP_MAX} { return "" }
     return $text

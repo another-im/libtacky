@@ -668,6 +668,18 @@ test mailcall-a-start-mail-without-a-description-is-no-call \
         list [llength [lsearch -all -index 0 [::mc::events] <Incoming>]] [llength [::mc::sent c]]
     } -result {0 0}
 
+test mailcall-a-header-of-many-words-is-read-in-one-pass \
+    {a header of 6500 encoded words is read at once; one with something between, before or after its words is none} \
+    -body {
+        set w =?utf-8?B?QQ==?=
+        set at [clock milliseconds]
+        set n [string length [::mc::unword [string repeat "$w\n " 6500]]]
+        ::mc::unword [string repeat =?utf-8?b??= 10000]
+        set took [expr {[clock milliseconds] - $at}]
+        list $n [expr {$took < 1500 ? "" : "$took ms"}] \
+            [lmap v [list $w=?UTF-8?b?Qg==?= ${w}x$w x$w ${w}x "" plain] { ::mc::unword $v }]
+    } -result {6500 {} {AB {} {} {} {} {}}}
+
 test mailcall-a-call-in-the-clear-from-a-mail-contact-rings-nobody \
     {a JMI propose on the stream from a gateway's contact (with the device's own key such a call can only be the gateway's) is ignored: no ring, nothing answered} \
     {*}$::mc::common -body {
