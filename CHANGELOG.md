@@ -1,5 +1,12 @@
 # Changes
 
+## 1.5 — unreleased
+
+Changes since 1.5-rc5.
+
+Fixes
+- omemo: a device of an account whose list names more than 128 devices no longer publishes the list over and over while it is connected, nor takes other devices off it. Our own list is read up to 512 devices; a device that finds it full leaves it alone, with a warning in the log
+
 ## 1.5-rc5 — 2026-12-27
 
 Changes since 1.5-rc4.

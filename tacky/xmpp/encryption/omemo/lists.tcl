@@ -423,7 +423,9 @@ tacky::type tacky_omemo_lists {
             jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
                 ignoring unusable device id(s) ([join $skipped {, }])"
         }
-        set max $::xmpp::client::omemo::MAX_LIST_DEVICES
+        set sender [$omemo SenderOf [xsearch $stanza -get @from]]
+        set max [expr {$sender eq [$omemo AccountJid] ? $::xmpp::client::omemo::MAX_OWN_LIST_DEVICES
+            : $::xmpp::client::omemo::MAX_LIST_DEVICES}]
         if {[llength $devices] > $max} {
             jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
                 [llength $devices] device ids, the first $max taken"
@@ -431,7 +433,7 @@ tacky::type tacky_omemo_lists {
             set labels [dict filter $labels script {id _} { expr {$id in $devices} }]
         }
         if {[prof $p labels]} {
-            dict set Labels [$omemo SenderOf [xsearch $stanza -get @from]] $labels
+            dict set Labels $sender $labels
         }
         return $devices
     }

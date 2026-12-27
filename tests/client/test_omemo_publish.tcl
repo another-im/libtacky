@@ -273,6 +273,51 @@ test omemo-listed-overwritten-by-another-device {a list another device of ours w
         list $gone [::test::ompub::listed]
     } -result {legacy {legacy {v2 legacy}}}
 
+# Our own list past a peer's bound, as an account of many old installs has it.
+proc ::test::ompub::long {n} {
+    set ids {}
+    for {set i 1} {$i <= $n} {incr i} { lappend ids $i }
+    foreach p {v2 legacy} {
+        srv put $::test::ompub::JBARE [::xmpp::client::omemo::devicesNode $p] current \
+            [::xmpp::client::omemo::deviceListToNode $p $ids {}]
+    }
+    return $ids
+}
+
+# How often $node was published since the last clear_publishes.
+proc ::test::ompub::times {node} { llength [lsearch -all -exact -index 1 [srv publishes] $node] }
+
+test omemo-own-list-longer-than-a-peers-bound {a new device of an account whose list names more than MAX_LIST_DEVICES is put on it once, after all the others, and stays quiet} \
+    {*}$common -body {
+        set ids [::test::ompub::long [expr {$::xmpp::client::omemo::MAX_LIST_DEVICES + 5}]]
+        ::test::ompub::up
+        set dev [c omemo device_id]
+        lmap p {v2 legacy} {
+            set node [::xmpp::client::omemo::devicesNode $p]
+            set there [::xmpp::client::omemo::deviceListFromNode [srv item $::test::ompub::JBARE $node current]]
+            set first [::test::ompub::times $node]
+            c omemo ApplyDevicelist $::test::ompub::JBARE $p \
+                [::c.omemo.listing ParseDevicelist [j message -from $::test::ompub::JBARE {
+                    j event -ns http://jabber.org/protocol/pubsub#event {
+                        j items -node $node { j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode $p $there {}] } }
+                    }
+                }] $p]
+            ::test::ompub::settle
+            list [expr {$there eq [list {*}$ids $dev]}] $first [::test::ompub::times $node]
+        }
+    } -result {{1 1 1} {1 1 1}}
+
+test omemo-own-list-full {a list of ours that names MAX_OWN_LIST_DEVICES already is left as it is, with a warning: read up to the bound, it would never show this device} \
+    {*}$common -body {
+        set ids [::test::ompub::long [expr {$::xmpp::client::omemo::MAX_OWN_LIST_DEVICES + 1}]]
+        ::test::ompub::up
+        list [lmap p {v2 legacy} {
+            set node [::xmpp::client::omemo::devicesNode $p]
+            list [::test::ompub::times $node] \
+                [expr {[::xmpp::client::omemo::deviceListFromNode [srv item $::test::ompub::JBARE $node current]] eq $ids}]
+        }] [llength [lsearch -all [::test::ompub::warnings] {*list is full*}]]
+    } -result {{{0 1} {0 1}} 2}
+
 test omemo-listed-nothing-once-retired {a device that takes itself off the lists is on none, and says so} \
     {*}$common -body {
         ::test::ompub::up

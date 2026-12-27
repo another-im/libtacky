@@ -154,6 +154,8 @@ tacky::type tacky_omemo_publish {
             if {[dict exists $ListHeld $p]} {
                 # ReleaseOwnList publishes it once our bundle is up.
                 dict set ListHeld $p 1
+            } elseif {[$self ListFull $p $devices]} {
+                return
             } else {
                 $self PublishDevicelist $p [linsert $devices end $Device]
             }
@@ -170,6 +172,15 @@ tacky::type tacky_omemo_publish {
                 dict set ListHeld $p label
             }
         }
+    }
+
+    # Whether our $p list names as many devices as are read of it: this one
+    # may be past them, and would be put on it again without end.
+    method ListFull {p devices} {
+        if {[llength $devices] < $::xmpp::client::omemo::MAX_OWN_LIST_DEVICES} { return 0 }
+        jlog warn "OMEMO own $p device list is full ([llength $devices] devices):\
+            this device is not put on it"
+        return 1
     }
 
     # Take this device off our published lists, for a session whose identity
@@ -228,7 +239,10 @@ tacky::type tacky_omemo_publish {
         set key [list $accountJid v2]
         if {![$omemo ListKnown {*}$key]} return
         set devices [$omemo ListOf {*}$key]
-        if {$Device ni $devices} { lappend devices $Device }
+        if {$Device ni $devices} {
+            if {[$self ListFull v2 $devices]} return
+            lappend devices $Device
+        }
         $self PublishDevicelist v2 $devices
         return
     }
@@ -547,7 +561,7 @@ tacky::type tacky_omemo_publish {
         set pruned [dict getdef $OwnPruned $p {}]
         set out [lmap d [$omemo ListOf [$omemo AccountJid] $p] { if {$d in $pruned} continue; set d }]
         set own [$omemo DeviceId]
-        if {!$Retired && $own ni $out} { lappend out $own }
+        if {!$Retired && $own ni $out && ![$self ListFull $p $out]} { lappend out $own }
         return $out
     }
 

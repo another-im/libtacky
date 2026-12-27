@@ -272,7 +272,7 @@ tacky::type tacky_omemo_retire {
         dict unset RetireLooking $p
         # A list cut at the bound is not all of it (ParseDevicelist).
         if {!$known || [$omemo Retired] != 2 || $Device ni $devices
-                || [llength $devices] >= $::xmpp::client::omemo::MAX_LIST_DEVICES
+                || [llength $devices] >= $::xmpp::client::omemo::MAX_OWN_LIST_DEVICES
                 || [dict getdef $RetireAgain $p 0] >= $::xmpp::client::omemo::RETIRE_ROUNDS} return
         dict incr RetireAgain $p
         $omemo PublishDevicelist $p $devices

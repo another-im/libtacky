@@ -519,6 +519,10 @@ namespace eval ::xmpp::client::omemo {
     # holds a handful (XEP-0384 names no limit); each id is a bundle fetch
     # and a stored row.
     variable MAX_LIST_DEVICES 128
+    # Our own list is read further: cut short it would not show this device,
+    # which puts itself on a list it is missing from, at every +notify again.
+    # One that is full by this bound is left as it is (OwnListRight).
+    variable MAX_OWN_LIST_DEVICES 512
     # A device of ours just listed is asked for its bundle again this soon,
     # this many times, doubling: a new device publishes its list before its
     # bundle.
