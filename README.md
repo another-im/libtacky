@@ -4,7 +4,7 @@ An XMPP client library in Tcl 9, Rust and C. It holds the protocol, the
 local store, end-to-end encryption, calls and file transfer. Apps talk to it
 through one JSON API. Tcl programs and gateways load its packages directly.
 
-Version 1.5-rc4. Licence GPL-3.0-only.
+Version 1.5-rc5. Licence GPL-3.0-only.
 
 Copyright (c) 2026 Another Foundation MTÜ. Code from other projects and
 contributors stays under its authors' own notices.
