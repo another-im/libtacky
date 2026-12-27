@@ -34,8 +34,10 @@
 # each (Lk, WsConnect, Media), the seam the native lanes meet.
 #
 # Session states, one session per chat (the room's `m.call` slot):
-#   joining    the room's call state read, the focus chosen, our delayed
-#              leave and membership sent, the token fetched
+#   joining    the room asked for its encryption where it is not known (no
+#              call of ours in a room without, code room-unencrypted), its
+#              call state read, the focus chosen, our delayed leave and
+#              membership sent, the token fetched
 #   connecting the SFU's WebSocket open, waiting for its JoinResponse
 #   joined     in the call
 #   resuming   the WebSocket dropped; reconnecting with the session's sid
@@ -1298,6 +1300,9 @@ tacky::type tacky_matrixrtc {
             jlog inform "matrixrtc: a MatrixRTC ring in $jid from $sender, not the peer ($peer), while our legacy call is out: rings as any"
             return 0
         }
+        # A MatrixRTC call in a chat without encryption is none we can join
+        # (OnSealed): our call is kept, and the ring rings as any.
+        if {![$m ChatWasEncrypted $jid]} { return 0 }
         set v $video
         foreach sid $ours {
             if {![catch {$client calls DriverState $sid} st] && $st ne "" && [dict get $st video]} { set v 1 }
@@ -1492,7 +1497,22 @@ tacky::type tacky_matrixrtc {
             $self Fail $jid no-e2ee "this device's media cannot encrypt a MatrixRTC call"
             return
         }
-        set n [dict get $Sess $jid gen_n]
+        [$self GwModule] CallSealed $jid [mymethod OnSealed $jid [dict get $Sess $jid gen_n]]
+    }
+
+    # Whether the room is encrypted (1, 0, or "" with WHY where the gateway
+    # did not say). In one that is not, Element Call sends its media in the
+    # clear and takes ours, always encrypted, for sound: a loud noise.
+    method OnSealed {jid n sealed {why ""}} {
+        if {![$self Current $jid $n]} return
+        if {$sealed eq ""} {
+            $self Fail $jid "" "the gateway did not say whether the room is encrypted ($why)"
+            return
+        }
+        if {!$sealed} {
+            $self Fail $jid room-unencrypted "the room is not encrypted, and no call of ours goes without encryption"
+            return
+        }
         set types [list [V T_MEMBER_A] {*}[V T_MEMBER_B] {*}[V T_SLOT]]
         $self Iq get $jid [j room-state -ns $::tacky::xmpp::client::matrixrtc::NS {
             foreach t $types { j type -body $t }

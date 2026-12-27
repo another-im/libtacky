@@ -424,7 +424,7 @@ tacky::type tacky_message_forwarding {
     # its source, and the reader gets the name, the size and the thumbnail
     # the way it would from a share sent in the clear.
     method wire {target header origBody share encMode} {
-        # Again: a row stored before 1.5-rc4, or while the room was another.
+        # Again: a row stored before 1.5.0, or while the room was another.
         set header [$self Shown $target $header]
         set fbEnd 0
         if {[dict size $share] > 0} {

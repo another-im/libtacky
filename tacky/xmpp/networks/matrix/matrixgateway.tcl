@@ -945,6 +945,21 @@ tacky::type tacky_matrixgateway {
         }
     }
 
+    # Whether CHAT is encrypted, for a MatrixRTC call: {*}CMD 1 | 0, or
+    # {*}CMD "" WHY. One not known to be is asked of the gateway each time:
+    # it may have been switched on since.
+    method CallSealed {chat cmd} {
+        set b [Bare $chat]
+        if {[$matrix ChatWasEncrypted $b]} { {*}$cmd 1; return }
+        $self RoomFacts $b [mymethod OnCallSealed $b $cmd]
+    }
+
+    method OnCallSealed {b cmd verdict {room ""}} {
+        if {$verdict eq "error"} { {*}$cmd "" "the room: $room"; return }
+        # A chat not begun is begun encrypted (PlanRoom).
+        {*}$cmd [expr {[$matrix ChatWasEncrypted $b] || ($verdict eq "missing" && [$self EncryptDms])}]
+    }
+
     method CallByEvents {b cmd} {
         if {[$matrix Enabled] && [$self CarriesCalls]} { {*}$cmd event; return }
         {*}$cmd "" "the gateway takes no calls in an encrypted chat"

@@ -1264,29 +1264,70 @@ test matrixrtc-a-ring-sealed-in-megolm-rings-too \
 
 # A legacy m.call.* call and a MatrixRTC call crossing in one DM (plain,
 # so our legacy events are the gateway's <event/>s, ::mxg::Events).
-proc ::mxr::plainDm {} {
+# ENCRYPTED 1 where a MatrixRTC call of ours is to go.
+proc ::mxr::plainDm {{encrypted 0}} {
     ::mxg::up c
-    ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+    ::mxg::newRoom $::mxg::BOBJID 1 $encrypted [dict create $::mxg::ME join $::mxg::BOB join]
 }
 proc ::mxr::sdp {} {
     return "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:bob1\r\na=ice-pwd:bobpwdbobpwdbobpwd\r\na=fingerprint:sha-256 CC:DD\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\n"
 }
+# (Inside Megolm in an encrypted DM, both ways.)
 proc ::mxr::legacyInvite {room {id legacy1}} {
-    ::mxg::fromBob $room m.call.invite [::mxg::M jobj call_id [::mxg::M jstr $id] party_id [::mxg::M jstr BOBPARTY] \
+    set invite [::mxg::M jobj call_id [::mxg::M jstr $id] party_id [::mxg::M jstr BOBPARTY] \
         version [::mxg::M jstr 1] lifetime [::mxg::M jint 60000] \
         offer [::mxg::M jobj type [::mxg::M jstr offer] sdp [::mxg::M jstr [::mxr::sdp]]]]
+    if {[dict get $::mxg::Rooms $room encrypted]} {
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        ::mxg::peer::sayContent BOBPHONEAA $room m.call.invite $invite $g
+    } else {
+        ::mxg::fromBob $room m.call.invite $invite
+    }
     ::mxg::pump
 }
-# Our plain legacy events of TYPE: {call_id reason}.
+# Our legacy events of TYPE: {call_id reason}.
 proc ::mxr::legacySent {type} {
-    lmap e $::mxg::Events {
-        if {[lindex $e 0] ne "message" || [lindex $e 3] ne $type} continue
-        list [::mxg::M jval [lindex $e 5] call_id] [::mxg::M jval [lindex $e 5] reason]
+    set out {}
+    foreach e $::mxg::Events {
+        if {[lindex $e 0] eq "message" && [lindex $e 3] eq $type} { lappend out [lindex $e 5] }
     }
+    foreach r [::mxg::peer::read BOBPHONEAA] { if {[lindex $r 0] eq $type} { lappend out [lindex $r 1] } }
+    lmap x $out { list [::mxg::M jval $x call_id] [::mxg::M jval $x reason] }
 }
 proc ::mxr::crossed {} {
     lmap e [::mxr::ev <Warning>] { if {[dict getdef $e -code ""] ne "call-crossed"} continue; dict get $e -jid }
 }
+
+# Element Call sends its media in the clear in a room without encryption,
+# and we never do: neither side would hear the other but as noise.
+test matrixrtc-a-room-without-encryption-has-no-call-for-us \
+    {join and start in a room or DM the gateway says is not encrypted are refused with <Warning> -code room-unencrypted and <Left> (a start with <StartFailed> too), and nothing is sent into the room; once it is encrypted the join goes} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        set out [list [lmap e [::mxr::ev <Warning>] { list [dict get $e -kind] [dict get $e -code] }] \
+            [llength [::mxr::ev <Left>]] [llength [::mxr::ev <StartFailed>]] [llength $::mxr::Sends] \
+            [c groupcall in_call -jid $::mxg::BOBJID]]
+        dict set ::mxg::Rooms $room encrypted 1
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [llength [::mxr::ev <Warning>]] [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {{{matrixrtc room-unencrypted} {matrixrtc room-unencrypted}} 2 1 0 0 2 1}
+
+test matrixrtc-leaving-while-the-room-is-asked-joins-nothing \
+    {a leave before the gateway said whether the room is encrypted: its answer joins nothing and warns of nothing} \
+    {*}$::mxr::env -body {
+        ::mxr::plainDm
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID
+        c groupcall leave -jid $::mxg::BOBJID
+        ::mxg::pump
+        list [llength [::mxr::ev <Warning>]] [llength $::mxr::Sends] [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {0 0 0}
 
 test matrixrtc-crossing-a-legacy-invite-first-keeps-ringing-and-declines-the-ring \
     {the first call rings: bob's legacy m.call.invite rings the call module; his MatrixRTC ring in the same DM after it does not ring (no <Invited>), is declined with MSC4310 (its row declined) and told as a <Warning> -code call-crossed; the legacy call rings on} \
@@ -1318,7 +1359,8 @@ test matrixrtc-crossing-a-ring-first-turns-the-legacy-invite-away-busy \
 test matrixrtc-crossing-our-call-first-turns-the-legacy-invite-away-busy \
     {the first call rings: while our MatrixRTC call in the DM is starting (our ring sent), bob's legacy m.call.invite is answered m.call.hangup user_busy and never rings; our call goes on} \
     {*}$::mxr::env -body {
-        set room [::mxr::plainDm]
+        ::mxr::up
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
         c groupcall start -chat $::mxg::BOBJID
         ::mxg::pump
         ::mxr::legacyInvite $room
@@ -1328,6 +1370,22 @@ test matrixrtc-crossing-our-call-first-turns-the-legacy-invite-away-busy \
 
 test matrixrtc-crossing-our-legacy-call-gives-way-to-the-peers-rtc-call \
     {our legacy call to bob unanswered when bob answers with a MatrixRTC call (Element X has no legacy calls): ours is hung up (m.call.hangup, <Ended>), no ring, and his MatrixRTC call is joined (its room state read, our membership sent), told as a <Warning> -code call-crossed} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm 1]
+        set sid [c calls start -to $::mxg::BOBJID]
+        ::mxg::pump
+        mockmedia::drive localDescription [lindex [lindex [mockmedia::calls CreatePeer] end] 0] [::mxr::sdp] offer
+        ::mxg::pump
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        ::mxg::pump
+        list [expr {[lindex [::mxr::legacySent m.call.hangup] 0 0] eq $sid}] \
+            [lmap e [calls_events] { lindex $e 0 }] [llength [::mxr::ev <Invited>]] [::mxr::crossed] \
+            [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
+    } -result {1 {<Outgoing> <Ended>} 0 bob%matrix.org@mx.example 1 2}
+
+test matrixrtc-crossing-our-legacy-call-stays-in-a-dm-without-encryption \
+    {the same in a DM that is not encrypted, where no MatrixRTC call of ours goes: our legacy call is kept, his ring rings as any other and nothing is joined} \
     {*}$::mxr::env -body {
         set room [::mxr::plainDm]
         set sid [c calls start -to $::mxg::BOBJID]
@@ -1340,7 +1398,7 @@ test matrixrtc-crossing-our-legacy-call-gives-way-to-the-peers-rtc-call \
         list [expr {[lindex [::mxr::legacySent m.call.hangup] 0 0] eq $sid}] \
             [lmap e [calls_events] { lindex $e 0 }] [llength [::mxr::ev <Invited>]] [::mxr::crossed] \
             [c groupcall in_call -jid $::mxg::BOBJID] [llength [::mxr::sends $::mxr::A]]
-    } -result {1 {<Outgoing> <Ended>} 0 bob%matrix.org@mx.example 1 2}
+    } -result {0 <Outgoing> 1 {} 0 0}
 
 # The Fable review of r13, M12: a third member of a DM-shaped room ringing is
 # not the peer answering our legacy call.
@@ -2114,7 +2172,7 @@ test matrixrtc-a-decline-in-a-room-marks-that-member-only \
     {*}$::mxr::env -body {
         ::mxr::up
         set room !grp%matrix.org@mx.example
-        ::mxg::newRoom $room 0 0 [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]
+        ::mxg::newRoom $room 0 1 [dict create $::mxg::ME join $::mxg::BOB join @carol:matrix.org join]
         c groupcall start -chat $room
         ::mxg::pump
         set ring [dict get $::mxr::LastEv org.matrix.msc4075.rtc.notification]
