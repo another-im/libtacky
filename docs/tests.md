@@ -30,17 +30,17 @@ cases no server runs. `make stats` regenerates it, from a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,743 | 1,974 | 99.6 % procs |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,757 | 1,974 | 99.6 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,925 | 3,944 | 97.4 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,857 | 9,084 | 98.2 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 782 | 611 | 97.7 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 886 | 1,638 | 99.8 % lines |
-| **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,229 | 2,401 | 100.0 % procs |
+| **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,234 | 2,427 | 100.0 % procs |
 | **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,189 | 272 | 95.8 % lines |
 |  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 3,277 | 1,704 | 98.0 % lines |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,861 | 2,485 | 96.7 % procs |
-|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,662 | 13,250 | -- |
-|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 7,019 | 870 | -- |
+|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,715 | 13,512 | -- |
+|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 7,190 | 870 | -- |
 | **mtproto** | C | `ext/mtproto`: the `tacky::mtproto` binding; the secret chats' protocol is tacky/xmpp's | 346 | 192 | 97.6 % lines |
 |  | Rust | `tacky-mtproto`: MTProto 2.0's end-to-end encryption (Telegram's secret chats), with a C ABI | 538 | 669 | 99.9 % lines |
 | **olm** | C | `ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's | 1,155 | 403 | 99.8 % lines |
@@ -51,9 +51,9 @@ cases no server runs. `make stats` regenerates it, from a
 |  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.0 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 162,089 | 305,338 | 98.9 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,148 | 11,967 | -- |
-| **total** (without *everything else*) | Tcl 169,922 · C/C++ 28,385 · Rust 27,669 | | **225,976** | **353,507** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 163,678 | 309,562 | 98.9 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,203 | 11,970 | -- |
+| **total** (without *everything else*) | Tcl 171,530 · C/C++ 28,609 · Rust 27,669 | | **227,808** | **358,019** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-26 at commit `v1.5-rc3`.
 <!-- /stats:architecture -->
@@ -66,8 +66,8 @@ default `webrtc` build, and libwebrtc is not measured.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 401 | 13850 |
-| Tacky integration suites (tests/integration, need a server) | 143 | 967 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 402 | 14027 |
+| Tacky integration suites (tests/integration, need a server) | 144 | 971 |
 | Rust: tacky-core | 67 | 530 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
@@ -80,7 +80,7 @@ default `webrtc` build, and libwebrtc is not measured.
 | Tcl extensions (ext/*) | 29 | 1726 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 45 | 44 |
 | C++: tacky-media: webrtc (ctest programs) | 8 | 6 |
-| **total** | **769** | **17659** |
+| **total** | **771** | **17840** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last

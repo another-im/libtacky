@@ -63,7 +63,6 @@ Fixes
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
 - matrix: `retry_upload` sends a forwarded file or a sticker whose upload failed; it said that the file is no longer here
 - storage: `close_main` waits for a group call or a voice channel as for a call; it ended them when a phone locked
-- rooms: the old messages a first join brings are not counted as unread, unless a read point of another device says so
 - files: turning the encryption of received files on or off reaches the files of a disabled account too
 - rooms: the messages from before this device first joined a room are not counted as unread, unless a read point of another device says so; those written since are, also in a room that was empty until then
 - message: on a server that puts no archive id on live messages (Openfire), a chat another device read up to the second of two messages with the same words is read up to that one, not up to the first

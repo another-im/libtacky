@@ -7,13 +7,15 @@ only.
         COV_DIR/REPORT.md from what the coverage targets leave there (and
         print it): coverage.mk's coverage-all-report runs this.
     python3 tools/stats.py --readme [--cov COV_DIR] [--rig-logs DIR] [--check] [ROOT]
-        rewrite the generated sections of README.md (summary) and
+        rewrite the generated sections of README.md (overview, summary) and
         docs/tests.md (the others), each between its markers:
           <!-- stats:architecture --> ... <!-- /stats:architecture -->
+          <!-- stats:overview -->  ... <!-- /stats:overview -->
           <!-- stats:summary -->   ... <!-- /stats:summary -->
           <!-- stats:tests -->     ... <!-- /stats:tests -->
         architecture is the component table (COMPONENTS): each one's code
-        and test lines, and its coverage; summary one line of the totals;
+        and test lines, and its coverage; overview the same lines by language
+        and purpose (OVERVIEW), with shares; summary one line of the totals;
         tests the test cases defined, per suite family. Without --cov the
         coverage column, its run and the summary's coverage are read back
         from docs/tests.md's architecture table and written again: they are
@@ -508,6 +510,65 @@ def architecture(root, cells, run):
     return '\n'.join(out) + '\n', code, tests, integration
 
 
+# The README's table: the total's lines by language and by what they are for.
+# (part, what it is, the (component, language) rows it takes, the folders of
+# tacky/xmpp named apart below it: (what, folders), None for the rest). Every
+# row of the architecture table but everything else belongs to one part.
+ALONE = ('crypto', 'livekit', 'mtproto', 'olm', 'omemo', 'openpgp', 'otr')
+OVERVIEW = [
+    ('Tcl', 'the client: everything it does, over the parts below',
+     lambda c, l: l == 'Tcl', [
+         ('messages, chats, files, notifications', ('messages', 'files', 'notify')),
+         ('encryption: devices, trust and keys, over the crates', ('encryption',)),
+         ('rooms, MUX', ('rooms', 'mux')),
+         ('calls', ('calls',)),
+         ('gateways and other networks', ('networks',)),
+         ('accounts, session, storage, contacts, the rest', None)]),
+    ('Rust: core', '`tacky-core`, `tacky-keyring`: network, TLS, the XML stream, the key vault',
+     lambda c, l: l == 'Rust' and c == 'core', []),
+    ('Rust: separate crates', ', '.join('`tacky-%s`' % c for c in ALONE)
+     + ': a C ABI each, usable without libtacky',
+     lambda c, l: l == 'Rust' and c in ALONE, []),
+    ('C: bindings', '`ext/`: the core and the crates as Tcl commands',
+     lambda c, l: l == 'C' and c != 'media', []),
+    ('C, C++: media', '`tacky-media`, `ext/media`: sound and video, over libwebrtc or libdatachannel',
+     lambda c, l: l in ('C', 'C++') and c == 'media', []),
+]
+
+
+def overview(root):
+    """The README's table of the code by language and purpose, with shares."""
+    parts = [[0, 0, [0] * len(subs)] for _, _, _, subs in OVERVIEW]
+    for path, counts in file_counts(root):
+        comp, lang = row_of(path)
+        if lang is None:
+            continue
+        at = [i for i, o in enumerate(OVERVIEW) if o[2](comp, lang)]
+        if len(at) != 1:
+            raise SystemExit('stats.py: OVERVIEW has %d parts for %s, %s' % (len(at), comp, lang))
+        part, subs = parts[at[0]], OVERVIEW[at[0]][3]
+        part[0] += counts['code']
+        part[1] += counts['tests']
+        if subs:
+            m = re.match(r'tacky/xmpp/([^/]+)/', path)
+            folder = m.group(1) if m else None
+            for i, (_, folders) in enumerate(subs):
+                if folders is None or folder in folders:
+                    part[2][i] += counts['code']
+                    break
+    total = sum(p[0] for p in parts)
+    share = lambda n: '%.0f %%' % (100.0 * n / total)
+    out = ['| language | what it is | code | share | tests |', '|---|---|---:|---:|---:|']
+    for (name, what, _, subs), (code, tests, inner) in zip(OVERVIEW, parts):
+        out.append('| **%s** | %s | **%s** | **%s** | %s |' % (
+            name, what, format(code, ','), share(code), format(tests, ',')))
+        for (sub, _), n in zip(subs, inner):
+            out.append('| | – %s | %s | %s | |' % (sub, format(n, ','), share(n)))
+    out.append('| **total** | | **%s** | | **%s** |' % (
+        format(total, ','), format(sum(p[1] for p in parts), ',')))
+    return '\n'.join(out) + '\n'
+
+
 # ---------------------------------------------------------------------------
 # Test cases defined
 
@@ -777,7 +838,7 @@ def rig_matrix():
 
 
 def readme(root, cov, check, rig_logs=None):
-    """The figures' sections of README.md (summary) and docs/tests.md (the
+    """The figures' sections of README.md (overview, summary) and docs/tests.md (the
     components with their coverage, the cases)."""
     paths = [os.path.join(root, 'README.md'), os.path.join(root, 'docs', 'tests.md')]
     old = {}
@@ -796,6 +857,7 @@ def readme(root, cov, check, rig_logs=None):
     bodies = {
         'tests': tests_markdown(root),
         'architecture': table,
+        'overview': overview(root),
         'summary': summary_line(code, tests, integration, cases, cells.get('**total**', '--'), run),
     }
     rigs = rig_matrix().update(root, rig_logs, check)

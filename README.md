@@ -138,8 +138,27 @@ run and skipped on each server.
 Of the specifications, 21 are marked DONE: a maintainer has checked them by
 hand. The others are tested by the suites above alone.
 
+<!-- stats:overview -->
+| language | what it is | code | share | tests |
+|---|---|---:|---:|---:|
+| **Tcl** | the client: everything it does, over the parts below | **171,530** | **75 %** | 316,448 |
+| | – messages, chats, files, notifications | 45,899 | 20 % | |
+| | – encryption: devices, trust and keys, over the crates | 27,580 | 12 % | |
+| | – rooms, MUX | 16,664 | 7 % | |
+| | – calls | 14,052 | 6 % | |
+| | – gateways and other networks | 10,013 | 4 % | |
+| | – accounts, session, storage, contacts, the rest | 57,322 | 25 % | |
+| **Rust: core** | `tacky-core`, `tacky-keyring`: network, TLS, the XML stream, the key vault | **16,857** | **7 %** | 9,084 |
+| **Rust: separate crates** | `tacky-crypto`, `tacky-livekit`, `tacky-mtproto`, `tacky-olm`, `tacky-omemo`, `tacky-openpgp`, `tacky-otr`: a C ABI each, usable without libtacky | **10,812** | **5 %** | 11,918 |
+| **C: bindings** | `ext/`: the core and the crates as Tcl commands | **10,704** | **5 %** | 6,187 |
+| **C, C++: media** | `tacky-media`, `ext/media`: sound and video, over libwebrtc or libdatachannel | **17,905** | **8 %** | 14,382 |
+| **total** | | **227,808** | | **358,019** |
+<!-- /stats:overview -->
+
+Lines of code without blanks, comments and generated files.
+
 <!-- stats:summary -->
-225,976 lines of code, 353,507 lines of tests (45,859 of them integration suites), 17,659 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-26 at commit `v1.5-rc3`).
+227,808 lines of code, 358,019 lines of tests (46,087 of them integration suites), 17,840 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-26 at commit `v1.5-rc3`).
 <!-- /stats:summary -->
 
 ## Building
