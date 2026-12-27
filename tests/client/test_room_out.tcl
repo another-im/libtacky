@@ -1574,6 +1574,35 @@ test room-rate-a-resumed-streams-second-copy \
         list $still [ro::took] [ro::rows]
     } -result {{{} {{a pending {}}}} a {{a {} {}}}}
 
+foreach {ro_name ro_first} {ack-first 1 refusal-first 0} {
+    test room-rate-a-resumed-streams-second-copy-the-first-refused-unheard-$ro_name \
+        {a line refused as the link broke, written again over the resume, that copy refused too, the server's ack before that or after: the archive, which has another line of ours and not this one, is asked, and it goes once more on the same stream; one the archive has goes no more} \
+        {*}$ro_env -body [string map [list @FIRST@ $ro_first] {
+            ro::slow 0
+            ro::say known
+            ro::ack
+            set ::ro::st(echo) 0
+            ro::say taken
+            set oids [list [lindex [ro::archive] end 2]]
+            set ::ro::st(echo) 1
+            set ::ro::st(mute) drop
+            c message send -chat $::ro::CHAT -body lost
+            ro::run
+            lappend oids [xsearch [lindex [lmap s [c.conn get_written] { if {[dict get $s tag] ne "message"} continue; set s }] end] -get @id]
+            set ::ro::st(mute) ""
+            c.conn fire_interrupted "connection reset by peer"
+            ro::up 1
+            if {@FIRST@} { ro::ack }
+            foreach oid $oids { ro::err message $::ro::ROOM $oid resource-constraint wait }
+            if {!@FIRST@} { ro::ack }
+            ro::run
+            set soon [ro::took]
+            ro::pass 60000
+            ro::ack
+            list $soon [ro::took] [lindex [ro::rows] end]
+        }] -result {{known taken} {known taken lost} {lost {} {}}}
+}
+
 test room-rate-corrections-reactions-retractions \
     {a correction, a reaction and a retraction refused so go again: each once, none undone, the line written after them behind them} \
     {*}$ro_env -body {

@@ -3370,7 +3370,7 @@ tacky::type tacky_message {
     # under the same id, in its turn (roompace.tcl). A line fails after
     # GiveUpMs of such answers.
     # Where an earlier copy may be in the room (a resumed stream's) the line
-    # stays as it is: the archive says at the next connect.
+    # stays as it is till the archive has said (roomlost.tcl).
     method RoomSaysWait {roomJid stanza} {
         set id [xsearch $stanza -get @id]
         if {$id eq "" || [xsearch $stanza error -get @type] ne "wait"} { return 0 }
@@ -3399,6 +3399,7 @@ tacky::type tacky_message {
         if {$unacked} { dict set RefusedUnacked $id 1 }
         if {$copies > 0 && ![dict exists $ArchiveJudged $id]} {
             jlog inform "$roomJid: a copy of our message $id refused for now; an earlier one may be in"
+            $roomlost doubt $chat $id
             return 1
         }
         dict set RoomCopies $id 0

@@ -12,7 +12,7 @@ Security
 
 Fixes
 - matrix: a call from a device seen for the first time rings: its invite came before the key that opens it, and was taken for history
-- message: a line to a room that the server took and the room refused (its rate) just as the app was killed was lost, with a tick on it: after a restart the lines of the last day the room never showed are looked for in its archive, and one that is surely not there is sent again
+- message: a line to a room that the server took and the room refused (its rate) just as the app was killed was lost, with a tick on it: after a restart the lines of the last day the room never showed are looked for in its archive, and one that is surely not there is sent again. So is a line written again over a resumed stream when that second copy was refused
 - message: after a restart, a line that only the archive could bring no longer stands above lines sent before it that had come live a moment earlier
 - groupcall: a member of a Matrix call or a voice channel whose membership lapsed for a moment stayed silent and dark for us till they joined again: their tracks are theirs again when they are back, and a Matrix member's key is kept for a minute
 - matrix: after our own membership of a call lapsed, our key goes to every member again, and the call has its delayed leave again (without one, a crash left us in the call for hours)

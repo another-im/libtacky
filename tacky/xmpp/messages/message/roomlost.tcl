@@ -11,6 +11,11 @@ if 0 {
     may be written with a delay. One that is not there waits again and goes
     out under its own id (message RowWaits, AwaitRoom).
 
+    A resumed stream has the same doubt: what was not acked went out again,
+    and of a line whose second copy the room refused the first may be in, or
+    was refused on the link that broke (message RoomSaysWait). It is looked
+    for likewise, on this stream.
+
     Only a sure absence counts: the archive read to its end from MarginUs
     before the oldest such row, in PagesMax pages at most, and another line of
     ours in it under the id we gave it, as a room may give its own.
@@ -19,6 +24,8 @@ if 0 {
       wrote ID          a copy of our line ID goes to a room on this stream
       fresh IDS         a new stream is up, on which IDS were written already
       settled CHAT      the catch-up of the room's CHAT is over
+      doubt CHAT ID     a copy of our line ID was refused, an earlier one of
+                        this stream may be in
 }
 
 tacky::type tacky_message_roomlost {
@@ -40,6 +47,8 @@ tacky::type tacky_message_roomlost {
     variable Written {}
     # id -> 1: looked for in this process already.
     variable Asked {}
+    # chat -> {id 1 ..}: `doubt`.
+    variable Doubted {}
     # chat -> timer
     variable Timers {}
     # Counts the streams: an answer asked for on an earlier one is dropped.
@@ -64,15 +73,36 @@ tacky::type tacky_message_roomlost {
         incr Stream
         $self stop
         set Written {}
+        set Doubted {}
         foreach id $ids { dict set Written $id 1 }
     }
 
+    method doubt {chatJid id} {
+        dict set Doubted $chatJid $id 1
+        dict unset Asked $id
+        $self settled $chatJid
+    }
+
+    # The room has not shown our row, and nothing else has settled it.
+    proc Unseen {row} {
+        expr {$row ne "" && [dict get $row server_id] eq "" && [dict get $row server_status] in {pending ""}
+            && ![dict getdef $row retracted 0]}
+    }
+
+    # The rows to look for, oldest first.
     method Candidates {chatJid} {
-        lmap row [$messagestore ackedUnseen $chatJid [expr {[tacky::clock microseconds] - $MaxAgeUs}]] {
-            set id [dict get $row own_id]
-            if {[dict exists $Written $id] || [dict exists $Asked $id]} continue
+        set doubted [dict getdef $Doubted $chatJid {}]
+        set rows [lmap id [dict keys $doubted] {
+            set row [$messagestore rowByOwnId $chatJid $id]
+            if {[dict exists $Asked $id] || ![Unseen $row]} continue
             set row
+        }]
+        foreach row [$messagestore ackedUnseen $chatJid [expr {[tacky::clock microseconds] - $MaxAgeUs}]] {
+            set id [dict get $row own_id]
+            if {[dict exists $Written $id] || [dict exists $Asked $id] || [dict exists $doubted $id]} continue
+            lappend rows $row
         }
+        lsort -integer -index 1 [lmap row $rows { list $row [dict get $row timestamp] }]
     }
 
     method settled {chatJid} {
@@ -89,9 +119,9 @@ tacky::type tacky_message_roomlost {
         dict unset Timers $chatJid
         set rows [$self Candidates $chatJid]
         if {![llength $rows] || ![$self InRoom $chatJid]} return
-        set from [expr {[dict get [lindex $rows 0] timestamp] - $MarginUs}]
+        set from [expr {[lindex $rows 0 1] - $MarginUs}]
         $client mam queryChat $chatJid -start [FormatTimestampISO [$message ToServerClock $from]] -max $PageMax \
-            -command [mymethod OnPage $Stream $chatJid [lmap r $rows { dict get $r own_id }] 1 {}]
+            -command [mymethod OnPage $Stream $chatJid [lmap r $rows { dict get [lindex $r 0] own_id }] 1 {}]
     }
 
     method OnPage {stream chatJid ids page seen result} {
@@ -110,14 +140,17 @@ tacky::type tacky_message_roomlost {
             return
         }
         foreach id $ids { dict set Asked $id 1 }
+        set doubted [dict getdef $Doubted $chatJid {}]
+        foreach id $ids { if {[dict exists $doubted $id]} { dict unset Doubted $chatJid $id } }
         set ours 0
         foreach id [dict keys $seen] {
             if {[$messagestore rowByOwnId $chatJid $id] ne ""} { set ours 1; break }
         }
         if {!$ours} return
-        foreach row [$messagestore ackedUnseen $chatJid 0] {
-            set id [dict get $row own_id]
-            if {$id ni $ids || [dict exists $seen $id] || [dict exists $Written $id]} continue
+        foreach id $ids {
+            if {[dict exists $seen $id] || ([dict exists $Written $id] && ![dict exists $doubted $id])} continue
+            set row [$messagestore rowByOwnId $chatJid $id]
+            if {![Unseen $row]} continue
             jlog warn "$chatJid: our message $id was taken by the server and is not in the room's archive; it is sent again"
             $message RowWaits $chatJid $row
             $message AwaitRoom $chatJid $id
