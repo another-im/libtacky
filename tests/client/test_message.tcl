@@ -12866,6 +12866,47 @@ test message-forward-aesgcm-reupload-completes \
         set res
     } -result {-1 https://dl.example/GET/fresh.png https://dl.example/GET/fresh.png 1 pending https://dl.example/GET/fresh.png}
 
+# A page moves its files itself: it is asked, and `uploaded` ends the row.
+proc fwd_needed {} {
+    lmap e [lsearch -all -inline -index 0 $::fwd_page <UploadNeeded>] { lrange $e 1 end }
+}
+test message-forward-aesgcm-into-plaintext-by-a-host-that-uploads \
+    {an encrypted file forwarded into a chat in the clear, on a host that moves files itself: <UploadNeeded> with the original's link; an encrypted upload is refused, a failed one asked for again by retry_upload; the clear link ends the forward and no key is on the wire} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        msg_store [list [msg_msg timestamp 2000000 body "" \
+            attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                size 4 mime image/png kind "" duration 0]]]]
+        set ::fwd_page {}
+        tacky listen message <UploadNeeded> {apply {{ev} { lappend ::fwd_page [list <UploadNeeded> {*}$ev] }}}
+        set ::tacky_message::HostUploadsForTest 0
+        try {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 2000000] -to bob@example.com
+            update
+            set id [dict get [fwd_row bob@example.com] id]
+            set out [list [dict get [lindex [fwd_needed] 0] -path] \
+                [expr {[dict get [lindex [fwd_needed] 0] -source] eq $fwd_aesgcm}]]
+            foreach url [list $fwd_aesgcm ""] {
+                tacky message uploaded -acc $acc -chat bob@example.com -id $id -url $url
+                update
+                lappend out [dict get [fwd_row bob@example.com] server_status] [fwd_messages_written]
+                tacky message retry_upload -acc $acc -chat bob@example.com -id $id
+                update
+            }
+            lappend out [llength [fwd_needed]] [dict get [fwd_row bob@example.com] server_status]
+            tacky message uploaded -acc $acc -chat bob@example.com -id $id -url https://dl.example/GET/fresh.png
+            update
+            set stanza [lindex [$::_client conn get_written] end]
+            lappend out [string first aesgcm [::tacky::core::xml::write $stanza]] \
+                [xsearch $stanza x -ns jabber:x:oob url -get body] \
+                [llength [xsearch $stanza forwarded -ns urn:xmpp:forward:0]] \
+                [dict get [fwd_row bob@example.com] server_status] [fwd_messages_written]
+        } finally {
+            set ::tacky_message::HostUploadsForTest ""
+        }
+    } -result {{} 1 failed 0 failed 0 3 uploading -1 https://dl.example/GET/fresh.png 1 pending 1}
+
 # Forwarding some files of a row (`forward -files`, since 1.3.0-rc1,
 # anotherim-js #144 item 3): the 0-based places in Message.content.attachments
 # a host ticked, in the row's order, one forward each as an album goes.

@@ -662,6 +662,12 @@ tacky::type tacky_message_httpupload {
         # Nothing to retry from: the bytes were uploaded by whoever sent this
         # and we never had a copy. Retrying would mark the row failed for a
         # reason that says "file not readable", which is true and useless.
+        # A forward has its original here to take them from.
+        if {$path eq "" && [dict get $row server_status] eq "failed"
+                && [dict getdef $row encryption ""] eq ""} {
+            $message forwarding retry $chatJid [dict get $row own_id] [dict get $row timestamp] $rawAtt \
+                [$store rowAt $chatJid $ts]
+        }
         if {$path eq ""} return
         # A file the contact declined is theirs to take or not: a retry offers
         # it to their device again and waits

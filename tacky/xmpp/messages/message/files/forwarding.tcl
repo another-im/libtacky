@@ -20,6 +20,8 @@ if 0 {
       wire CHAT HEADER BODY SHARE ENC   {body nodes}: how one goes out, for
                                    a row sent again too
       fileUp ...                   the file put up again is up: its message
+      retry CHAT OID TS ATT ROW    1 when the row is a forward whose file,
+                                   not kept here, is had from the original again
 
     A header is a dict, kept on the row (`forward`):
       name, from, date        the original's author and time, s
@@ -293,11 +295,26 @@ tacky::type tacky_message_forwarding {
         # Later sends to the chat wait for it (Held), as it would for
         # an earlier one held: it goes when its file is up.
         $message Hold $target $oid $ts
+        $self Bytes $target $oid $ts $path $att $header $origBody [dict get $share url]
+        return $ts
+    }
+
+    # The file of a forward into the clear, from PATH or else from URL, the
+    # original's, goes up. A host that moves files itself (the page) is asked
+    # for both ways: <UploadNeeded> with `source` the original's link, key and
+    # all, for the host alone; `uploaded` goes on with the row (fileUp).
+    method Bytes {target oid ts path att header origBody url} {
+        if {![$message directs hostUploads]} {
+            if {[$message httpupload clearStops $target $oid $ts $att \
+                    [mymethod Bytes $target $oid $ts $path $att $header $origBody $url]]} return
+            $client emit message <UploadNeeded> -jid $target -chat $target \
+                -timestamp $ts -path $path -source $url
+            return
+        }
         if {$path ne ""} {
             $self PutUp $target $oid $ts $path $att $header $origBody
-            return $ts
+            return
         }
-        set url [dict get $share url]
         set downloaded [expr {![catch {$client file describe -url $url} d]
             && [dict getdef $d downloaded 0]}]
         if {$downloaded} {
@@ -307,7 +324,36 @@ tacky::type tacky_message_forwarding {
                 -command [mymethod Fetched $target $oid $ts $att $header $origBody $url] \
                 -onerror [mymethod CopyFailed $target $oid $ts]
         }
-        return $ts
+    }
+
+    # A failed one again, its file not kept here (ATT names no path): from the
+    # original, while that is here with its link.
+    method retry {target oid ts att row} {
+        set header [dict getdef $row forward ""]
+        if {$header eq ""} { return 0 }
+        set url [$self SourceUrl $header $att]
+        if {$url eq ""} { return 0 }
+        $message httpupload isUploading $target $oid $ts
+        $message Hold $target $oid $ts
+        $self Bytes $target $oid $ts "" [dict remove $att url] $header [dict get $row body] $url
+        return 1
+    }
+
+    # The link of the original's file that ATT is: by its hash, else by its
+    # name and size.
+    method SourceUrl {header att} {
+        set row [$store rowAt [dict getdef $header src_chat ""] [dict getdef $header src_ts 0]]
+        if {$row eq ""} { return "" }
+        set hash [dict getdef $att sha256 ""]
+        foreach share [ForwardShares $row] {
+            set theirs [dict getdef $share sha256 ""]
+            if {$hash ne "" && $theirs ne "" ? $hash eq $theirs
+                    : [dict get $share name] eq [dict getdef $att name ""]
+                        && [dict get $share size] eq [dict getdef $att size ""]} {
+                return [dict get $share url]
+            }
+        }
+        return ""
     }
 
     # Our own file of a forward into the clear goes up.
@@ -385,6 +431,11 @@ tacky::type tacky_message_forwarding {
         }
         if {[$message httpupload clearStops $target $oid $ts $att \
                 [mymethod fileUp $target $oid $ts $att $header $origBody $url]]} return
+        # A host's, put up encrypted for a chat that is not: its link is a key.
+        if {[is_media_key_url $url]} {
+            $message httpupload fail $target $oid $ts "the chat is not encrypted, and the file went up encrypted; forward it again"
+            return
+        }
         set share [dict replace $att url $url]
         lassign [$message DeriveAddressing $target] msgType toJid
         lassign [$self wire $target $header $origBody $share ""] wireBody extra
