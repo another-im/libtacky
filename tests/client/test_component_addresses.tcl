@@ -39,12 +39,8 @@ proc settle {{ms 100}} {
 }
 
 # A loopback port nothing listens on.
-proc deadport {} {
-    set s [socket -server {apply {args {}}} -myaddr 127.0.0.1 0]
-    set p [lindex [fconfigure $s -sockname] 2]
-    close $s
-    return $p
-}
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+proc deadport {} { return 2 }
 
 # Two peers, one and two, and a component whose addresses are HOSTS (a
 # script: $p1 and $p2 their ports).

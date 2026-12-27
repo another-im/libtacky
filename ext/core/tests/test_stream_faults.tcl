@@ -45,9 +45,8 @@ tacky::core::stream destroy $h
 puts "-- a poll that fails"
 # A port nobody listens on: the core has a CLOSED to deliver, and the wake
 # comes; the poll under the shim answers PANIC.
-set dead [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
-set deadport [lindex [fconfigure $dead -sockname] 2]
-close $dead
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+set deadport 2
 set ::bg {}
 set ::evs {}
 set ::tick 0

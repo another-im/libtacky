@@ -278,9 +278,8 @@ fn a_stop_ends_the_handshake() {
 
 #[test]
 fn an_unreachable_proxy_is_named_in_the_failure() {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = l.local_addr().unwrap().port();
-    drop(l);
+    // Below the ports the kernel gives out: no neighbour's test takes it.
+    let port = 2;
     let e = go(&Proxy::new("127.0.0.1", port), "example.org", 5222).unwrap_err();
     assert_eq!(e.kind(), Kind::Refused);
     assert!(e.to_string().contains(&format!("socks5 127.0.0.1:{port}")), "{e}");

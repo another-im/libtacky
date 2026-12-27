@@ -512,9 +512,8 @@ tacky::core::stream destroy $h
 close $::srv_chan($n)
 
 puts "-- refusals of the network"
-set dead [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
-set deadport [lindex [fconfigure $dead -sockname] 2]
-close $dead
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+set deadport 2
 set h [tacky::core::stream new -command {on_ev d}]
 tacky::core::stream connect $h [dict replace $plain port $deadport]
 set cl [wait_kind $h closed]

@@ -1043,9 +1043,8 @@ close $s
 set s [tacky::core::net::tls::socket -cafile $pem -proxy "" localhost $port]
 check "an empty -proxy is none: ::socket as before" {[tacky::core::net::tls::handshake $s] == 1}
 close $s
-set dead [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
-set dport [lindex [fconfigure $dead -sockname] 2]
-close $dead
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+set dport 2
 check "a proxy that is not there is the dial's error, no direct connect" {[errname {tacky::core::net::tls::socket -cafile $pem -proxy [list host 127.0.0.1 port $dport] localhost $port}] eq "IO"}
 catch {exec kill [pid $px]}
 catch {close $px}

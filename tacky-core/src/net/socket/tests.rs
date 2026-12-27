@@ -31,10 +31,10 @@ pub(crate) fn black_hole() -> (u16, Vec<TcpStream>) {
     (addr.port(), fillers)
 }
 
-/// A port nothing listens on.
+/// A port nothing listens on: below those the kernel gives out, so no
+/// neighbour's test takes it.
 pub(crate) fn dead_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    l.local_addr().unwrap().port()
+    2
 }
 
 /// A name that resolves nowhere without asking any resolver: a label over 63

@@ -194,9 +194,8 @@ check "a refused Upgrade: handshake, with the status" {[dict get $o ok] == 0 && 
 check "the handle is gone after the failure" {[info commands $h] eq ""}
 set h [tacky::core::net::ws::connect $url/force -command cb]
 check "a subprotocol not offered: handshake" {[dict get [nth $h 0] kind] eq "handshake"}
-set dead [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
-set dport [lindex [fconfigure $dead -sockname] 2]
-close $dead
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+set dport 2
 set h [tacky::core::net::ws::connect ws://127.0.0.1:$dport/ -command cb]
 check "a refused port: refused" {[dict get [nth $h 0] kind] eq "refused"}
 set h [tacky::core::net::ws::connect ws://no-such-host.invalid/ -command cb]

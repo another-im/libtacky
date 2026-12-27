@@ -612,11 +612,12 @@ pub fn stall_one_told(l: TcpListener) -> (std::sync::mpsc::Receiver<()>, std::th
     (taken, server)
 }
 
-/// A port nothing listens on.
+/// A port nothing listens on. A fixed low one, a few in turn: one the kernel
+/// had just given out and taken back may go to a neighbour's listener.
 pub fn closed_port() -> u16 {
-    let (l, port) = listener();
-    drop(l);
-    port
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static TURN: AtomicU16 = AtomicU16::new(0);
+    2 + TURN.fetch_add(1, Ordering::Relaxed) % 5
 }
 
 /// Keep the relay's `Arc`s alive in tests that only need the port.

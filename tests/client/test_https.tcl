@@ -161,12 +161,8 @@ proc srv_close_all {} {
     set ::srvList {}
 }
 # A port nobody listens on.
-proc dead_port {} {
-    set l [socket -server {apply {args {}}} -myaddr 127.0.0.1 0]
-    set port [lindex [fconfigure $l -sockname] 2]
-    close $l
-    return $port
-}
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+proc dead_port {} { return 2 }
 proc url {port {path /}} { return http://127.0.0.1:$port$path }
 
 # ---------------------------------------------------------------------------

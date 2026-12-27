@@ -3047,7 +3047,8 @@ mod eintr_tests {
     /// The other outcomes are std's: a refusal is the refusal.
     #[test]
     fn a_connect_to_a_closed_port_is_refused() {
-        let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        // Below the ports the kernel gives out: no neighbour's test takes it.
+        let addr = "127.0.0.1:2".parse().unwrap();
         let e = super::connect_within(&addr, Duration::from_secs(5)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::ConnectionRefused, "{e}");
     }

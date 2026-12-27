@@ -266,7 +266,8 @@ tacky::xmpp::session::destroy $h
 peer destroy
 
 set h [tacky::xmpp::session::open -command on_event]
-set l [socket -server {} -myaddr 127.0.0.1 0]; set deadport [lindex [fconfigure $l -sockname] 2]; close $l
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+set deadport 2
 tacky::xmpp::session::configure $h -domain example.test -host 127.0.0.1 -port $deadport -username me -password x
 tacky::xmpp::session::connect $h
 set d [wait_event $h disconnected]

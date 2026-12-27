@@ -176,9 +176,8 @@ if {$d ne ""} {
 }
 
 puts "-- failures"
-set tmp [socket -server {apply {{c a p} {close $c}}} -myaddr 127.0.0.1 0]
-set dead [lindex [fconfigure $tmp -sockname] 2]
-close $tmp
+# Below the ports the kernel gives out, so no neighbour's test takes it.
+set dead 2
 set d [dial 127.0.0.1 $dead]
 check "a closed port is refused, with words" {$d ne "" && [dict get $d ok] == 0 && [dict get $d kind] eq "refused" && [dict get $d error] ne "" && [lsort [dict keys $d]] eq {error kind ok}}
 set d [dial no-such-host.invalid 80]
