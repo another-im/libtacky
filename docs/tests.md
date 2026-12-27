@@ -4,18 +4,32 @@
 
 The table is in the [README](../README.md#status-and-tests).
 
-Of 1.5-rc3's run (the cases by name are in [rigs.md](rigs.md), Measured):
+Of 1.5-rc4's runs (the cases by name are in [rigs.md](rigs.md), Measured):
 
-- 29 cases failed in the whole run. 20 of them passed when run again alone on
-  a fresh server, as they were: six on Prosody, eight on Openfire, six on
-  MongooseIM. Most had run out of time: suites with the two shared accounts get
-  slower the longer a rig lives. Why is not settled.
-- Seven on MongooseIM (`test_catchup_rooms`, `_e2e`, `_gaps`) judged a room's
-  catch-up by a sign the library no longer gives there; they pass since the
-  tests know the new one.
-- Two on Openfire (`test_avatar`) are the server's: it answers before it has
-  written the new picture into the vCard, and a nickname set at once writes the
-  old one back.
+- The table is of the last days before the tag, not all of one commit: the
+  suites a later change touched were run again after it.
+- Six cases failed. Three passed when run again alone as they were: one each
+  on ejabberd, Openfire and Prosody. Three passed after the test was mended,
+  one on Openfire and two on MongooseIM: they gave a slow server too little
+  time, or asked for an order it does not promise.
+- After the last change to the code (a room that limits its lines),
+  ejabberd and Openfire were run whole once more: 871 passed, 1 failed, 113
+  skipped on ejabberd; 783, 1 and 267 on Openfire. Parts of these runs shared
+  the machine with too much else, failed there, and were run again whole;
+  these are the figures of the second run.
+- The one on ejabberd was the test's: a device an earlier suite had left
+  behind changed what a file is called. The test was mended.
+- The one on Openfire was the library's: a peer that speaks both OMEMO
+  versions refused the messages of about every other new device. It was
+  mended last of all. `test_omemo2_interop` then passed 16 times of 16 on
+  Openfire (it had failed 4 times of 12), and the suites of messages, files
+  and OMEMO were run again on ejabberd and Prosody. The rest was not run
+  again on the servers after it.
+- Openfire, asked to resume a session right after its link was cut, answers
+  now and then that it does not know it (`test_avatar`; so with 1.5-rc3 too).
+  The library then signs in anew.
+- Openfire answers before it has written a new picture into the vCard, and a
+  nickname set at once may bring the old one back.
 - Skipped are the cases for what a server does not have, and those that need
   another program beside it (a second server, TURN).
 - Openfire as released was not run again for this version.

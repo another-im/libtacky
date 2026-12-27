@@ -116,20 +116,19 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results for 1.5-rc3, 2026-12-26, every suite on each server,
-several rigs side by side, with anotherim-server's modules beside ejabberd
-and Prosody:
+Integration results for 1.5-rc4, 2026-12-26 and 27, every suite on each
+server, several rigs side by side, with anotherim-server's modules beside
+ejabberd and Prosody:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| ejabberd 26.12 | 922 | 0 | 112 |
-| Prosody 13 | 862 | 6 | 166 |
-| Openfire, anotherim-server's build | 770 | 10 | 254 |
-| MongooseIM 6.13.0 | 736 | 13 | 285 |
+| ejabberd 26.12 | 926 | 1 | 112 |
+| Prosody 13 | 872 | 1 | 166 |
+| Openfire, anotherim-server's build | 782 | 2 | 255 |
+| MongooseIM 6.13.0 | 751 | 2 | 286 |
 
-27 of the 29 failed cases passed when run again by themselves, seven of them
-after the test was mended. The other two are a race in Openfire: a picture and
-a nickname changed at once may bring the old picture back.
+The six failed cases passed when run again by themselves, three of them after
+the test was mended.
 
 [docs/tests.md](docs/tests.md) says more of these runs and has the figures by
 component: code, tests, coverage. [docs/rigs.md](docs/rigs.md) has the suites
