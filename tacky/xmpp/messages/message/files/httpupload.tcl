@@ -547,7 +547,7 @@ tacky::type tacky_message_httpupload {
             set extra {}
             if {[dict getdef $ownRow forward ""] ne ""} {
                 if {[dict get $ownRow body] ne ""} { set said [dict get $ownRow body] }
-                lassign [$message forwarding wire [dict get $ownRow forward] $said [dict replace $att url $url] $encMode] wireBody extra
+                lassign [$message forwarding wire $chatJid [dict get $ownRow forward] $said [dict replace $att url $url] $encMode] wireBody extra
             }
             $self isUp $chatJid $oid $ts $said \
                 [$message compose record [dict replace $out enc $encMode body $wireBody extra $extra]] \

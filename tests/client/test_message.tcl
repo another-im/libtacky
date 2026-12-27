@@ -13203,11 +13203,11 @@ test message-forward-omemo-file-into-plain-room-carries-no-key \
             [dict get [lindex [dict get $row content attachments] 0] url] \
             [lmap u $::_fwd_up {file tail [lindex $u 0]}] [lindex $::_fwd_up 0 2] \
             [file exists [file join [file dirname $plain] forward-[dict get $row own_id]]] \
-            [dict get $row forward_from]]
+            [dict get $row forward_author]]
         file delete -force [file dirname $plain]
         tacky setting set -key file_never_plain -value ""
         set res
-    } -result {-1 -1 https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png {} https://dl.example/GET/fresh/image-42.png -1 https://dl.example/GET/fresh/image-42.png image-42.png 0 0 alice@example.com}
+    } -result {-1 -1 https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png https://dl.example/GET/fresh/image-42.png {} https://dl.example/GET/fresh/image-42.png -1 https://dl.example/GET/fresh/image-42.png image-42.png 0 0 someone}
 
 # A picture that went up again for a forward is opened by its fresh url, so
 # the view must be handed the row once the url is on it: the <New> the
@@ -13247,8 +13247,8 @@ test message-forward-reupload-redraws-the-row-with-the-url \
         set row [fwd_row room@muc.example.com?join]
         list $::_fwd_seen \
             [expr {[dict getdef $::_fwd_edited content {}] eq [dict get $row content]}] \
-            [dict getdef $::_fwd_edited forward_from ""]
-    } -result {{new {} edited https://dl.example/GET/fresh/image-42.png} 1 alice@example.com}
+            [dict getdef $::_fwd_edited forward_author ""]
+    } -result {{new {} edited https://dl.example/GET/fresh/image-42.png} 1 someone}
 
 test message-forward-reupload-keeps-the-caption \
     {a captioned OMEMO picture forwarded into a plain chat keeps its caption on the row once its fresh url is on it} \

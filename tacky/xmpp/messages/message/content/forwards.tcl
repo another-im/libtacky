@@ -37,6 +37,17 @@ proc ForwardPlainBody {body shareUrl} {
     return [string trim $out]
 }
 
+# The name a forward's author goes by where the JID $from stays out: $name,
+# unless it tells the address after all (a JID, a phone number, the JID's own
+# localpart). "someone" then, the word tackygram's hidden author has: with
+# neither name nor JID a reader would take the words for the forwarder's.
+proc ForwardNameShown {name from} {
+    if {[string trim $name] eq "" || [regexp {\S(?:@|\\40)\S} $name]
+            || [regexp {^\s*\+?[\d\s().-]{6,}$} $name]
+            || ($from ne "" && $name eq [jid username $from])} { return someone }
+    return $name
+}
+
 # The XEP-0297 wrapper: the original as a <message/> under <forwarded/>,
 # a <delay/> with the time it was written, and the XEP-0428 marker saying
 # what of the body beside it stands in for the wrapper: its first
@@ -46,7 +57,8 @@ proc ForwardPlainBody {body shareUrl} {
 # that goes by namespace takes for no message at all. It carries
 # the original text -- or, for a share with no caption, its url -- and
 # its author as `from`; a room participant's `room/nick`, so the reader
-# sees who spoke rather than which room. The share itself sits on the
+# sees who spoke rather than which room. An author with no `from` (hidden:
+# forwarding.tcl Shown) is named by a XEP-0172 <nick/>. The share itself sits on the
 # outer message, where ExtractAttachments reads it on the way back in.
 proc ForwardNodes {header origBody share {fbEnd 0}} {
     set from [dict get $header from]

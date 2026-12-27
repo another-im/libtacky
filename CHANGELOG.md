@@ -51,6 +51,7 @@ Security
 - deltachat: an unsigned mail makes no group chat and writes in none; it is shown in the chat with its sender
 - deltachat: a member of a group who takes another member's name or address for his name is shown with his own address beside it
 - deltachat: a large message's link that a gateway points at an address of the device itself or of a private network is not opened, the account's own server excepted
+- message: a forward into a room whose members do not see each other's addresses, or into a private chat there, no longer tells them the author's: it names the author as the roster does, `someone` without a name (`forward_from` is empty then, on our own row too)
 
 Fixes
 - notify: with the inbox of a locked store full, `<Sealed>` and `<SealedRead>` still tell of new messages and of chats read elsewhere; they stopped

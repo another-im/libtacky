@@ -17,8 +17,8 @@ if 0 {
     The face:
       forward -chat CHAT -id ID -to CHAT ?-files PLACES?   the wire method:
                                    the forwarded row's stamp
-      wire HEADER BODY SHARE ENC   {body nodes}: how one goes out, for a row
-                                   sent again too
+      wire CHAT HEADER BODY SHARE ENC   {body nodes}: how one goes out, for
+                                   a row sent again too
       fileUp ...                   the file put up again is up: its message
 
     A header is a dict, kept on the row (`forward`):
@@ -27,12 +27,14 @@ if 0 {
       orig_id, orig_sid, orig_by   its ids
       src_chat, src_ts        where it is on this device; never on the wire
     Of one received (ForwardHeader) all of it is the forwarder's word.
+    Into a room whose members do not see each other's addresses the author's
+    does not go: a name does (Shown).
 
     Asked of the module, what decides: sealing mode, sealing notOpenpgp (the
     target's encryption), RefuseSecret, RefuseRoomAddress, PrivateChat (may
-    it go there at all), WriterOf, CarrierOf (whose chat the target is).
-    lobby written (written while a room had not said what it is). The
-    rest: the line's order (FlushHeld, Hold, HeldBefore), the row
+    it go there at all), WriterOf, CarrierOf (whose chat the target is),
+    strangers knowsRoom (Shown), lobby written (written while a room had not
+    said what it is). The rest: the line's order (FlushHeld, Hold, HeldBefore), the row
     (RowArgs, HandleInsertion), the stanza (compose wire,
     DeriveAddressing, AuthorIn, shares sfs, shares thumb, shares withHash).
 }
@@ -194,6 +196,8 @@ tacky::type tacky_message_forwarding {
         set oid [new_wire_id]
         lassign [$message DeriveAddressing $target] msgType toJid fromJid fromRes
         set encMode [$message sealing uploadMode $target $msgType]
+        # The row says what the readers are told.
+        set header [$self Shown $target $header]
 
         # Nothing that holds a media key goes out where the wire is not
         # encrypted: the original's body is the aesgcm:// url itself for a
@@ -216,7 +220,7 @@ tacky::type tacky_message_forwarding {
             set encMode [$message sealing mode $target $msgType]
         }
 
-        lassign [$self wire $header $origBody $share $encMode] wireBody extra
+        lassign [$self wire $target $header $origBody $share $encMode] wireBody extra
         set oobUrl [if {[dict size $share] > 0 && $encMode eq ""} {dict get $share url}]
         set out [dict create chat $target to $toJid type $msgType id $oid enc $encMode \
             body $wireBody oob $oobUrl share $share extra $extra]
@@ -383,7 +387,7 @@ tacky::type tacky_message_forwarding {
                 [mymethod fileUp $target $oid $ts $att $header $origBody $url]]} return
         set share [dict replace $att url $url]
         lassign [$message DeriveAddressing $target] msgType toJid
-        lassign [$self wire $header $origBody $share ""] wireBody extra
+        lassign [$self wire $target $header $origBody $share ""] wireBody extra
         set stanza [dict get [$message compose wire [dict create chat $target to $toJid type $msgType \
             id $oid enc "" body $wireBody oob $url share $share extra $extra]] stanza]
         # The row keeps the forward's own words, as a forward whose url is
@@ -419,7 +423,9 @@ tacky::type tacky_message_forwarding {
     # content, so it goes inside with the wrapper as XEP-0447 with the url as
     # its source, and the reader gets the name, the size and the thumbnail
     # the way it would from a share sent in the clear.
-    method wire {header origBody share encMode} {
+    method wire {target header origBody share encMode} {
+        # Again: a row stored before 1.5-rc4, or while the room was another.
+        set header [$self Shown $target $header]
         set fbEnd 0
         if {[dict size $share] > 0} {
             set body [dict get $share url]
@@ -447,6 +453,30 @@ tacky::type tacky_message_forwarding {
             set nodes [list {*}$described {*}$nodes]
         }
         return [list $body $nodes]
+    }
+
+    # $header as the readers of $target may see it. In a room (or a private
+    # chat in one) that has not said that its members see each other's JIDs,
+    # a person's JID stays out (XEP-0297 7, and XEP-0045's semi-anonymous
+    # room): the inner message has no `from` and names the author by a
+    # XEP-0172 <nick/>, which every libtacky since 1.1.5 reads. A room's
+    # occupant (room/nick) is no such address and stays. The original's id
+    # goes only when a room gave it: a gateway's names its contact
+    # (tg-<peer>-<id>), whoever wrote the message. (Telegram's rooms at
+    # tackygram, which makes its network's own forward of `from` and id, are
+    # non-anonymous: both go there.)
+    method Shown {target header} {
+        if {![IsMucChatJid $target]} { return $header }
+        set room [jid norm [jid bare [regsub {\?join$} $target {}]]]
+        if {![catch {$client muc ShowsRealJids $room} shows] && $shows} { return $header }
+        set from [dict get $header from]
+        set bare [if {$from ne ""} {jid norm [jid bare $from]}]
+        if {[dict getdef $header orig_by ""] eq ""} {
+            set header [dict replace $header orig_id "" orig_sid ""]
+        }
+        if {[string match */* $from] || $bare eq $room
+                || ($bare ne "" && [$message strangers knowsRoom $bare])} { return $header }
+        dict replace $header from "" name [ForwardNameShown [dict get $header name] $bare]
     }
 
     # The header a forward of $row goes out with when $row is itself a

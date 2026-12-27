@@ -548,7 +548,7 @@ tacky::type tacky_message_compose {
         }
         if {$dbRow ne "" && [dict exists $dbRow forward] \
                 && [dict get $dbRow forward] ne ""} {
-            lassign [$message ForwardWire [dict get $dbRow forward] $body $share $encMode] \
+            lassign [$message ForwardWire $chatJid [dict get $dbRow forward] $body $share $encMode] \
                 body extra
         }
         # Not a file, a forward or a sticker: they answer by their <reply/>
