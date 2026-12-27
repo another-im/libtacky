@@ -5,6 +5,7 @@
 Changes since 1.5-rc5.
 
 Fixes
+- webxdc: in a room without occupant ids `self_addr` is an opaque id of ours for that room, the same on all our devices and after a nick change, no longer xmpp:room/nick (XEP-0491)
 - omemo: a device of an account whose list names more than 128 devices no longer publishes the list over and over while it is connected, nor takes other devices off it. Our own list is read up to 512 devices; a device that finds it full leaves it alone, with a warning in the log
 
 ## 1.5-rc5 — 2026-12-27

@@ -9,6 +9,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::core::wire
+package require tacky::draftsharness
 
 set acc user@test.example.com
 set NS_WX urn:xmpp:webxdc:0
@@ -954,7 +955,7 @@ proc wx_pm_widget {id} {
 }
 
 test webxdc-in-a-rooms-private-chat-self-is-our-address-in-the-room \
-    {describe of an app in a room's private chat gives our occupant id and our nick there, xmpp:room/nick where the room gives none; left, with no nick known, the room alone and no name: never our JID or a part of it} \
+    {describe of an app in a room's private chat gives our occupant id and our nick there, an opaque id where the room gives none, the same once left with no nick known, then with no name: never our JID or a part of it, nor the nick} \
     {*}$wx_common -body {
         wx_join_room
         wx_pm_widget pm1
@@ -979,8 +980,48 @@ test webxdc-in-a-rooms-private-chat-self-is-our-address-in-the-room \
             mock_rename ::tacky_message MyOccupantIdFor {}
             mock_rename ::tacky_message MyOccupantIdFor.real MyOccupantIdFor
         }
-        set out
-    } -result {{occ-me me} {xmpp:room@muc.example.com/me me} {xmpp:room@muc.example.com {}}}
+        lassign $out occ in left
+        list $occ [regexp {^[0-9a-f]{32}$} [lindex $in 0]] [lindex $in 1] \
+            [expr {[lindex $in 0] eq [lindex $left 0]}] [lindex $left 1]
+    } -result {{occ-me me} 1 me 1 {}}
+
+# XEP-0491: without XEP-0421 selfAddr is neither the nick nor a JID.
+test webxdc-in-a-room-without-occupant-ids-self-is-one-id-on-every-device \
+    {our id in a room that gives none: the same under another nick, after a restart and on another device that has the account's store, another in another room, and another for another account} \
+    {*}[tacky_env -mock conn -own-pep 1 -account $acc -extra-cleanup { ::drafts_h::cleanup }] -body {
+        mock_rename ::tacky_message MyOccupantIdFor MyOccupantIdFor.real
+        mock_rename ::tacky_message OwnAddressIn OwnAddressIn.real
+        mock_proc ::tacky_message MyOccupantIdFor {room} { return "" }
+        mock_proc ::tacky_message OwnAddressIn {chat} { return [regsub {\?join$} $chat {}]/$::wx_nick }
+        set wx [$::_client.webxdc info vars RoomSeed]
+        try {
+            set T [$::_client sync tier open]
+            set self {{room nick} {
+                set ::wx_nick $nick
+                $::_client webxdc Self $room?join
+            }}
+            # No store yet: the session's own, kept for the store.
+            lassign [apply $self a@muc.example.com me] first name
+            ::drafts_h::up $::_client $::acc laptop
+            ::drafts_h::settle $::acc
+            set again [apply $self a@muc.example.com other]
+            set kept [expr {[$T own_get webxdc-self] ne ""}]
+            # A restart, or another device: the store alone.
+            set $wx ""
+            set restarted [lindex [apply $self a@muc.example.com me] 0]
+            set elsewhere [lindex [apply $self b@muc.example.com me] 0]
+            # Another account's secret.
+            $T own_set webxdc-self "{\"seed\":\"[binary encode base64 [string repeat x 32]]\"}"
+            set stranger [lindex [apply $self a@muc.example.com me] 0]
+            list $name [lindex $again 1] $kept [expr {$first eq [lindex $again 0]}] \
+                [expr {$first eq $restarted}] [expr {$first ne $elsewhere}] [expr {$first ne $stranger}]
+        } finally {
+            mock_rename ::tacky_message MyOccupantIdFor {}
+            mock_rename ::tacky_message MyOccupantIdFor.real MyOccupantIdFor
+            mock_rename ::tacky_message OwnAddressIn {}
+            mock_rename ::tacky_message OwnAddressIn.real OwnAddressIn
+        }
+    } -result {me other 1 1 1 1 1}
 
 test webxdc-in-a-secret-chat-self-is-ours \
     {in an OTR and an MTProto secret chat, keyed by a JID with a resource as a room's private chat is, an app is given our own bare JID and name, never the contact's} -constraints {otrBuilt mtprotoBuilt} \

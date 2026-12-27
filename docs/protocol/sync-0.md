@@ -589,6 +589,7 @@ element a tombstone. Each type's lane fills in its row's details.
 | (none) | verified | `mux-lobby/<room>` (a room's bare JID) | `{"choice":"encrypt"}`: the user was asked whether to go on encrypting in a MUX room whose lobby is in the clear (mux-0 §6.4 rule 4) and said yes; another device does not ask again. "No" is `omemo-chat/<room>` switched off; a dismissed question is not written. Never deleted | 1.5.0-rc1 |
 | (none: installation settings) | verified | `privacy/<key>` | `0` or `1` (JSON numbers), the account's value of one privacy choice (§7.6); a tombstone is unset | 1.4.0 |
 | (none) | verified | `privacy-device/<dev>` | `{"local":b}`: device `<dev>` (its OMEMO device id) follows the `privacy/` entries (`false`) or keeps its own values (`true`), written at its first read after the update and when its switch changes; never deleted | 1.4.0 |
+| (none) | open | `webxdc-self` | `{"seed":B}`: 32 random bytes in base64, the secret of our ids for WebXDC apps in rooms that give no occupant id: the first 16 bytes, in hex, of HMAC-SHA256 of the room's bare JID (UTF-8) under it. Written by the first device that needs one once its read says there is none; when two write at once the newer stands. Never deleted | 1.5.0 |
 | (marker) | the type's tier | `moved/<type>` | `{}`, never deleted (§7.5) | 1.4.0 |
 
 What stays outside: a room's XEP-0492 `<notify/>` and XEP-0469 `<pinned/>`

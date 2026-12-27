@@ -41,8 +41,8 @@ if 0 {
     manifest.toml only `name` and `source_code_url` are read (manifest, no
     TOML parser); the icon is icon.png, icon.jpg or icon.webp at the root,
     at most MAX_ICON bytes. selfAddr and selfName are Cheogram's: in a room
-    and its private chats our occupant id, else xmpp:room/nick, and our nick
-    there; elsewhere xmpp:
+    and its private chats our occupant id, else an id of our own making
+    (RoomSelf), and our nick there; elsewhere xmpp:
     and our bare JID, and our nick, else our JID's local part. The
     directory read is kept per instance (Archives: CACHE_MAX of them, the
     host's bytes CACHE_BYTES at most, least recently used first), never
@@ -1049,8 +1049,47 @@ tacky::type tacky_webxdc {
         $self CachePut $key $e
     }
 
-    # Ours in the chat as an app sees it (Cheogram's values): in a room and
-    # in its private chats (room/nick) our occupant id, else xmpp:room/nick,
+    # The account's secret RoomSelf's ids are made of, as handed out this
+    # session; the store's entry (SELF_KEY) goes before it.
+    variable RoomSeed ""
+    typevariable SELF_KEY webxdc-self
+
+    # Our id for the apps of $room, which gives us no occupant id: XEP-0491
+    # has selfAddr be neither the room nick, which changes and is reused,
+    # nor a JID. HMAC-SHA256 of the room under a random secret of the
+    # account, so it stays through a nick change and a restart, is another
+    # in every room, and tells nobody our JID, not even by guessing it.
+    method RoomSelf {room} {
+        binary encode hex [string range [::tacky::crypto::hmac sha-256 \
+            [$self SelfSeed] [encoding convertto utf-8 $room]] 0 15]
+    }
+
+    # The secret: the sync store's (sync-0.md 7.4), so our other devices
+    # give the same ids. One is made, and written, only once this session's
+    # read says there is none; until then a new one is the session's alone.
+    method SelfSeed {} {
+        set T ""
+        catch {set T [$client sync tier open]}
+        if {$T ne ""} {
+            set e [$T own_get $SELF_KEY]
+            if {$e ne "" && ![dict get $e del]
+                    && ![catch {binary decode base64 -strict [dict get [::tacky::core::json::parse [dict get $e value]] seed]} seed]
+                    && [string length $seed] == 32} {
+                set RoomSeed $seed
+                return $seed
+            }
+        }
+        if {$RoomSeed eq ""} { set RoomSeed [::tacky::crypto::random 32] }
+        if {$T ne "" && [$T ready] && ![$T blocked $SELF_KEY]} {
+            if {[catch {$T own_set $SELF_KEY "{\"seed\":\"[binary encode base64 $RoomSeed]\"}"} err]} {
+                jlog inform "webxdc: our id in rooms without occupant ids is this session's alone: $err"
+            }
+        }
+        return $RoomSeed
+    }
+
+    # Ours in the chat as an app sees it: in a room and in its private chats
+    # (room/nick) our occupant id, else an id of our own making (RoomSelf),
     # and our nick there, never our JID or a part of it, which the app could
     # send on to who does not know it (issue #140); elsewhere xmpp:<our bare
     # JID> and our nick (PEP, else vCard), else our JID's local part.
@@ -1061,7 +1100,8 @@ tacky::type tacky_webxdc {
             set me [$client message OwnAddressIn $chat]
             set occ ""
             catch {set occ [$client message MyOccupantIdFor [jid bare $me]]}
-            return [list [if {$occ ne ""} {string cat $occ} else {string cat "xmpp:$me"}] [jid resource $me]]
+            if {$occ eq ""} { set occ [$self RoomSelf [jid bare $me]] }
+            return [list $occ [jid resource $me]]
         }
         set name ""
         catch {set name [$client roster OwnNick]}

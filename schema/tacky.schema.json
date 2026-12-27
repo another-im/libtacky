@@ -3431,7 +3431,7 @@
         "icon_mime": {"type": "string", "required": true, "doc": "The icon's media type (image/png, image/jpeg, image/webp), '' when none."},
         "max_serial": {"type": "int", "required": true, "doc": "The serial of the instance's last update, 0 when none."},
         "name": {"type": "string", "required": true, "doc": "The app's name: manifest.toml's `name`, else the file's name without .xdc; control characters dropped, at most 64 characters."},
-        "self_addr": {"type": "string", "required": true, "doc": "webxdc's selfAddr, as Cheogram gives it: in a room, and since 1.5.0 in a room's private chat, our occupant id (XEP-0421), else xmpp:room/nick; elsewhere xmpp: and our bare JID."},
+        "self_addr": {"type": "string", "required": true, "doc": "webxdc's selfAddr, as Cheogram gives it: in a room, and since 1.5.0 in a room's private chat, our occupant id (XEP-0421), else (since 1.5.0; before, xmpp:room/nick) an opaque id of ours for that room, the same on all our devices and after a nick change; elsewhere xmpp: and our bare JID."},
         "self_name": {"type": "string", "required": true, "doc": "webxdc's selfName: our nick in a room and its private chats, '' where none is known; else our nick (PEP, else vCard), else our JID's local part."},
         "size": {"type": "int", "required": true, "doc": "The archive's size in bytes."},
         "source_code_url": {"type": "string", "required": true, "doc": "manifest.toml's `source_code_url` when it is an http(s) URL, else ''."},
