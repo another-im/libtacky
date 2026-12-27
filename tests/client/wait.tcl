@@ -96,8 +96,13 @@ proc testwait::Counted {need flag spec args} {
 # A spec named twice waits for two. Two events of one spec never stand in for
 # another's: counted together, an account whose catch-up tells more than one
 # <CatchupDone> let a suite go on while the other's still ran.
-proc wait_events {specs {timeout 10000}} {
+# A <CatchupDone> has longer by default: an account new to its store reads up
+# to a thousand messages the earlier suites left in the server's archive.
+proc wait_events {specs {timeout ""}} {
     if {![llength $specs]} return
+    if {$timeout eq ""} {
+        set timeout [expr {[lsearch -index 1 $specs <CatchupDone>] >= 0 ? 40000 : 10000}]
+    }
 
     set flag [testwait::Flag]
     # How many events each spec still needs, by its place in $specs.

@@ -10,14 +10,17 @@ Of 1.5-rc5's runs (the cases by name are in [rigs.md](rigs.md), Measured):
   and the documents changed.
 - Prosody: eight of the ten failed in one stretch of ten minutes, in which the
   accounts were not caught up within the 10 seconds the tests give them. The
-  same suites, run again whole, passed. The same happened with 1.5-rc4. What
-  makes the sign-in slow then is not found yet.
+  same suites, run again whole, passed. The same happened with 1.5-rc4. An
+  account new to its store reads what the earlier suites left in the archive,
+  about a thousand messages; the tests now wait for that longer.
 - In that second run one other case failed (`test_groupcall`, a declined
   invitation). The suite passed four times
   of four after.
 - In a third, longer run an album sent into a room went as two messages, the
-  second picture first (`test_album`). Nothing was lost. It was seen before
-  1.5-rc4 too, and its cause is not found yet.
+  second picture first (`test_album`). The room's settings had just been sent
+  and its answer was not there yet: until then the library counts a room as
+  one that may be private, and sends the files one by one. The test now waits
+  for the answer.
 - Prosody's other two: a test that took another room's answer for its own,
   mended, and a second component whose refusal was not told, which passed
   three times after.
