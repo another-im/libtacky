@@ -597,6 +597,7 @@ tacky::type::macro livekit_engine {ns} {
         }
         if {![dict exists $Sess $jid]} return
         $self TickHook $jid $now
+        if {[dict exists $Sess $jid]} { $self GonePrune $jid $now }
         if {![dict exists $Sess $jid]} return
         $self CryptorEvents $jid $now
         $self RetryHeld $jid
@@ -1783,6 +1784,11 @@ tacky::type::macro livekit_engine {ns} {
     # screen no longer watched (nothing left to unsubscribe) and its share
     # over.
     method MemberGone {jid identity} {
+        if {[dict exists [$self SG $jid gone] $identity]} {
+            # Their next tracks are new ones.
+            dict set Sess $jid gone $identity tracks {}
+            foreach f {streams screens} { dict unset Sess $jid gone $identity $f }
+        }
         dict unset Sess $jid mutes $identity
         $self WatchOff $jid $identity "" 0
         foreach k {screen_sids gated screen_last} {
@@ -1877,6 +1883,7 @@ tacky::type::macro livekit_engine {ns} {
     method PeerJoined {jid key m} {
         if {[dict exists [dict get $Sess $jid peers] $key]} return
         dict set Sess $jid peers $key 1
+        $self GoneBack $jid $key
         $client emit groupcall <PeerJoined> -jid $jid -nick [dict get $m user] \
             -peer [$self PeerJid $jid $m] -sid [IdentityOf $m] \
             -video [expr {[dict get $m intent] eq "video"}] -kind [$self Kind $jid]
@@ -1887,6 +1894,7 @@ tacky::type::macro livekit_engine {ns} {
         if {![dict exists [dict get $Sess $jid peers] $key]} return
         dict unset Sess $jid peers $key
         lassign [$self LeftMember $jid $key] user identity peer
+        $self GoneKeep $jid $key $identity
         if {[dict get $Sess $jid cryptor] ne ""} {
             catch {$self Lk cryptor drop [dict get $Sess $jid cryptor] $identity}
         }
@@ -1898,6 +1906,95 @@ tacky::type::macro livekit_engine {ns} {
         }
         $client emit groupcall <PeerLeft> -jid $jid -nick $user \
             -peer $peer -sid $identity -reason $reason -kind [$self Kind $jid]
+    }
+
+    # A member may be out for a moment only: their membership lapsed while
+    # their device was busy or offline, and it is written again. They never
+    # left the SFU, so nothing tells us their tracks anew, and they need not
+    # know that they were out, so their key may not come again. What PeerLeft
+    # takes away is noted here (Sess gone: IDENTITY -> {key at keys tracks
+    # streams screens}): their keys for GONE_KEYS_MS, 0 where a type's
+    # members start with new keys; their tracks while they stay at the SFU.
+    method GoneKeep {jid key identity} {
+        set s [dict get $Sess $jid]
+        set tracks {}
+        if {[$self IdentityAt $jid $identity]} {
+            dict for {track who} [dict get $s track_ids] {
+                if {$who eq $identity} { lappend tracks $track }
+            }
+        }
+        set keys [expr {[V GONE_KEYS_MS] > 0 ? [dict getdef $s peer_keys $identity {}] : {}}]
+        if {![llength $tracks] && ![dict size $keys]} return
+        set g [dict create key $key at [tacky::clock milliseconds] keys $keys tracks $tracks]
+        foreach f {streams screens} {
+            if {[llength $tracks] && [dict exists $s $f $identity]} { dict set g $f [dict get $s $f $identity] }
+        }
+        dict set Sess $jid gone $identity $g
+    }
+
+    # Who of the gone the member KEY was, "" for nobody: a key of theirs that
+    # overtook their membership is kept with the others (GoneKey).
+    method GoneIdentity {jid key} {
+        dict for {identity g} [$self SG $jid gone] {
+            if {[dict get $g key] eq $key} { return $identity }
+        }
+        return ""
+    }
+
+    method GoneKey {jid identity index key} {
+        dict set Sess $jid gone $identity keys $index $key
+    }
+
+    # Keys kept no longer than their time.
+    method GonePrune {jid now} {
+        dict for {identity g} [$self SG $jid gone] {
+            if {$now - [dict get $g at] >= [V GONE_KEYS_MS]} {
+                if {[llength [dict get $g tracks]]} {
+                    dict set Sess $jid gone $identity keys {}
+                } else {
+                    dict unset Sess $jid gone $identity
+                }
+            }
+        }
+    }
+
+    # The member KEY is in the call again: their keys, whose frames each
+    # track of theirs carries, what those show, and their mute and share as
+    # the SFU told them last.
+    method GoneBack {jid key} {
+        $self GonePrune $jid [tacky::clock milliseconds]
+        set identity [$self GoneIdentity $jid $key]
+        if {$identity eq ""} return
+        set g [dict get $Sess $jid gone $identity]
+        dict unset Sess $jid gone $identity
+        dict for {index k} [dict get $g keys] {
+            if {[dict exists $Sess $jid peer_keys $identity $index]} continue
+            dict set Sess $jid peer_keys $identity $index $k
+            dict set Sess $jid got_keys $identity 1
+            if {[dict get $Sess $jid e2ee] ne ""} {
+                $self E2ee set_key $jid $identity $index $k
+            } else {
+                dict set Sess $jid pending_keys [list {*}[dict get $Sess $jid pending_keys] $identity $index $k]
+            }
+        }
+        if {[dict size [dict get $g keys]] && [dict get $Sess $jid e2ee] ne ""} { $self KeyCame $jid $identity }
+        foreach track [dict get $g tracks] {
+            if {[dict getdef [dict get $Sess $jid track_ids] $track ""] ne $identity} continue
+            if {[dict get $Sess $jid cryptor] ne ""} {
+                catch {$self Lk cryptor bind_track [dict get $Sess $jid cryptor] $track $identity}
+            }
+        }
+        foreach f {streams screens} {
+            if {[dict exists $g $f] && ![dict exists $Sess $jid $f $identity]} {
+                dict set Sess $jid $f $identity [dict get $g $f]
+            }
+        }
+        if {[llength [dict get $g tracks]] && [dict get $Sess $jid e2ee] eq "transform"
+                && ![dict exists $Sess $jid got_keys $identity]} {
+            dict set Sess $jid key_wait $identity [tacky::clock milliseconds]
+        }
+        jlog inform "[$self LogTag]: $identity is back in $jid's call: [dict size [dict get $g keys]] keys, [llength [dict get $g tracks]] tracks"
+        if {[$self IdentityAt $jid $identity]} { $self MemberUpdate $jid $identity }
     }
 
     # groupcall leave.
@@ -2009,7 +2106,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid pub_offer_id 0
         foreach k {held unsubscribed key_wait resent streams track_ids preview published lost speakers mutes
                 screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last ptracks
-                track_chan watch_key screen_preview} {
+                track_chan watch_key screen_preview gone} {
             dict set Sess $jid $k {}
         }
         if {[dict exists $Sess $jid audio_sids]} { dict set Sess $jid audio_sids {} }

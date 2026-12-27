@@ -762,7 +762,24 @@ test matrixrtc-our-membership-ended-by-the-room-is-sent-again \
         ::mxr::roomEvent $::mxg::BOBJID $::mxr::A $::mxg::ME [::mxg::M jobj] -state_key "_$::mxg::ME\_$dev"
         set mem [::mxr::sends $::mxr::A]
         list $n [llength $mem] [::mxg::M jval [lindex $mem end 4] application]
-    } -result {2 3 m.call}
+    } -result {2 4 m.call}
+
+test matrixrtc-our-key-goes-to-everyone-again-when-we-were-out \
+    {our membership ended by the room and written again: a new delayed leave first (the old one cancelled), and once the room shows us our key goes to bob again, who dropped it with our membership; a membership written again before it expires sends no key} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        proc keys {} { llength [lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; set g }] }
+        set out [keys]
+        set dev [::mxg::devOf c]
+        set own [list ::mxr::roomEvent $::mxg::BOBJID $::mxr::A $::mxg::ME]
+        # The room shows our own membership again (a refresh's echo).
+        set mine [dict get $::mxr::Room $::mxg::BOBJID "$::mxr::A|_$::mxg::ME\_$dev" content]
+        {*}$own $mine -state_key "_$::mxg::ME\_$dev"
+        lappend out [keys]
+        {*}$own [::mxg::M jobj] -state_key "_$::mxg::ME\_$dev"
+        ::mxg::pump
+        lappend out [keys] [lmap a [::mxr::delayedActions] { lindex $a 1 }] [dict size $::mxr::Delayed]
+    } -result {1 1 2 cancel 1}
 
 foreach {how cmd} {
     throws {apply {{args} { error "store is locked" }}}
@@ -1606,6 +1623,71 @@ proc ::mxr::subTrack {psid mid kind {announce 1}} {
     ::tacky::media::emit $sub track track tr$mid kind $kind mid $mid
     ::mxg::pump
 }
+
+proc ::mxr::bobsKey {index fill} {
+    set k [::mxg::M jobj index [::mxg::M jint $index] key [::mxg::M jstr [::mxg::M b64 [string repeat $fill 32]]]]
+    ::mxg::peer::olm BOBPHONEAA [::mxg::devOf c] io.element.call.encryption_keys \
+        [::mxg::M jobj room_id [::mxg::M jstr [::mxg::roomOfJid $::mxg::BOBJID]] media_key $k \
+            member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
+    ::mxg::pump
+}
+proc ::mxr::bobsSet {} {
+    lmap c [::mxr::lk::calls cryptor set_key] {
+        if {[lindex $c 1] ne "$::mxg::BOB:BOBPHONEAA"} continue
+        list [lindex $c 2] [string index [lindex $c 3] 0]
+    }
+}
+proc ::mxr::bobNow {} {
+    set p [lindex [dict get [lindex [::mxr::ev <State>] end] -participants] 0]
+    list [dict getdef $p stream ""] [dict getdef $p encrypted ""] [dict getdef $p video_muted ""]
+}
+
+test matrixrtc-a-member-out-for-a-moment-is-heard-again \
+    {bob's membership ends and comes back while he stays at the SFU: his key (and one that came meanwhile) is set again, his tracks are his to the cryptor again, his picture and mute shown; nobody sends any of it anew} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::bobsKey 0 K
+        ::mxr::subTrack PA_bob 3 audio
+        ::mxr::subTrack PA_bob 4 video
+        set was [::mxr::bobNow]
+        ::mxr::bobLeaves $::mxg::BOBJID
+        ::mxr::bobsKey 1 L
+        set out [list [::mxr::bobsSet] [llength [::mxr::lk::calls cryptor bind_track]]]
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [::mxr::bobsSet] [lmap c [::mxr::lk::calls cryptor bind_track] { lindex $c 1 }] \
+            [expr {[::mxr::bobNow] eq $was}] [lindex $was 1]
+    } -result {{{0 K}} 2 {{0 K} {0 K} {1 L}} {tr3 tr4 tr3 tr4} 1 1}
+
+test matrixrtc-a-members-keys-are-kept-for-a-while-only \
+    {bob back after GONE_KEYS_MS: his tracks are his again, his old key is not set, and a key of his that comes while he is out so long is refused} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::GONE_KEYS_MS 30
+        ::mxr::joined
+        ::mxr::bobsKey 0 K
+        ::mxr::subTrack PA_bob 3 audio
+        ::mxr::bobLeaves $::mxg::BOBJID
+        after 60
+        ::mxr::bobsKey 1 L
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrixrtc::GONE_KEYS_MS 60000
+        list [::mxr::bobsSet] [lmap c [::mxr::lk::calls cryptor bind_track] { lindex $c 1 }] [lindex [::mxr::bobNow] 1]
+    } -result {{{0 K}} {tr3 tr3} 0}
+
+test matrixrtc-a-member-who-left-the-sfu-too-brings-new-tracks \
+    {bob out of the room's call and off the SFU, then back: his key stands, his old tracks and picture do not} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        ::mxr::bobsKey 0 K
+        ::mxr::subTrack PA_bob 4 video
+        ::mxr::bobLeaves $::mxg::BOBJID
+        ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob \
+            identity "$::mxg::BOB:BOBPHONEAA" state DISCONNECTED tracks {}]]]
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxg::pump
+        list [::mxr::bobsSet] [lmap c [::mxr::lk::calls cryptor bind_track] { lindex $c 1 }] [lindex [::mxr::bobNow] 0]
+    } -result {{{0 K} {0 K}} tr4 {}}
 
 test matrixrtc-a-track-before-its-participant-is-held-then-played \
     {a subscribed track whose LiveKit participant the SFU has not named yet is held, not dropped, and bound to bob and played once the ParticipantUpdate names bob, a live member} \

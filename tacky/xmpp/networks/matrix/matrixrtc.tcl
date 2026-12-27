@@ -174,6 +174,9 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # bound track whose participant's key has not come in this long is
     # missingKey, as a host's cryptor says; and our key is sent again to a
     # participant whose frames went bad at most once in RESEND_MS.
+    # A member's keys are kept this long after their membership ended, for
+    # one whose membership lapsed and comes back (livekit.tcl GoneKeep).
+    variable GONE_KEYS_MS 60000
     variable KEY_WAIT_MS 10000
     variable RESEND_MS 10000
     # The codecs a MatrixRTC call's pcs offer and answer first (design
@@ -1165,12 +1168,44 @@ tacky::type tacky_matrixrtc {
             || [J jval [dict get $ev content] member membership] eq "leave"}]
         if {!$left} {
             if {[dict get $s event_id] eq ""} { dict set Sess $jid event_id [dict get $ev id] }
+            if {[dict getdef $s was_out 0]} {
+                dict set Sess $jid was_out 0
+                $self KeyToAll $jid
+            }
             return
         }
-        if {[dict get $s state] in {connecting joined resuming} && ![dict get $s left_sent]} {
+        if {[dict get $s state] in {connecting joined resuming} && ![dict get $s left_sent]
+                && [dict getdef $s was_out 0] != 1} {
             jlog inform "matrixrtc: our membership in $jid was ended by the room; sent again"
-            dict set Sess $jid delay_id ""
-            $self SendMembership $jid
+            $self Again $jid
+        }
+    }
+
+    # Our delayed leave fired with us in the call: a new one, then our
+    # membership again. The one we restarted till now is cancelled, or, if it
+    # had not fired after all, it would end the membership we write now.
+    # was_out: 1 till the membership is written, 2 till the room shows it.
+    method Again {jid} {
+        set s [dict get $Sess $jid]
+        if {[dict get $s restart] ne ""} { tacky::clock after cancel [dict get $s restart] }
+        dict set Sess $jid restart ""
+        if {[dict get $s delay_id] ne ""} {
+            $self Iq set [$self Gateway $jid] [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS \
+                -id [dict get $s delay_id] -action cancel] [myproc Ignore]
+        }
+        dict set Sess $jid delay_id ""
+        dict set Sess $jid was_out 1
+        $self SendDelayedLeave $jid
+    }
+
+    # Our key in use to every member: those who saw us out dropped it, and
+    # nothing else would have us send it again.
+    method KeyToAll {jid} {
+        set index [dict get $Sess $jid key_index]
+        if {$index < 0} return
+        lassign [$self Me] me dev
+        foreach k [dict keys [dict create {*}[$self Live $jid]]] {
+            if {$k ne "$me|$dev"} { $self SendKey $jid $k $index }
         }
     }
 
@@ -1628,6 +1663,8 @@ tacky::type tacky_matrixrtc {
         if {$verdict ne "ok" && [$self StickyRefused $jid $answer]} return
         if {$verdict eq "ok" && [dict get $answer delay_id] ne ""} {
             dict set Sess $jid delay_id [dict get $answer delay_id]
+            # Its time runs from now, not from our membership's answer.
+            $self ArmRestart $jid
         } else {
             # No delayed events at this gateway: our membership is sent
             # again before it expires instead (js-sdk's fallback).
@@ -1679,6 +1716,7 @@ tacky::type tacky_matrixrtc {
             return
         }
         if {[dict get $answer event] ne ""} { dict set Sess $jid event_id [dict get $answer event] }
+        if {[dict getdef [dict get $Sess $jid] was_out 0] == 1} { dict set Sess $jid was_out 2 }
         $self SaveRow $jid
         $self ArmRestart $jid
         if {[dict get $Sess $jid state] ne "joining"} return
@@ -1722,12 +1760,14 @@ tacky::type tacky_matrixrtc {
     # The delayed leave pushed back every RESTART_MS; a generation A
     # membership sent again before it expires, with or without a delayed
     # leave (the leave only ends it early; js-sdk refreshes in both modes).
+    # A restart already on its way keeps its time.
     method ArmRestart {jid} {
         set s [dict get $Sess $jid]
-        foreach t {restart refresh} {
-            if {[dict get $s $t] ne ""} { tacky::clock after cancel [dict get $s $t]; dict set Sess $jid $t "" }
+        if {[dict get $s refresh] ne ""} {
+            tacky::clock after cancel [dict get $s refresh]
+            dict set Sess $jid refresh ""
         }
-        if {[dict get $s delay_id] ne ""} {
+        if {[dict get $s delay_id] ne "" && [dict get $s restart] eq ""} {
             dict set Sess $jid restart [tacky::clock after [V RESTART_MS] [mymethod Restart $jid [dict get $s gen_n]]]
         }
         if {[dict get $s gen] eq "A"} {
@@ -1749,10 +1789,9 @@ tacky::type tacky_matrixrtc {
         if {![$self Current $jid $n] || $verdict eq "ok"} return
         if {[lindex $answer 0] ne "item-not-found"} return
         if {[dict get $Sess $jid state] ni {connecting joined resuming}} return
-        set t [dict get $Sess $jid restart]
-        if {$t ne ""} { tacky::clock after cancel $t; dict set Sess $jid restart "" }
+        if {[dict getdef [dict get $Sess $jid] was_out 0] == 1} return
         dict set Sess $jid delay_id ""
-        $self SendDelayedLeave $jid
+        $self Again $jid
     }
 
     method Refresh {jid n} {
@@ -2055,6 +2094,11 @@ tacky::type tacky_matrixrtc {
             return
         }
         set m [dict getdef [dict create {*}[$self Live $jid]] $sender|$dev ""]
+        if {$m eq "" && [set was [$self GoneIdentity $jid $sender|$dev]] ne "" && [llength [set ik [CallKeyOf $c]]]} {
+            # Out for a moment, and their key here before their membership.
+            $self GoneKey $jid $was {*}$ik
+            return
+        }
         if {$m eq ""} {
             jlog inform "matrixrtc: a call key from $sender $dev, who is not in $jid's call, dropped"
             incr Refused

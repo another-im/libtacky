@@ -226,6 +226,8 @@ namespace eval ::tacky::xmpp::client::muxvoice {
     variable TICK_MS 1000
     variable PROTOCOL 17
     variable HOLD_MS 10000
+    # A member back in the call starts with a new key (livekit.tcl GoneKeep).
+    variable GONE_KEYS_MS 0
     variable HOLD_MAX 32
     variable KEY_WAIT_MS 10000
     variable RESEND_MS 10000
