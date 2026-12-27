@@ -1247,6 +1247,7 @@ tacky::type::macro livekit_engine {ns} {
             }
             videoChannel { $self OnVideoChannel $jid $which $ev }
             connectionState {
+                jlog inform "[$self LogTag]: $jid: the [expr {$which eq "pub" ? "publisher" : "subscriber"}]'s connection: [dict get $ev state]"
                 if {$which eq "pub"} { dict set Sess $jid pub_state [dict get $ev state] }
                 if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
             }
