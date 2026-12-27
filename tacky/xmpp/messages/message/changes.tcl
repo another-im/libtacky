@@ -38,6 +38,7 @@ if 0 {
       react CHAT TS EMOJIS           our reaction set on a message
       done IDS, seen IDS             the server has them
       refused CHAT ID COND TEXT      1 when ID was ours: put back, and told
+      later CHAT ID                  the room takes nothing now: ID waits again
       failed ID COND TEXT            the session's word that ID is not written
       cancel CHAT ROW                the message is gone: its changes do not go
       moved FROM TO                  a private chat followed its occupant
@@ -304,7 +305,8 @@ tacky::type tacky_message_changes {
         if {$room ne "" && ![catch {$client muc WaitsOutside $room} out] && $out} { return 1 }
         if {[$message writers asks $chatJid]} { return 1 }
         set now [tacky::clock microseconds]
-        expr {[$self blocks $chatJid $now] || [$message LineBefore $chatJid $now]}
+        expr {[$self blocks $chatJid $now] || [$message LineBefore $chatJid $now]
+            || [$message roompace holds $chatJid]}
     }
 
     # The changes that wait in $chatJid go, those made before $before alone
@@ -337,6 +339,7 @@ tacky::type tacky_message_changes {
             foreach w $waiting {
                 lassign $w at kind id
                 if {![$self Waits $id]} continue
+                if {[$message roompace holds $chatJid]} break
                 if {$kind eq "react"} {
                     # Its chat's archive read first: our set may have been
                     # changed meanwhile by another device of ours.
@@ -482,6 +485,7 @@ tacky::type tacky_message_changes {
         set change [dict get $Kept $id]
         $self Note $id $change
         $self IsWired $id $stanza
+        $message roompace wrote [dict get $change chat] $id
         try {
             $client write $stanza
         } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
@@ -504,6 +508,7 @@ tacky::type tacky_message_changes {
     # live chat): kept until the server has it, where the session holds it.
     method sent {id change stanza} {
         $self Note $id $change
+        $message roompace wrote [dict get $change chat] $id
         if {![$message WriteHeld]} return
         $self IsWired $id $stanza
         $self Put $id $change
@@ -903,6 +908,7 @@ tacky::type tacky_message_changes {
             set targetTs [$store ownReactionClear $chatJid $targetId]
             if {$targetTs ne ""} { $message EmitReactionPatch $chatJid $targetTs }
         }
+        $message roompace wrote $chatJid $rid
         $self WriteReaction $toJid $msgType $node $rid $what $beside
         return ""
     }
@@ -1019,7 +1025,7 @@ tacky::type tacky_message_changes {
     method Note {id change} {
         set now [tacky::clock microseconds]
         set kind [dict get $change kind]
-        set note [dict create kind $kind chat [dict get $change chat] at $now]
+        set note [dict create kind $kind chat [dict get $change chat] at $now change $change]
         switch $kind {
             edit {
                 set row [$store rowByOwnId [dict get $change chat] [dict get $change own]]
@@ -1090,6 +1096,33 @@ tacky::type tacky_message_changes {
     # The session did not take $ids after all: they wait again.
     method unwire {ids} {
         foreach id $ids { dict unset Wired $id }
+    }
+
+    # The room $chatJid takes nothing at this moment, our change $id neither
+    # (message RoomSaysWait): it waits again as it was made. "" when $id is
+    # none that may be out; `unacked` while the server's ack of it is to come,
+    # else `acked`.
+    method later {chatJid id} {
+        if {[dict exists $Kept $id]} {
+            if {[dict get $Kept $id chat] ne $chatJid} { return "" }
+            set how [expr {[dict exists $Wired $id] ? "unacked" : "acked"}]
+            dict unset Wired $id
+            return $how
+        }
+        set s [dict getdef $Sent $id {}]
+        if {$s eq "" || [dict get $s chat] ne $chatJid
+                || [dict get $s at] < [tacky::clock microseconds] - $::tacky_message::BounceWindowUs} { return "" }
+        set change [dict get $s change]
+        dict unset Sent $id
+        # A newer set on the same message goes in this one's place.
+        if {[dict get $change kind] eq "react"
+                && [$self ReactionAt $chatJid [dict get $change target]] ne ""} { return acked }
+        if {[dict get $change kind] eq "retract" && ![dict exists $change before]} {
+            dict set Words $id [dict get $s before]
+        }
+        if {![dict exists $change prior]} { dict set change prior {} }
+        $self Put $id $change
+        return acked
     }
 
     # A refusal of something of ours under $id from $chatJid (an error

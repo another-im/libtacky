@@ -394,7 +394,8 @@ Component "conference.${DOMAIN}" "muc"
     -- (the community mod_muc_moderation). The archive answers 50 a page
     -- (max_archive_query_results, Prosody's default, kept: ejabberd's
     -- rig walks pages of 250, this one the small ones).
-    modules_enabled = { "muc_mention_notifications"; "muc_mam"; "muc_moderation" }
+    modules_enabled = { "muc_mention_notifications"; "muc_mam"; "muc_moderation"; ${XMPP_MUC_RATE:+\"muc_limits\";} }
+    ${XMPP_MUC_RATE:-}
     muc_mmn_notify_unaffiliated_users = true
     muc_log_by_default = true
     -- A room made by a join takes others at once, as on ejabberd's rig:

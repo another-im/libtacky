@@ -35,7 +35,7 @@ proc ro::reset {} {
     variable st
     array unset st
     array set st {svc up archive 1 member 0 echo 1 in 0 at 0 took {} joins 0 sid 0 old {} mux 0 sealed 0
-        mute {} muteFrom {} subject 1 stamps {} history {} gone remote-server-not-found pings 0 never 0 refusals 0 pinged "" refusal {not-acceptable modify "You are not in this room: join it first."}}
+        mute {} muteFrom {} subject 1 stamps {} history {} gone remote-server-not-found pings 0 never 0 refusals 0 pinged "" every 0 last 0 slot "" full 0 refusal {not-acceptable modify "You are not in this room: join it first."}}
     set ::ro::oldMono $::tacky_muc::MonoCmd
     set ::tacky_muc::MonoCmd {tacky::clock milliseconds}
     set ::ro::oldSpread $::tacky_bookmarks::JoinSpread
@@ -157,6 +157,7 @@ proc ro::message {s to id} {
     if {[xsearch $s -get @type] ni {groupchat chat}} return
     if {$st(svc) eq "away"} { return [err message $to $id $st(gone)] }
     # No voice: {CONDITION TYPE TEXT}, from the room or, for a PM, muteFrom.
+    if {$st(mute) eq "drop"} return
     if {$st(mute) ne ""} { return [err message [if {$st(muteFrom) ne ""} {set st(muteFrom)} else {set ROOM}] $id {*}$st(mute)] }
     if {$st(sealed) && [xsearch $s body] ne ""} {
         return [err message $ROOM $id not-acceptable modify "This channel is end-to-end encrypted"]
@@ -167,6 +168,7 @@ proc ro::message {s to id} {
         # on it); ejabberd's refusal is of type modify too.
         return [err message $to $id {*}$st(refusal)]
     }
+    if {[xsearch $s -get @type] eq "groupchat" && ![slowTakes $s $to $id]} return
     if {[xsearch $s -get @type] ne "groupchat"} { lappend st(took) [list pm $to $id [xsearch $s body -get body] 0]; return }
     set what [xsearch $s body -get body]
     foreach k {replace retract reactions} { if {[xsearch $s $k] ne ""} { append what " ($k)" } }
@@ -178,6 +180,30 @@ proc ro::message {s to id} {
             j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $ROOM
         }]]
     }
+}
+
+# ejabberd's min_message_interval, st(every) ms (mod_muc_room normal_state):
+# a message too soon after the last is kept until its time, one at a time,
+# and each further one is refused meanwhile. st(full): every one is.
+proc ro::slowTakes {s to id} {
+    variable st; variable ROOM
+    set now [tacky::clock milliseconds]
+    if {$st(full) || $st(slot) ne ""} {
+        incr st(refusals)
+        err message $ROOM $id resource-constraint wait "Traffic rate limit is exceeded"
+        return 0
+    }
+    if {!$st(every) || $now >= $st(last) + $st(every)} { set st(last) $now; return 1 }
+    set st(slot) [list $s $to $id]
+    tacky::clock after [expr {$st(last) + $st(every) - $now}] ro::slotDue
+    return 0
+}
+proc ro::slotDue {} {
+    variable st
+    set slot $st(slot)
+    set st(slot) ""
+    set st(last) 0
+    if {$st(in) && $slot ne ""} { message {*}$slot }
 }
 
 # Everything written since is answered, until nothing more is.
@@ -1295,6 +1321,7 @@ proc ro::newProcess {} {
     foreach v {Kept Wired Keys Doubt Words Sent} {
         set [c message changes info vars $v] {}
     }
+    set [c message roompace info vars Rooms] {}
     c message ReadHeldReactions
     c.conn clear
     set st(at) 0
@@ -1390,5 +1417,243 @@ test room-out-left-by-the-user \
         ro::pass 120000
         list [ro::rows] [ro::took]
     } -result {{{one failed not-in-room}} {}}
+
+# -- a room that takes one message at a time (an error of type wait) ----------
+
+# LINES written in one go, nothing answered between them.
+proc ro::burst {lines} {
+    foreach b $lines {
+        c message send -chat $::ro::CHAT -body $b
+        tacky::clock advance 1
+    }
+    run
+}
+proc ro::slow {every} {
+    c.conn set_sm 1
+    enter
+    set ::ro::st(every) $every
+}
+
+test room-rate-a-burst-goes-in-order-and-once \
+    {ten lines at once into a room that takes one in 5 s: none fails, all go once and in order, and only those already on the way are refused} \
+    {*}$ro_env -body {
+        ro::slow 5000
+        ro::burst {0 1 2 3 4 5 6 7 8 9}
+        ro::ack
+        set first $::ro::st(refusals)
+        set states [lsort -unique [lmap r [ro::rows] { lrange $r 1 2 }]]
+        ro::pass 60000
+        list $first $states [ro::took] [expr {$::ro::st(refusals) - $first <= 2}] \
+            [lsort -unique [lmap r [ro::rows] { lrange $r 1 2 }]]
+    } -result {8 {{pending {}} {{} {}}} {0 1 2 3 4 5 6 7 8 9} 1 {{{} {}}}}
+
+test room-rate-the-pace-is-kept-for-a-while \
+    {lines written while others wait go behind them; a second burst within the minute costs no refusal; a line by itself goes at once} \
+    {*}$ro_env -body {
+        ro::slow 2000
+        ro::burst {a b c d}
+        ro::burst {e}
+        ro::pass 20000
+        set n $::ro::st(refusals)
+        ro::burst {f g h i}
+        ro::pass 20000
+        set more [expr {$::ro::st(refusals) - $n}]
+        set ::ro::st(every) 0
+        ro::burst {alone}
+        list [ro::took] $more
+    } -result {{a b c d e f g h i alone} 0}
+
+test room-rate-a-room-that-never-takes-it \
+    {a room that says wait for ever: asked more and more rarely, the line fails after ten minutes with its reason and words, and the user's Retry sends it once} \
+    {*}$ro_env -body {
+        ro::slow 0
+        set ::ro::st(full) 1
+        ro::burst {a}
+        ro::pass 500000
+        set mid [ro::rows]
+        ro::pass 200000
+        set end [ro::rows]
+        set asked $::ro::st(refusals)
+        ro::pass 200000
+        set same [expr {$asked == $::ro::st(refusals)}]
+        set ::ro::st(full) 0
+        c message retry -chat $::ro::CHAT -id [ro::rowId a]
+        ro::pass 1000
+        list $mid $end [expr {$asked < 20}] $same [ro::took] [ro::rows]
+    } -result {{{a pending {}}} {{a failed resource-constraint}} 1 1 a {{a {} {}}}}
+
+test room-rate-prosodys-condition \
+    {policy-violation of type wait (Prosody's mod_muc_limits) is the same answer} \
+    {*}$ro_env -body {
+        ro::slow 0
+        set ::ro::st(mute) {policy-violation wait "The room is currently overactive, please try again later"}
+        ro::burst {a b}
+        set out [ro::rows]
+        set ::ro::st(mute) ""
+        ro::pass 5000
+        list $out [ro::took] [ro::rows]
+    } -result {{{a pending {}} {b pending {}}} {a b} {{a {} {}} {b {} {}}}}
+
+test room-rate-the-ack-of-a-refused-copy \
+    {the server's ack of the copy the room refused does not make the line sent} \
+    {*}$ro_env -body {
+        ro::slow 0
+        set ::ro::st(full) 1
+        c message send -chat $::ro::CHAT -body a
+        ro::run
+        ro::ack
+        set acked [ro::rows]
+        set ::ro::st(full) 0
+        ro::pass 3000
+        list $acked [ro::took] [ro::rows]
+    } -result {{{a pending {}}} a {{a {} {}}}}
+
+foreach {ro_name ro_archive} {archive 1 no-archive 0} {
+    test room-rate-over-a-restart-of-the-client-$ro_name \
+        {the client ends while lines wait: the next one sends them once and in order} \
+        {*}$ro_env -body {
+            set ::ro::st(archive) $ro_archive
+            ro::slow 5000
+            ro::burst {a b c d e}
+            ro::pass 5000
+            set before [ro::took]
+            set ::ro::st(slot) ""
+            ro::newProcess
+            ro::signIn
+            ro::pass 60000
+            list [lrange $before 0 1] [ro::took] [lsort -unique [lmap r [ro::rows] { lrange $r 1 2 }]]
+        } -result {{a b} {a b c d e} {{{} {}}}}
+}
+
+test room-rate-the-timeline-of-the-writer \
+    {the server's ack of a line comes before the room shows it, or after: the lines stand in the order the room has them} \
+    {*}$ro_env -body {
+        ro::slow 2000
+        ro::burst {a b c}
+        # b is with the room, acked; a was shown before its ack.
+        ro::ack
+        ro::pass 20000
+        ro::ack
+        list [ro::took] [lmap r [lsort -integer -index 1 [lmap r [c message messagestore rows $::ro::CHAT] {
+            if {[dict get $r body] eq ""} continue
+            list [dict get $r body] [dict get $r timestamp]
+        }]] { lindex $r 0 }]
+    } -result {{a b c} {a b c}}
+
+test room-rate-over-a-fresh-stream \
+    {the connection is lost while lines wait and one is with the room: each goes once} \
+    {*}$ro_env -body {
+        ro::slow 5000
+        ro::burst {a b c d e}
+        ro::pass 6000
+        ro::restart up
+        c bookmarks AutojoinAll
+        ro::pass 60000
+        list [lsort [ro::took]] [lsort -unique [lmap r [ro::rows] { lrange $r 1 2 }]]
+    } -result {{a b c d e} {{{} {}}}}
+
+test room-rate-a-resumed-streams-second-copy \
+    {a line written twice, over a resume, one copy of it refused: the other may be in, so it goes no third time on this stream, and once after the next one's look at the archive} \
+    {*}$ro_env -body {
+        ro::slow 0
+        set ::ro::st(mute) drop
+        c message send -chat $::ro::CHAT -body a
+        ro::run
+        set oid [xsearch [lindex [c.conn get_written] end] -get @id]
+        set ::ro::st(mute) ""
+        c.conn fire_interrupted "connection reset by peer"
+        ro::up 1
+        ro::err message $::ro::ROOM $oid resource-constraint wait
+        ro::pass 60000
+        set still [list [ro::took] [ro::rows]]
+        ro::restart up
+        c bookmarks AutojoinAll
+        # What the session holds goes to muc on a fresh stream.
+        c.muc ReplayPm $::ro::ROOM [j message -to $::ro::ROOM -type groupchat -id $oid { j body -body a }]
+        ro::pass 60000
+        list $still [ro::took] [ro::rows]
+    } -result {{{} {{a pending {}}}} a {{a {} {}}}}
+
+test room-rate-corrections-reactions-retractions \
+    {a correction, a reaction and a retraction refused so go again: each once, none undone, the line written after them behind them} \
+    {*}$ro_env -body {
+        ro::slow 0
+        foreach b {a b c} { ro::say $b }
+        ro::ack
+        set ::got {}
+        tacky listen message <EditRefused> {apply {{ev} { lappend ::got $ev }}}
+        set ::ro::st(every) 3000
+        set ::ro::st(last) [tacky::clock milliseconds]
+        c message send -chat $::ro::CHAT -body d
+        c message edit -chat $::ro::CHAT -id [ro::rowId a] -body a2
+        c message react -chat $::ro::CHAT -id [ro::rowId b] -emoji "\U1F44D"
+        c message retract -chat $::ro::CHAT -id [ro::rowId c]
+        ro::run
+        ro::ack
+        ro::burst {e}
+        set n $::ro::st(refusals)
+        ro::pass 60000
+        ro::ack
+        list [expr {$n > 0}] $::got [lrange [ro::took] 0 3] [lsort [lrange [ro::took] 4 end]] \
+            [lmap r [ro::rows] { lindex $r 0 }] [ro::kept 0] [ro::kept 1]
+    } -result {1 {} {a b c d} {{ (reactions)} {This message was retracted. (retract)} {a2 (replace)} e} {a2 b {} d e} {} {}}
+
+test room-rate-a-correction-never-passes-its-line \
+    {a correction of a line that waits goes with it, or after it} \
+    {*}$ro_env -body {
+        ro::slow 3000
+        ro::burst {a b c}
+        c message edit -chat $::ro::CHAT -id [ro::rowId c] -body c2
+        ro::pass 30000
+        list [ro::took] [ro::rows]
+    } -result {{a b c2} {{a {} {}} {b {} {}} {c2 {} {}}}}
+
+test room-rate-the-files-of-an-album \
+    {the messages of an album's files refused so go again, each once} \
+    {*}$ro_env -body {
+        ro::slow 2000
+        set ts [tacky::clock microseconds]
+        c message messagestore store [list [dict create timestamp $ts chat_jid $::ro::CHAT \
+            from_jid $::ro::ROOM/me body album server_id sidA own_id albumA origin_id albumA raw_xml "" \
+            server_status "" encryption "" attachments [list \
+                [dict create url https://up.example/1 name 1 mime image/png sfs_id f1] \
+                [dict create url https://up.example/2 name 2 mime image/png sfs_id f2] \
+                [dict create url https://up.example/3 name 3 mime image/png sfs_id f3] \
+                [dict create url https://up.example/4 name 4 mime image/png sfs_id f4]]]]
+        c message messagestore setAttach $::ro::CHAT $ts {state wait form album}
+        c message SendAttachTail $::ro::CHAT $ts
+        ro::run
+        ro::ack
+        set n $::ro::st(refusals)
+        ro::pass 30000
+        ro::ack
+        list $n [lsort [lmap b [ro::took] { regexp -inline {https\S+} $b }]] \
+            [dict get [dict get [c message messagestore rowAt $::ro::CHAT $ts] attach] src_pending]
+    } -result {2 {https://up.example/1 https://up.example/2 https://up.example/3 https://up.example/4} {}}
+
+test room-rate-nobody-else-says-so \
+    {an occupant's word, another condition or another type is no such answer; nor is one for a line the room has shown, or a second one for the same copy} \
+    {*}$ro_env -body {
+        ro::slow 0
+        ro::say shown
+        set shown [xsearch [lindex [c.conn get_written] end] -get @id]
+        ro::err message $::ro::ROOM $shown resource-constraint wait
+        ro::pass 5000
+        set ::ro::st(echo) 0
+        ro::say a
+        set a [xsearch [lindex [c.conn get_written] end] -get @id]
+        ro::err message $::ro::ROOM/bob $a resource-constraint wait
+        ro::pass 5000
+        set one [list [ro::took] [ro::rows]]
+        set ::ro::st(mute) {resource-constraint cancel no}
+        ro::say b
+        set ::ro::st(mute) {internal-server-error wait no}
+        ro::say c
+        # Prosody's mod_muc_limits: a line too long, not one too soon.
+        set ::ro::st(mute) {policy-violation modify no}
+        ro::say d
+        ro::pass 5000
+        list $one [ro::took] [lrange [ro::rows] 2 end]
+    } -result {{{shown a} {{shown {} {}} {a pending {}}}} {shown a} {{b failed resource-constraint} {c failed internal-server-error} {d failed policy-violation}}}
 
 cleanupTests

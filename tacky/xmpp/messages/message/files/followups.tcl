@@ -35,6 +35,8 @@ if 0 {
       flushSealed         keys came: the sources that waited go
       resend CHAT ROW     the user's retry of a failed album
       acked IDS           the server has these
+      refused CHAT ID WHY   a room takes nothing now: the source ID waits
+      paced CHAT          it may take one again: the sources that waited go
       status ...          message:<Status>, for a caption that waits for an
                           album's other files
 
@@ -59,6 +61,12 @@ tacky::type tacky_message_followups {
     # An album source message's id -> {chat ts} of its row, while the
     # server has not acked it (SourceWrite, acked).
     variable SourceOwners {}
+    # An album source message's id -> {chat ts src} of the newest OutMax
+    # written to a room, which may refuse one after the server's ack.
+    variable SourcesOut {}
+    typevariable OutMax 256
+    # chat -> 1 where sources wait for the room to take them (roompace.tcl).
+    variable PaceWaits {}
     # chat -> 1 where a sealed album's source message waits for keys
     # (SourceWrite's NOT_READY), looked at again when OMEMO says keys came
     # (flushSealed).
@@ -255,6 +263,10 @@ tacky::type tacky_message_followups {
     # like a row's message, and its ack is waited for (acked). A
     # sealed album's (SealedSourceStanza) goes in an OMEMO 2 envelope.
     method SourceWrite {chatJid ts src silent} {
+        if {[$message roompace holds $chatJid]} {
+            dict set PaceWaits $chatJid 1
+            return
+        }
         lassign [$message DeriveAddressing $chatJid] msgType toJid
         set id [dict get $src id]
         set url [dict get $src url]
@@ -307,7 +319,41 @@ tacky::type tacky_message_followups {
             set stanza [PlainSourceStanza $msgType $toJid $src]
         }
         if {$silent} { set stanza [WithSilent $stanza] }
+        if {[IsRoomChatJid $chatJid]} {
+            dict set SourcesOut $id [list $chatJid $ts $src]
+            if {[dict size $SourcesOut] > $OutMax} { DropOldestKey SourcesOut }
+            $message roompace wrote $chatJid $id
+        }
         $self SourceOut $chatJid $ts $id $stanza
+    }
+
+    # The room $chatJid takes nothing at this moment, the source $id neither
+    # (message RoomSaysWait): it is on its row to be sent again. $why, {condition
+    # text}: it has said so for too long, and the album fails with that. 1
+    # when $id is a source that was out.
+    method refused {chatJid id why} {
+        lassign [dict getdef $SourcesOut $id {}] chat ts src
+        if {$chat ne $chatJid} { return 0 }
+        dict unset SourcesOut $id
+        dict unset SourceOwners $id
+        $message ClearWired $id
+        set row [$store rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row attach] eq "" || [dict get $row retracted]} { return 1 }
+        set attach [dict get $row attach]
+        set pending [dict getdef $attach src_pending {}]
+        if {$id ni [lmap s $pending { dict get $s id }]} {
+            dict set attach src_pending [linsert $pending end $src]
+            $store setAttach $chatJid $ts $attach
+        }
+        dict set PaceWaits $chatJid 1
+        if {$why ne ""} { $self SourceFailed $chatJid $ts $id [lindex $why 1] [lindex $why 0] }
+        return 1
+    }
+
+    method paced {chatJid} {
+        if {![dict exists $PaceWaits $chatJid]} return
+        dict unset PaceWaits $chatJid
+        $self flush $chatJid
     }
 
     # A source that waited for its room, unless it went meanwhile.
@@ -359,17 +405,17 @@ tacky::type tacky_message_followups {
     # one, keeps it in src_pending and fails, fail_reason `encrypt` with
     # $text, so the album never looks delivered with its files missing on
     # the other side; `retry` sends the sources again (resend). A
-    # source whose row is gone is dropped.
-    method SourceFailed {chatJid ts id text} {
+    # source whose row is gone is dropped. $reason: another fail_reason.
+    method SourceFailed {chatJid ts id text {reason encrypt}} {
         set row [$store rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row own_id] eq ""} {
             dict unset SourceOwners $id
             return
         }
-        set failed [$store markFailed $chatJid [dict get $row own_id] encrypt 1 $text]
+        set failed [$store markFailed $chatJid [dict get $row own_id] $reason 1 $text]
         if {$failed ne ""} {
             $client emit message <Status> -jid $chatJid -timestamp $ts \
-                -server_status failed -fail_reason encrypt -error $text
+                -server_status failed -fail_reason $reason -error $text
         }
     }
 

@@ -97,6 +97,8 @@ tacky::type tacky_message {
     # The stanza of a message of ours (message/compose.tcl).
     component compose -public compose
     delegate method BuildMessageStanza to compose as build
+    # How fast a room takes our messages (message/roompace.tcl).
+    component roompace -public roompace
     # What a reply of ours names and quotes (message/replies.tcl).
     component replies -public replies
     delegate method ReplyTargetText to replies as text
@@ -690,6 +692,7 @@ tacky::type tacky_message {
         install writers using tacky_message_writers $self.writers -client $client -message $self -store $messagestore
         install sealing using tacky_message_sealing $self.sealing -client $client -message $self -store $messagestore
         install shares using tacky_message_shares $self.shares -client $client -message $self -store $messagestore
+        install roompace using tacky_message_roompace $self.roompace -client $client -message $self
         install replies using tacky_message_replies $self.replies -client $client -message $self -store $messagestore
         install compose using tacky_message_compose $self.compose -client $client -message $self -store $messagestore
         install sending using tacky_message_sending $self.sending -client $client -message $self -store $messagestore
@@ -895,6 +898,7 @@ tacky::type tacky_message {
         catch {$sealing destroy}
         catch {$shares destroy}
         catch {$replies destroy}
+        catch {$roompace destroy}
         catch {$compose destroy}
         catch {$sending destroy}
         catch {$lobby destroy}
@@ -1007,10 +1011,13 @@ tacky::type tacky_message {
         dict for {oid held} $WiredNow {
             if {$held && [dict exists $RoomCopies $oid] && ![dict exists $RoomQueued $oid]} {
                 dict incr RoomCopies $oid
+                # Nor has the archive been asked about the first.
+                dict unset ArchiveJudged $oid
             }
         }
         $self RoomQueueOut
         $changes up
+        $roompace resumed
         # The session stayed available on the server: no gap.
         $accountwalk gapReset
         $stamps resumed [$walkstarts heardFloor]
@@ -1396,7 +1403,7 @@ tacky::type tacky_message {
         }
         # The session is alive this moment (the next offline floor).
         $stamps active
-        if {[IsRoomChatJid $chatJid]} { $self RoomHasOurs $chatJid $stanza }
+        if {[IsRoomChatJid $chatJid]} { $self RoomHasOurs $chatJid $stanza $isOwn }
         # XEP-0439: a press of a button of ours, no message of the chat.
         if {!$isOwn && ![IsRoomChatJid $chatJid]
                 && [xsearch $stanza -get @type] in {chat normal ""}
@@ -2360,7 +2367,12 @@ tacky::type tacky_message {
 
     # Hold our row $oid at $ts in $chatJid off the wire (Held).
     method Hold {chatJid oid ts} {
-        if {$oid ne "" && $ts ne ""} { dict set Held $oid [list $chatJid $ts] }
+        if {$oid eq "" || $ts eq ""} return
+        dict set Held $oid [list $chatJid $ts]
+        # Held for the room's pace, no copy of it out: a restart is to know.
+        if {[$roompace known $chatJid] && ![dict exists $RoomMarks $oid] && [$self NeverIn $chatJid $oid]} {
+            $self RoomKept $oid 1
+        }
     }
 
     # The chat a held row waits in, which may have moved (pmchats move); "" for
@@ -2376,7 +2388,8 @@ tacky::type tacky_message {
     }
 
     # Whether a send of ours to $chatJid earlier than $ts (other than $oid)
-    # is held off the wire: one made after it must wait behind it.
+    # is held off the wire: one made after it must wait behind it. Or the
+    # room takes nothing at this moment (roompace.tcl).
     method HeldBefore {chatJid ts {oid ""}} {
         dict for {o v} $Held {
             lassign $v c t
@@ -2387,7 +2400,7 @@ tacky::type tacky_message {
             }
             return 1
         }
-        $changes blocks $chatJid $ts
+        expr {[$changes blocks $chatJid $ts] || [$roompace holds $chatJid]}
     }
 
     # The held sends to $chatJid go, oldest first, while each can: one
@@ -3166,6 +3179,12 @@ tacky::type tacky_message {
     # can be written to before the join.
     method MegolmWaits {chatJid oid {blind 0}} {
         if {![IsRoomChatJid $chatJid]} { return 0 }
+        # Or for the room's pace, in its turn.
+        if {[$roompace known $chatJid] && [set row [$messagestore rowByOwnId $chatJid $oid]] ne ""
+                && [$self HeldBefore $chatJid [dict get $row timestamp] $oid]} {
+            $self Hold $chatJid $oid [dict get $row timestamp]
+            return 1
+        }
         set room [RoomOfChat $chatJid]
         if {[catch {$client muc WaitsOutside $room} out]
                 || !($out || [$self RoomQueue $room $oid] || $blind && [$client muc OutForNow $room])} { return 0 }
@@ -3202,6 +3221,7 @@ tacky::type tacky_message {
 
     # A copy of the room's line $oid goes out.
     method RoomCopyOut {chatJid oid} {
+        $roompace wrote $chatJid $oid
         if {[dict exists $RoomMarks $oid]} {
             $self RoomKept $oid 0
         } elseif {![dict exists $RoomCopies $oid]} {
@@ -3222,7 +3242,7 @@ tacky::type tacky_message {
     }
 
     # A groupchat of the room under an id of ours: the room has that line.
-    method RoomHasOurs {chatJid stanza} {
+    method RoomHasOurs {chatJid stanza {isOwn 0}} {
         set room [RoomOfChat $chatJid]
         if {[$stamps joins $room]} {
             set at [ParseTimestamp [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]]
@@ -3231,6 +3251,7 @@ tacky::type tacky_message {
             if {$at ne "" && ($floor eq "" || $at < $floor)} { dict set HistoryFloor $room $at }
         }
         set oid [xsearch $stanza -get @id]
+        if {$isOwn && $oid ne ""} { $roompace shown $chatJid $oid [dict exists $RoomCopies $oid] }
         if {![dict exists $RoomCopies $oid]} return
         dict set RoomHas $oid 1
         dict unset RoomHolds $oid
@@ -3295,6 +3316,7 @@ tacky::type tacky_message {
         set chat $roomJid?join
         set id [xsearch $stanza -get @id]
         if {$id eq ""} { return 0 }
+        if {[$self RoomSaysWait $roomJid $stanza]} { return 1 }
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         set text [dict get $serr text]
@@ -3328,6 +3350,58 @@ tacky::type tacky_message {
         }
         if {$condition eq "not-acceptable" && !$asIs} { set condition not-in-room }
         $self MarkOutgoingFailed $chat $id $condition 1 $text
+        return 1
+    }
+
+    # A room's answer (from its bare JID) that it takes nothing of ours at
+    # this moment: type wait, and resource-constraint (ejabberd, MongooseIM) or
+    # policy-violation (Prosody's mod_muc_limits, whose type modify, a line too
+    # long, is final). 1 when it was to a message of ours still out. This copy
+    # was not taken: the line, change or album's file waits again and goes
+    # under the same id, in its turn (roompace.tcl). A line fails after
+    # GiveUpMs of such answers.
+    # Where an earlier copy may be in the room (a resumed stream's) the line
+    # stays as it is: the archive says at the next connect.
+    method RoomSaysWait {roomJid stanza} {
+        set id [xsearch $stanza -get @id]
+        if {$id eq "" || [xsearch $stanza error -get @type] ne "wait"} { return 0 }
+        set serr [stanza_error $stanza]
+        set condition [dict get $serr condition]
+        if {$condition ni {resource-constraint policy-violation}} { return 0 }
+        set chat $roomJid?join
+        set over [$roompace over $chat]
+        set unacked [dict getdef $WiredNow $id 0]
+        set row [$messagestore rowByOwnId $chat $id]
+        if {$row eq ""} {
+            set how [if {!$over} {$changes later $chat $id}]
+            if {$how eq "" && ![$followups refused $chat $id [if {$over} {list $condition [dict get $serr text]}]]} {
+                return 0
+            }
+            if {$unacked || $how eq "unacked"} { dict set RefusedUnacked $id 1 }
+            $roompace refused $chat $id
+            return 1
+        }
+        # The room has it, or this copy was refused already.
+        if {[dict exists $Held $id] || [dict get $row server_id] ne "" || [dict exists $RoomHas $id]
+                || [$self StaleRefusal $id $stanza] ne ""} { return 1 }
+        set copies [dict getdef $RoomCopies $id 0]
+        if {$copies <= 0 || [dict get $row server_status] ni {pending ""}} { return 0 }
+        dict set RoomCopies $id [incr copies -1]
+        if {$unacked} { dict set RefusedUnacked $id 1 }
+        if {$copies > 0 && ![dict exists $ArchiveJudged $id]} {
+            jlog inform "$roomJid: a copy of our message $id refused for now; an earlier one may be in"
+            return 1
+        }
+        dict set RoomCopies $id 0
+        $roompace refused $chat $id
+        $self RowWaits $chat $row
+        if {$over} {
+            $self MarkOutgoingFailed $chat $id $condition 0 [dict get $serr text]
+            return 1
+        }
+        jlog debug "$roomJid: our message $id refused for now; it waits"
+        $self ClearWired $id
+        $self Hold $chat $id [dict get $row timestamp]
         return 1
     }
 
@@ -3519,6 +3593,7 @@ tacky::type tacky_message {
 
     # The stream is gone: the next one lines the rows up again (RetryPending).
     method DropRoomWaits {} {
+        catch {$roompace down}
         dict for {room w} $RoomWaits { tacky::clock after cancel [dict get $w timer] }
         set RoomWaits {}
         set RoomAsks {}
@@ -3839,7 +3914,7 @@ tacky::type tacky_message {
         if {!$opts(-plaintext)} {
             set raw [$messagestore rowByOwnId $chatJid $oid]
             if {$raw ne "" && [dict get $raw server_status] eq "failed"
-                    && [dict get $raw fail_reason] eq "encrypt"
+                    && [dict get $raw fail_reason] in {encrypt resource-constraint policy-violation}
                     && [dict getdef [dict get $raw attach] state ""] eq "sent"
                     && [llength [dict getdef [dict get $raw attach] src_pending {}]]} {
                 $self ResendSources $chatJid $raw
@@ -3942,6 +4017,12 @@ tacky::type tacky_message {
         # Sealed for our own devices alone, for a room where others read
         # or whose members are not known: not written (AloneGate).
         if {[$self AloneGate $chatJid $oid $stanza]} return
+        # Built while the room took it (an upload, a join): it waits its turn.
+        if {[$roompace holds $chatJid] && [set row [$messagestore rowByOwnId $chatJid $oid]] ne ""} {
+            $self ClearWired $oid
+            $self Hold $chatJid $oid [dict get $row timestamp]
+            return
+        }
         # A silent row's every stanza carries the marker (SilentEl): the
         # first send's, a retry's, an upload's.
         set row [$messagestore rowByOwnId $chatJid $oid]
@@ -9077,6 +9158,7 @@ source [file join [file dirname [info script]] message writers.tcl]
 source [file join [file dirname [info script]] message sealing.tcl]
 source [file join [file dirname [info script]] message shares.tcl]
 source [file join [file dirname [info script]] message replies.tcl]
+source [file join [file dirname [info script]] message roompace.tcl]
 source [file join [file dirname [info script]] message compose.tcl]
 source [file join [file dirname [info script]] message sending.tcl]
 source [file join [file dirname [info script]] message lobby.tcl]

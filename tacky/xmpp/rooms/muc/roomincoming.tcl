@@ -504,8 +504,8 @@ tacky::type tacky_muc_incoming {
             [expr {![$muc Leaving $roomJid]}] $codes
     }
 
-    # A room's refusal of a message of ours (a gateway's room: Telegram's
-    # slow mode, a member barred from writing; any room: not-acceptable,
+    # A room's refusal of a message of ours (a gateway's room: a member barred
+    # from writing; slow mode is message RoomSaysWait's; any room: not-acceptable,
     # forbidden for a visitor) comes back as an error with the message's
     # id: the row in the room's chat goes to failed with the condition and
     # the room's text, as a 1:1 bounce does (message MarkOutgoingFailed,
@@ -538,6 +538,9 @@ tacky::type tacky_muc_incoming {
             if {$nick eq ""} return
             set chat $roomJid/$nick
         }
+        # Not now, says a room that takes one message at a time: it goes again.
+        if {!$fromOccupant && [$client has message]
+                && [$client message RoomSaysWait $roomJid $stanza]} return
         # A reaction of ours refused (XEP-0444 3.3: a room restricting
         # reactions answers not-acceptable): there is no row to fail, and
         # our set on the message goes back to what it was, told as message

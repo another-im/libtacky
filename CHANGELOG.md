@@ -69,6 +69,8 @@ Fixes
 - omemo: a message written to a room in the clear while the connection is down goes encrypted, no longer also in the clear, when OMEMO is switched on for the room before the connection is back
 - message: when a chat is encrypted while the connection is down, a message or correction that may already have reached the server goes again only if the archive does not have it, so the contact does not get it twice; and a refused correction or reaction is put back to the one before it where that one may have arrived
 - session: `withdraw` answers two numbers, `{unwritten written}`: what no stream was given, and what may have arrived
+- message: messages forwarded or written at once into a room that takes one at a time or so many a minute ("Traffic rate limit is exceeded") wait and go in order, instead of failing; one fails after 10 minutes in which the room took none
+- message: lines of ours written at once into a room stand in the order the room has them, also where the server's ack of one came before the room showed it
 - message: a contact's correction or retraction is taken also where the server writes the contact's JID in another case than before
 - matrix: switching `olm_enabled` on works at once; a message sent before the next connection was not sealed and stayed waiting
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)

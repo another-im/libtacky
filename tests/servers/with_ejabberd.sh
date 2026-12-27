@@ -539,6 +539,9 @@ access_rules:
     allow: all
 
 shaper:
+  roomrate:
+    rate: ${XMPP_MUC_SHAPER_RATE:-1000}
+    burst_size: ${XMPP_MUC_SHAPER_BURST:-1000}
   normal:
     rate: ${C2S_RATE}
     burst_size: ${C2S_BURST}
@@ -614,6 +617,7 @@ ${OCCUPANT_ID_YAML}
     archive_muc_as_mucsub: false
   mod_muc:
     host: "conference.@HOST@"
+    ${XMPP_MUC_RATE:-# XMPP_MUC_RATE: an option of mod_muc that limits what an occupant sends}
     access:
       - allow
     access_create: local

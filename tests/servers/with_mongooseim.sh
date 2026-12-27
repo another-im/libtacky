@@ -428,6 +428,7 @@ ${PUSH_RULES}
 # Classic XEP-0045 rooms at conference.<domain>, as on the other rigs.
 [modules.mod_muc]
   host = "conference.@HOST@"
+  ${XMPP_MUC_RATE:-# XMPP_MUC_RATE: an option of mod_muc that limits what an occupant sends}
   access = "muc"
   access_create = "muc_create"
   access_persistent = "muc_create"

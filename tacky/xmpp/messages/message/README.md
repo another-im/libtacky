@@ -16,6 +16,7 @@ and elements are read into, and written from, is in `content/`.
 | `unlisted.tcl` | events of rooms (MUC/Sub) that no list of our subscriptions names yet |
 | `sending.tcl` | a line of ours from the call to the wire: what it answers, a caption, a place, a card, a sticker, buttons, a link's preview |
 | `compose.tcl` | the stanza of a message of ours, the first time and each time after; what goes in an envelope and what beside it |
+| `roompace.tcl` | how fast a room takes our messages: what one refused for now (type wait) waits, then goes one by one |
 | `replies.tcl` | what a reply of ours names and quotes (XEP-0461), and the quote of one that could not leave yet |
 | `shares.tcl` | how a file is told of in a message (XEP-0385, XEP-0447, XEP-0448): in the clear, in an envelope, beside a ciphertext |
 | `sealing.tcl` | which encryption a message or a file goes under, by the chat as it is now, and who makes it; the last gates |

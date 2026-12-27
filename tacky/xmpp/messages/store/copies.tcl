@@ -367,7 +367,20 @@ tacky::type tacky_messagestore_copies {
                 # the room's stanza-id all the same: what a reply, a
                 # reaction, a retraction and an album's sources and caption
                 # name the message by.
+                #
+                # Its reflection moves the row to the room's stamp, as it does
+                # a pending one, where a line the room had before it (one with
+                # the room's id) stands after it here. Else the row keeps the
+                # stamp the ack settled, which a host names it by.
                 set filled 0
+                if {$fromRoom && !$archivedOwn && $status eq "" && $rowSid eq ""
+                        && $serverId ne "" && $ownId ne ""
+                        && [Exists $db {SELECT 1 FROM chat_message
+                            WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND server_id != ''
+                              AND timestamp > $dupTs AND timestamp < $timestamp LIMIT 1}]} {
+                    set newTs [ConfirmPending $db $account $jid $dupTs $timestamp $serverId $occupantId]
+                    return [dict create verdict confirmed chat_jid $jid timestamp $dupTs newtimestamp $newTs]
+                }
                 if {($archivedOwn || $fromRoom) && $status eq "" && $rowSid eq ""
                         && $serverId ne "" && $ownId ne ""} {
                     $db eval {UPDATE chat_message SET server_id=$serverId,
