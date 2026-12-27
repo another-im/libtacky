@@ -3518,6 +3518,82 @@ test message-room-walk-confirms-a-send-pending-at-close \
             status [dict get [msg_row {own_id oid-room}] server_status]
     } -result {start 2024-06-01T09:30:00Z after 0 early 0 sent 0 status {}}
 
+# A room line the server acked, whose refusal by the room (its rate) came
+# with the app dead: the row says sent, the archive has none
+# (message/roomlost.tcl). The rows are of a minute ago; ROWS: {id body ?key
+# value ...?}. $page: the archive's answer, "" for none; {ID ...} ours in it.
+proc msg_room_lost {rows page {complete true} {error 0}} {
+    set room room@conf.example.com
+    set at [expr {[clock microseconds] - 60000000}]
+    set was $::tacky_message_roomlost::WaitMs
+    set ::tacky_message_roomlost::WaitMs 20
+    try {
+        $::_client omemo set_enabled -jid $room -value 0
+        foreach r $rows {
+            msg_store [list [msg_msg chat_jid $room?join body [lindex $r 1] from_jid $room/me \
+                own_id [lindex $r 0] server_status "" encryption "" timestamp [incr at 1000] {*}[lrange $r 2 end]]]
+        }
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        msg_muc_there $room
+        msg_room_peek $room {} true
+        set before [llength [$::_client conn get_written]]
+        set ::_tick 0; after 80 {set ::_tick 1}; vwait ::_tick
+        set q ""
+        foreach st [lrange [$::_client conn get_written] $before end] {
+            if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [xsearch $st -get @to] eq $room} { set q $st }
+        }
+        if {$q eq ""} { return unasked }
+        if {$error} {
+            $::_client conn feed [j iq -type error -from $room -id [xsearch $q -get @id] {
+                j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        } else {
+            set qid [xsearch $q query -ns urn:xmpp:mam:2 -get @queryid]
+            msg_mam_finish $q [lmap id $page {
+                mam_result queryid $qid id r-$id from $room/me type groupchat origin_id $id body "line $id" \
+                    stamp [clock format [clock seconds] -gmt 1 -format %Y-%m-%dT%H:%M:%SZ]
+            }] $complete
+        }
+        set ::_tick 0; after 60 {set ::_tick 1}; vwait ::_tick
+        lmap r $rows { list [lindex $r 0] [msg_sent_to $room [lindex $r 1]] [dict get [msg_row [list own_id [lindex $r 0]]] server_status] }
+    } finally {
+        set ::tacky_message_roomlost::WaitMs $was
+    }
+}
+
+test message-room-line-acked-and-refused-while-dead-goes-again \
+    {of three lines of ours acked before the restart and never shown, the one the room's archive does not have, though it has the others, is sent once more; those it has are not} \
+    {*}$msg_common -body {
+        msg_room_lost {{l1 one} {l2 two} {l3 three}} {l1 l3}
+    } -result {{l1 0 {}} {l2 1 pending} {l3 0 {}}}
+
+test message-room-line-not-surely-missing-stays-sent \
+    {no line goes again on an archive not read to its end, one that has no line of ours under our own id, or one that answers with an error} \
+    {*}$msg_common -body {
+        msg_room_lost {{l1 one} {l2 two}} {l1} false
+    } -result {{l1 0 {}} {l2 0 {}}}
+
+test message-room-line-in-a-room-with-ids-of-its-own-stays-sent \
+    {an archive with none of our ids says nothing of a line of ours} \
+    {*}$msg_common -body {
+        msg_room_lost {{l1 one} {l2 two}} {other}
+    } -result {{l1 0 {}} {l2 0 {}}}
+
+test message-room-line-with-the-archive-failing-stays-sent \
+    {an error of the room's archive says nothing of a line of ours} \
+    {*}$msg_common -body {
+        msg_room_lost {{l1 one} {l2 two}} {} true 1
+    } -result {{l1 0 {}} {l2 0 {}}}
+
+test message-room-line-shown-failed-retracted-or-old-is-not-looked-for \
+    {the archive is not asked for a line the room has shown (its server id), one that failed, one taken back or one of days ago} \
+    {*}$msg_common -body {
+        msg_room_lost [list {l1 one server_id s1} {l2 two server_status failed} {l3 three retracted 1} \
+            [list l4 four timestamp [expr {[clock microseconds] - 3 * 86400 * 1000000}]]] {}
+    } -result unasked
+
 # PA1 #12 of the r14 audit: an origin-id is its sender's to choose.
 test message-room-walk-leaves-a-pending-send-another-occupants-copy-names \
     {another occupant's archived message carrying the origin-id of a send of ours pending at close does not confirm it: the row stays pending, keeps no stanza-id of theirs, and theirs is a row of its own} \

@@ -106,6 +106,7 @@ tacky::type tacky_message_syncs {
         }
         if {[string match {*\?join} $jid]} {
             $message FlushRoomRetry $jid
+            if {$reason ne "no-archive"} { $message roomlost settled $jid }
             $message FlushAttachTails $jid
         }
         # The chats opened this run fill from their contacts' archives now

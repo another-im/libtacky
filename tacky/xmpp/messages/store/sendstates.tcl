@@ -315,6 +315,17 @@ tacky::type tacky_messagestore_sendstates {
             ORDER BY timestamp}
     }
 
+    # Our rows in $chatJid the server took and nobody has shown us, from
+    # $sinceTs on, oldest first (message/roomlost.tcl).
+    method ackedUnseen {chatJid sinceTs} {
+        set sinceTs [Int $sinceTs]
+        Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp >= $sinceTs
+              AND kind='message' AND own_id != '' AND server_id='' AND server_status=''
+              AND retracted=0
+            ORDER BY timestamp LIMIT 200}
+    }
+
     # Back to pending with the failure cleared, for a retry.
     method retryPending {chatJid ts} {
         set ts [Int $ts]

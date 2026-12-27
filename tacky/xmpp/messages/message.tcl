@@ -99,6 +99,8 @@ tacky::type tacky_message {
     delegate method BuildMessageStanza to compose as build
     # How fast a room takes our messages (message/roompace.tcl).
     component roompace -public roompace
+    # A line acked and refused with nobody there to hear it (message/roomlost.tcl).
+    component roomlost -public roomlost
     # What a reply of ours names and quotes (message/replies.tcl).
     component replies -public replies
     delegate method ReplyTargetText to replies as text
@@ -693,6 +695,7 @@ tacky::type tacky_message {
         install sealing using tacky_message_sealing $self.sealing -client $client -message $self -store $messagestore
         install shares using tacky_message_shares $self.shares -client $client -message $self -store $messagestore
         install roompace using tacky_message_roompace $self.roompace -client $client -message $self
+        install roomlost using tacky_message_roomlost $self.roomlost -client $client -message $self -store $messagestore
         install replies using tacky_message_replies $self.replies -client $client -message $self -store $messagestore
         install compose using tacky_message_compose $self.compose -client $client -message $self -store $messagestore
         install sending using tacky_message_sending $self.sending -client $client -message $self -store $messagestore
@@ -899,6 +902,7 @@ tacky::type tacky_message {
         catch {$shares destroy}
         catch {$replies destroy}
         catch {$roompace destroy}
+        catch {$roomlost destroy}
         catch {$compose destroy}
         catch {$sending destroy}
         catch {$lobby destroy}
@@ -960,6 +964,7 @@ tacky::type tacky_message {
                 lappend replayed $oid
             }
         }
+        $roomlost fresh [dict keys $WiredNow]
         $changes replayed
         # An album's source message the session just replayed onto a stream
         # without SM went out and nothing will ack it: sent, as SourceWrite
@@ -3222,6 +3227,7 @@ tacky::type tacky_message {
     # A copy of the room's line $oid goes out.
     method RoomCopyOut {chatJid oid} {
         $roompace wrote $chatJid $oid
+        $roomlost wrote $oid
         if {[dict exists $RoomMarks $oid]} {
             $self RoomKept $oid 0
         } elseif {![dict exists $RoomCopies $oid]} {
@@ -9159,6 +9165,7 @@ source [file join [file dirname [info script]] message sealing.tcl]
 source [file join [file dirname [info script]] message shares.tcl]
 source [file join [file dirname [info script]] message replies.tcl]
 source [file join [file dirname [info script]] message roompace.tcl]
+source [file join [file dirname [info script]] message roomlost.tcl]
 source [file join [file dirname [info script]] message compose.tcl]
 source [file join [file dirname [info script]] message sending.tcl]
 source [file join [file dirname [info script]] message lobby.tcl]
