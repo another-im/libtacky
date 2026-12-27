@@ -947,17 +947,26 @@ tacky::type tacky_matrixgateway {
 
     # Whether CHAT is encrypted, for a MatrixRTC call: {*}CMD 1 | 0, or
     # {*}CMD "" WHY. One not known to be is asked of the gateway each time:
-    # it may have been switched on since.
-    method CallSealed {chat cmd} {
+    # it may have been switched on since. {*}CMD missing for a room the
+    # gateway has us not in (yet: a join may be on its way), and for a chat
+    # not begun, unless BEGIN: it is begun here then, encrypted, before the
+    # call writes anything to it, or, where chats are begun in the clear, 0.
+    method CallSealed {chat begin cmd} {
         set b [Bare $chat]
         if {[$matrix ChatWasEncrypted $b]} { {*}$cmd 1; return }
-        $self RoomFacts $b [mymethod OnCallSealed $b $cmd]
+        $self RoomFacts $b [mymethod OnCallSealed $b $begin $cmd]
     }
 
-    method OnCallSealed {b cmd verdict {room ""}} {
+    method OnCallSealed {b begin cmd verdict {room ""}} {
         if {$verdict eq "error"} { {*}$cmd "" "the room: $room"; return }
-        # A chat not begun is begun encrypted (PlanRoom).
-        {*}$cmd [expr {[$matrix ChatWasEncrypted $b] || ($verdict eq "missing" && [$self EncryptDms])}]
+        if {$verdict eq "missing" && ![$matrix ChatWasEncrypted $b]} {
+            if {!$begin || [RoomShaped $b]} { {*}$cmd missing; return }
+            if {[$self Begins $b]} {
+                $self Begin $b [mymethod OnCallSealed $b 0 $cmd]
+                return
+            }
+        }
+        {*}$cmd [$matrix ChatWasEncrypted $b]
     }
 
     method CallByEvents {b cmd} {

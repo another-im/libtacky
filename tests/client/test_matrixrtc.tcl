@@ -1335,6 +1335,48 @@ test matrixrtc-a-room-without-encryption-has-no-call-for-us \
         lappend out [llength [::mxr::ev <Warning>]] [c groupcall in_call -jid $::mxg::BOBJID]
     } -result {{{matrixrtc room-unencrypted} {matrixrtc room-unencrypted}} 2 1 0 0 2 1}
 
+test matrixrtc-a-call-asked-before-the-room-join-waits-for-it \
+    {a call asked in a room the gateway has us not in yet: nothing is written; once the join is through, an encrypted room's call goes, one without encryption is refused room-unencrypted, and with no join at all it fails after ROOM_WAIT_MS} \
+    {*}$::mxr::env -body {
+        ::mxg::up c
+        set was [list $::tacky::xmpp::client::matrixrtc::ROOM_WAIT_MS $::tacky::xmpp::client::matrixrtc::ROOM_ASK_MS]
+        set ::tacky::xmpp::client::matrixrtc::ROOM_ASK_MS 20
+        set out {}
+        foreach {name encrypted} {sealed 1 clear 0 none ""} {
+            set ::tacky::xmpp::client::matrixrtc::ROOM_WAIT_MS [expr {$name eq "none" ? 60 : 15000}]
+            set room "!$name%matrix.org@[jid domain $::mxg::BOBJID]"
+            set ::mxr::Sends {}
+            c groupcall join -jid $room
+            ::mxg::pump
+            set early [llength $::mxr::Sends]
+            if {$encrypted ne ""} { ::mxg::newRoom $room 0 $encrypted [dict create $::mxg::ME join $::mxg::BOB join] }
+            after 100
+            ::mxg::pump; after 30; ::mxg::pump
+            lappend out [list $early [expr {[llength $::mxr::Sends] > 0}] [c groupcall in_call -jid $room] \
+                [lmap e [::mxr::ev <Warning>] { list [dict getdef $e -code ""] [dict get $e -reason] }]]
+        }
+        lassign $was ::tacky::xmpp::client::matrixrtc::ROOM_WAIT_MS ::tacky::xmpp::client::matrixrtc::ROOM_ASK_MS
+        set out
+    } -result {{0 1 1 {}} {0 0 0 {{room-unencrypted {the room is not encrypted, and no call of ours goes without encryption}}}} {0 0 0 {{room-unencrypted {the room is not encrypted, and no call of ours goes without encryption}} {{} {we are not in the room}}}}}
+
+test matrixrtc-a-call-to-someone-with-no-chat-begins-it-encrypted \
+    {groupcall start to a Matrix user we have no chat with: the chat is begun with encryption before the membership or the ring is written; with matrix_encrypt_dms off the call is refused room-unencrypted and nothing is written; a join there makes no chat} \
+    {*}$::mxr::env -body {
+        ::mxg::up c
+        c groupcall join -jid $::mxg::BOBJID
+        ::mxg::pump
+        set out [list [dict size $::mxg::Rooms] [lmap e [::mxr::ev <Warning>] { dict get $e -reason }]]
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 0
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [dict size $::mxg::Rooms] [llength $::mxr::Sends] [dict get [lindex [::mxr::ev <Warning>] end] -code]
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 1
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        lappend out [lmap {i r} $::mxg::Rooms { dict get $r encrypted }] [expr {[llength $::mxr::Sends] > 0}] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {0 {{there is no such chat}} 0 0 room-unencrypted 1 1 1}
+
 test matrixrtc-leaving-while-the-room-is-asked-joins-nothing \
     {a leave before the gateway said whether the room is encrypted: its answer joins nothing and warns of nothing} \
     {*}$::mxr::env -body {

@@ -162,6 +162,10 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     variable RESUME_BUDGET_MS 30000
     # Our own echo, when the room id of a new DM is only learnt from it.
     variable ECHO_WAIT_MS 10000
+    # A room we are not in yet, its join on its way: how long and how often
+    # it is asked about for a call in it.
+    variable ROOM_WAIT_MS 15000
+    variable ROOM_ASK_MS 500
     # The tick: the session's pings and the policy's use-delay.
     variable TICK_MS 1000
     variable PROTOCOL 17
@@ -1532,7 +1536,24 @@ tacky::type tacky_matrixrtc {
             $self Fail $jid no-e2ee "this device's media cannot encrypt a MatrixRTC call"
             return
         }
-        [$self GwModule] CallSealed $jid [mymethod OnSealed $jid [dict get $Sess $jid gen_n]]
+        $self AskSealed $jid [dict get $Sess $jid gen_n]
+    }
+
+    method AskSealed {jid n} {
+        if {![$self Current $jid $n]} return
+        [$self GwModule] CallSealed $jid [dict get $Sess $jid ours] [mymethod OnSealed $jid $n]
+    }
+
+    # The gateway has us not in the room: asked again till a join under way
+    # is through. Nothing of the call is written before.
+    method NotInYet {jid n} {
+        set now [tacky::clock milliseconds]
+        if {![dict exists $Sess $jid room_wait]} { dict set Sess $jid room_wait $now }
+        if {![RoomShaped $jid] || $now - [dict get $Sess $jid room_wait] >= [V ROOM_WAIT_MS]} {
+            $self Fail $jid "" [expr {[RoomShaped $jid] ? "we are not in the room" : "there is no such chat"}]
+            return
+        }
+        tacky::clock after [V ROOM_ASK_MS] [mymethod AskSealed $jid $n]
     }
 
     # Whether the room is encrypted (1, 0, or "" with WHY where the gateway
@@ -1540,6 +1561,7 @@ tacky::type tacky_matrixrtc {
     # clear and takes ours, always encrypted, for sound: a loud noise.
     method OnSealed {jid n sealed {why ""}} {
         if {![$self Current $jid $n]} return
+        if {$sealed eq "missing"} { $self NotInYet $jid $n; return }
         if {$sealed eq ""} {
             $self Fail $jid "" "the gateway did not say whether the room is encrypted ($why)"
             return
@@ -1571,6 +1593,10 @@ tacky::type tacky_matrixrtc {
             }
         } elseif {[lindex $answer 0] ne "item-not-found"} {
             $self Fail $jid "" "the gateway did not answer the call's state ([lindex $answer 0])"
+            return
+        } elseif {[RoomShaped $jid]} {
+            # Else we would sit in the call alone, its members unknown.
+            $self NotInYet $jid $n
             return
         }
         $self Transports $jid [mymethod OnFocusTransports $jid $n]

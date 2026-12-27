@@ -5,7 +5,7 @@
 Changes since 1.5-rc4.
 
 For the host application
-- matrix: `groupcall join` and `start` in a Matrix room or chat that is not encrypted are refused with the `<Warning>` `code` `room-unencrypted`. Element Call sends its media in the clear there and played our encrypted sound as a loud noise; no call of ours goes without encryption
+- matrix: `groupcall join` and `start` in a Matrix room or chat that is not encrypted are refused with the `<Warning>` `code` `room-unencrypted`. Element Call sends its media in the clear there and played our encrypted sound as a loud noise; no call of ours goes without encryption. A call asked for while the room is still being joined waits for the join, 15 s at most; one to somebody we have no chat with begins the chat encrypted first
 
 Security
 - message: a forward into a room whose members do not see each other's addresses, or into a private chat there, no longer tells them the author's: it names the author as the roster does, `someone` without a name (`forward_from` is empty then, on our own row too)

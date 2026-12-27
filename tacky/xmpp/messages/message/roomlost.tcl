@@ -30,7 +30,7 @@ tacky::type tacky_message_roomlost {
     variable message
     variable messagestore
 
-    typevariable WaitMs 30000
+    typevariable WaitMs 10000
     typevariable MaxAgeUs [expr {24 * 3600 * 1000000}]
     typevariable MarginUs [expr {5 * 60 * 1000000}]
     typevariable PageMax 100
