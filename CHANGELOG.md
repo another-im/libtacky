@@ -10,7 +10,8 @@ For the host application
 - webxdc: an app's update that came live and says something to us is told as notify `<Notify>` with `app_id`, by the chat's mute and mentions as a message is
 
 Fixes
-- webxdc: `self_addr` writes a JID percent-encoded, as Cheogram and Monocles do, so an app takes the same person on two clients for one; in a room with no occupant ids that shows everybody's JID it is our JID's, not our nick's
+- webxdc: in a room without occupant ids `self_addr` is an opaque id of ours for that room, the same on all our devices and after a nick change, no longer xmpp:room/nick (XEP-0491)
+- webxdc: elsewhere `self_addr` writes our JID percent-encoded, as Cheogram and Monocles do, so an app takes the same person on two clients for one
 - omemo: a device of an account whose list names more than 128 devices no longer publishes the list over and over while it is connected, nor takes other devices off it. Our own list is read up to 512 devices; a device that finds it full leaves it alone, with a warning in the log
 
 ## 1.5-rc5 — 2026-12-27
