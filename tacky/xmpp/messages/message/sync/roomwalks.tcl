@@ -759,7 +759,7 @@ tacky::type tacky_message_roomwalks {
         }
         $self PageComes $roomChatJid
         $store transaction {
-            lassign [$archivepage filePage $mamResult $roomChatJid $sweepFloor 0 $roomPeekFloor] perChatCount _ _ top
+            lassign [$archivepage filePage $mamResult $roomChatJid $sweepFloor 0 $roomPeekFloor 0 $after] perChatCount _ _ top
             if {$last ne "" && $top ne ""} {
                 $self KeepRoomPlace $roomChatJid $last $top [dict getdef $mamResult place {}]
             }

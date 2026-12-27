@@ -3594,6 +3594,34 @@ test message-room-line-shown-failed-retracted-or-old-is-not-looked-for \
             [list l4 four timestamp [expr {[clock microseconds] - 3 * 86400 * 1000000}]]] {}
     } -result unasked
 
+# A line that came live stands at its arrival, a moment after the archive's
+# stamp of it: what only the archive brings of that moment stood above it.
+test message-room-walk-keeps-the-archives-order-beside-live-lines \
+    {the lines pending at close and another's, archived within the arrival lag of three shown live, stand after them, in the archive's order; one past them keeps its stamp} \
+    {*}$msg_common -body {
+        set room room@conf.example.com
+        $::_client omemo set_enabled -jid $room -value 0
+        set us $::pending_sent
+        foreach {id body ms} {o1 one 300 o2 two 350 o3 three 400} {
+            msg_store [list [msg_msg chat_jid $room?join body $body from_jid $room/me own_id $id server_id r-$id \
+                server_status "" encryption "" timestamp [expr {$us + $ms * 1000}]]]
+        }
+        foreach {id body ms} {o4 four 200 o5 five 210} {
+            msg_store [list [msg_msg chat_jid $room?join body $body from_jid $::acc own_id $id \
+                server_status pending encryption "" timestamp [expr {$us + $ms * 1000}]]]
+        }
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        msg_room_peek $room [list [mam_result id r-peek from $room/bob type groupchat body newest stamp 2024-06-01T12:05:00Z]]
+        msg_archive_answer [msg_room_walk_iq $room] [concat [lmap {id body} {o1 one o2 two o3 three o4 four} {
+            mam_result id r-$id from $room/me type groupchat origin_id $id body $body stamp 2024-06-01T12:00:00Z
+        }] [list [mam_result id r-bob from $room/bob type groupchat body bobs stamp 2024-06-01T12:00:00Z] \
+            [mam_result id r-o5 from $room/me type groupchat origin_id o5 body five stamp 2024-06-01T12:00:00Z] \
+            [mam_result id r-next from $room/bob type groupchat body next stamp 2024-06-01T12:00:01Z]]]
+        lmap m [msg_store_latest $room?join] { list [dict get $m content body] [expr {[dict get $m timestamp] - $us}] }
+    } -result {{one 300000} {two 350000} {three 400000} {four 400001} {bobs 400002} {five 400003} {next 1000000} {newest 300000000}}
+
 # PA1 #12 of the r14 audit: an origin-id is its sender's to choose.
 test message-room-walk-leaves-a-pending-send-another-occupants-copy-names \
     {another occupant's archived message carrying the origin-id of a send of ours pending at close does not confirm it: the row stays pending, keeps no stanza-id of theirs, and theirs is a row of its own} \

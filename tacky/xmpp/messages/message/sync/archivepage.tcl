@@ -9,7 +9,7 @@ if 0 {
     acked. Nothing is told as <New>: what an archive brings is no arrival.
 
     The face:
-      filePage MAMRESULT CHAT ?SWEEPFLOOR? ?TAIL? ?PEEKFLOOR? ?REPLAY?
+      filePage MAMRESULT CHAT ?SWEEPFLOOR? ?TAIL? ?PEEKFLOOR? ?REPLAY? ?AFTER?
                        {counts floor mins top peers firsts} of the page
       fileAhead ...    the same for a page read before the older ones (a peek)
       fileSealed RESULTS   a page the call tier sealed; the new rows per chat
@@ -128,7 +128,9 @@ tacky::type tacky_message_archivepage {
     # $replay is 1 for results held back earlier and filed now (the
     # stranger rule's, HoldStranger; an invite muc has asked about): they
     # bound and sweep nothing, their own page did, and are not held again.
-    method filePage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0}} {
+    #
+    # $after is the archive id the page was asked after, of $fixedChatJid.
+    method filePage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0} {after ""}} {
         set began [tacky::clock microseconds]
         set results [dict get $mamResult messages]
         set myBareJid [jid bare [$client cget -jid]]
@@ -139,7 +141,10 @@ tacky::type tacky_message_archivepage {
         set wrote [if {$fixedChatJid eq ""} { $message strangers weWroteTo $results $myBareJid }]
         set how [dict create chat $fixedChatJid me $myBareJid wrote $wrote \
             peekFloor $peekFloor replay $replay]
-        set page [dict create floor "" top "" mins {} maxs {} firsts {} copies {} nicks {} counts {} peers 0]
+        set page [dict create floor "" top "" mins {} maxs {} firsts {} copies {} nicks {} counts {} peers 0 last {}]
+        if {$after ne "" && [set at [$store serverIdTs $fixedChatJid $after]] ne ""} {
+            dict set page last $fixedChatJid $at
+        }
         # The archive ids the page has brought so far, in its order. Beside
         # `page`: in it, it would be copied whole at each result.
         set sids {}
@@ -413,7 +418,12 @@ tacky::type tacky_message_archivepage {
         upvar 1 $pageVar page
         set own [dict get $route own]
         set copy [dict get $route copy]
-        set r [$message ParseResultNode $resultNode $chatJid $copy]
+        set r [$message ParseResultNode $resultNode $chatJid $copy 0 [dict getdef $page last $chatJid ""]]
+        switch [dict get $r verdict] {
+            confirmed { dict set page last $chatJid [dict get $r reconciled newtimestamp] }
+            duplicate { dict set page last $chatJid [dict getdef $r stored_ts ""] }
+            new { dict set page last $chatJid [dict get $r timestamp] }
+        }
         if {[dict exists $r timestamp]} { Bound page [dict get $r timestamp] }
         if {[$message ApplyPatchVerdict $chatJid $r 1]} return
         set verdict [dict get $r verdict]

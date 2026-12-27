@@ -660,6 +660,9 @@ tacky::type tacky_message {
     # How long after a send a bounce (type=error with our id) still fails
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
+    # How much later than the server a line that came live may be stamped
+    # (ParseResultNode).
+    typevariable ArrivalLagUs 10000000
     # Our latest attempt to send each row (WriteOrFail, PmReplay): own id ->
     # {when, on our clock; our full JID then}, memory-only. A refusal that
     # names a send of the row older than this one is no word on it
@@ -6189,7 +6192,12 @@ tacky::type tacky_message {
     # $gateway 1: a page of the contact's own archive (contactarchive.tcl): its
     # result id is that archive's, no stanza-id of ours, so the message is
     # keyed by its own ids alone and never by the id.
-    method ParseResultNode {resultNode chatJid {roomCopy 0} {gateway 0}} {
+    #
+    # $behind: where the row stands that the archive has right before this
+    # one. A line that came live stands at its arrival here, a moment after
+    # the archive's stamp of it, so the next one by the archive's stamp may
+    # fall above it: within ArrivalLagUs it goes right after that row.
+    method ParseResultNode {resultNode chatJid {roomCopy 0} {gateway 0} {behind ""}} {
         set serverId [if {!$gateway} {xsearch $resultNode -get @id}]
         set fwdNode [lindex [xsearch $resultNode forwarded -ns urn:xmpp:forward:0] 0]
         # The archive's stamp, on the server's clock, becomes the row's
@@ -6202,6 +6210,9 @@ tacky::type tacky_message {
         } else {
             set tsClock server
             $messagestore noteArchiveTs $chatJid $ts
+            if {$behind ne "" && $behind >= $ts && $behind - $ts < $ArrivalLagUs} {
+                set ts [expr {$behind + 1}]
+            }
         }
         set msgNode [$client ingressAddresses \
             [lindex [xsearch $fwdNode message] 0]]
