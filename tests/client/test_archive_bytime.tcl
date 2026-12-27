@@ -34,7 +34,8 @@ namespace eval bt {
             lappend Knobs $k [set ::tacky_message::$k]
             set ::tacky_message::$k 10
         }
-        set us [expr {[clock microseconds] / 1000 * 1000 - 3600000000}]
+        # Never on a whole second: stamps with no fraction are another archive's.
+        set us [expr {[clock microseconds] / 1000000 * 1000000 + 123000 - 3600000000}]
         for {set i 1} {$i <= $n} {incr i} { lappend Rows [list $i [expr {$us + $i * $step}]] }
     }
     proc cleanup {} { variable Knobs; foreach {k v} $Knobs { set ::tacky_message::$k $v } }

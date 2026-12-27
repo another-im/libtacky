@@ -1923,7 +1923,8 @@ tacky::type::macro livekit_engine {ns} {
                 if {$who eq $identity} { lappend tracks $track }
             }
         }
-        set keys [expr {[V GONE_KEYS_MS] > 0 ? [dict getdef $s peer_keys $identity {}] : {}}]
+        set keys {}
+        if {[V GONE_KEYS_MS] > 0} { set keys [dict getdef $s peer_keys $identity {}] }
         if {![llength $tracks] && ![dict size $keys]} return
         set g [dict create key $key at [tacky::clock milliseconds] keys $keys tracks $tracks]
         foreach f {streams screens} {
