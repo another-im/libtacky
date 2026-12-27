@@ -17,6 +17,9 @@ Fixes
 - matrix: `groupcall join` and `start` go by the room a chat is now: one that was encrypted and is a new room without encryption is refused with `room-unencrypted` too
 - message: an encrypted file can be forwarded into an unencrypted chat from a page: the host is asked with `<UploadNeeded>`, whose new `source` is the original's link, and answers with `uploaded` (an empty `url` for a failure; `size` and `hash` for a file it changed). `retry_upload` of a forward works without a local file
 - matrix: in an unencrypted chat a MatrixRTC ring, whose call we cannot join, no longer turns away the same person's ordinary call
+- matrix: a MatrixRTC call goes by the room the gateway names when it is joined or started, not by the one the chat was before: the two sides sat in different calls without sound. A call whose chat becomes another room is left, and our membership is not written into the new one
+- groupcall: of two offers of the LiveKit server in a row only the last is answered; after a loss of the network it could end our session over the second answer
+- groupcall: when a LiveKit call loses its server, or has it back, the XMPP connection is checked at once; it noticed the loss a minute later, and a Matrix room had us out of the call by then
 - groupcall: after a short loss of the network in a LiveKit call our sound and picture reach the others again: the publisher restarts ICE when the session is resumed, and joins anew when its connection is not back in 10 s. A page (the `remote` media backend) is asked for the new offer with calls `<MediaRestartIce>`
 - groupcall: a call key that comes before its sender's membership is held for it, not dropped; a member back after more than a minute offline stayed unheard
 - groupcall: `video` of a participant is true once they turn their camera on, not only for who joined with it

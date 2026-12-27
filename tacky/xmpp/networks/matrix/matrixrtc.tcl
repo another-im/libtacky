@@ -355,10 +355,23 @@ tacky::type tacky_matrixrtc {
 
     method SessPeers {jid} { $self PolicyMembership $jid }
 
-    method TickHook {jid now} { $self PolicyTick $jid $now }
+    method TickHook {jid now} {
+        $self PolicyTick $jid $now
+        $self LookAtRoom $jid
+    }
 
-    # Leaving: our membership's leave, and the delayed leave cancelled.
+    # Leaving: our membership's leave, and the delayed leave cancelled. Of a
+    # room the chat has left (OnRoomNow) nothing can be written by the chat's
+    # JID, which is another room's now: the delayed leave is fired there.
     method LeaveSignal {jid s} {
+        if {[dict getdef $s room_left 0]} {
+            dict set Sess $jid left_sent 1
+            if {[dict get $s delay_id] ne ""} {
+                $self Iq set [$self Gateway $jid] [j delayed -ns $::tacky::xmpp::client::matrixrtc::NS \
+                    -id [dict get $s delay_id] -action send] [myproc Ignore]
+            }
+            return
+        }
         set sent [expr {[dict get $s event_id] ne ""}]
         if {$sent || [dict get $s delay_id] ne ""} {
             lassign [$self LeaveContent $jid] content opts
@@ -1091,6 +1104,10 @@ tacky::type tacky_matrixrtc {
             incr Refused
             return
         }
+        if {[$self OtherRooms $jid $ev]} {
+            $self AskRoomNow $jid [list $ev $ctx]
+            return
+        }
         if {[dict get $ev room] ne "" && [dict exists $Sess $jid] && [dict get $Sess $jid room] eq ""} {
             dict set Sess $jid room [dict get $ev room]
             # The token waited for the room (WaitRoom): on with it now.
@@ -1117,6 +1134,72 @@ tacky::type tacky_matrixrtc {
             if {$ctx eq "live"} { $self OnNotification $jid $ev }
         } elseif {$type eq [V T_DECLINE]} {
             if {$ctx eq "live"} { $self OnDecline $jid $ev }
+        }
+    }
+
+    # Whether EV is of another room than the one our call in JID is in.
+    method OtherRooms {jid ev} {
+        if {![dict exists $Sess $jid]} { return 0 }
+        set s [dict get $Sess $jid]
+        expr {[dict get $s state] in {connecting joined resuming} && [dict get $s room] ne ""
+            && [dict get $ev room] ne "" && [dict get $ev room] ne [dict get $s room]}
+    }
+
+    # The chat may have become another room during our call, the gateway's
+    # new chat with the same person: our membership would go on into a room
+    # where no call is, one without encryption perhaps. Seen by the room its
+    # messages name (a second's tick) or a call event of another room;
+    # neither is proof, one of an old room may come late, so the gateway is
+    # asked, once at a time, and the events wait for its answer. Asked too
+    # before our membership is written again (Again, Refresh: THEN goes on
+    # in the same room).
+    method LookAtRoom {jid} {
+        if {![dict exists $Sess $jid]} return
+        set m [$self Matrix]
+        if {$m eq "" || [catch {$m RoomOf $jid} room] || $room eq ""} return
+        if {[tacky::clock milliseconds] < [dict getdef [dict get $Sess $jid] room_again 0]} return
+        if {[$self OtherRooms $jid [dict create room $room]]} { $self AskRoomNow $jid }
+    }
+
+    method AskRoomNow {jid {held ""} {then ""}} {
+        set asked [dict exists $Sess $jid room_held]
+        if {!$asked} {
+            dict set Sess $jid room_held {}
+            dict set Sess $jid room_then {}
+        }
+        if {$then ne ""} { dict update Sess $jid s { dict lappend s room_then $then } }
+        if {$held ne "" && [llength [dict get $Sess $jid room_held]] < [V EV_MAX]} {
+            dict update Sess $jid s { dict lappend s room_held $held }
+        }
+        if {!$asked} { [$self GwModule] RoomFacts $jid [mymethod OnRoomNow $jid [dict get $Sess $jid gen_n]] }
+    }
+
+    method OnRoomNow {jid n verdict {room ""}} {
+        if {![$self Current $jid $n]} return
+        set held [dict getdef [dict get $Sess $jid] room_held {}]
+        set then [dict getdef [dict get $Sess $jid] room_then {}]
+        dict unset Sess $jid room_held
+        # (Not said: asked again, not every second.)
+        dict set Sess $jid room_again [expr {[tacky::clock milliseconds] + [V ROOM_WAIT_MS]}]
+        if {$verdict ne "ok" || $room eq [dict get $Sess $jid room]} {
+            foreach cmd $then { if {[$self Current $jid $n]} { {*}$cmd } }
+            return
+        }
+        jlog inform "matrixrtc: $jid is another room now; the call in the one before is left"
+        dict set Sess $jid room_left 1
+        $self Leave $jid "the chat is another room now"
+        $self ForgetOtherRooms $jid $room
+        foreach h $held { $self TakeEvent $jid {*}$h }
+    }
+
+    # What the calls of other rooms than ROOM left of JID: no member of
+    # theirs is one of ROOM's call.
+    method ForgetOtherRooms {jid room} {
+        foreach v {Ev Slots} {
+            if {![dict exists [set $v] $jid]} continue
+            dict set $v $jid [dict filter [dict get [set $v] $jid] script {- ev} {
+                expr {[dict get $ev room] in [list "" $room]}
+            }]
         }
     }
 
@@ -1203,7 +1286,7 @@ tacky::type tacky_matrixrtc {
         }
         dict set Sess $jid delay_id ""
         dict set Sess $jid was_out 1
-        $self SendDelayedLeave $jid
+        $self AskRoomNow $jid "" [mymethod SendDelayedLeave $jid]
     }
 
     # Our key in use to every member: those who saw us out dropped it, and
@@ -1583,6 +1666,13 @@ tacky::type tacky_matrixrtc {
             $self Fail $jid room-unencrypted "the room is not encrypted, and no call of ours goes without encryption"
             return
         }
+        # The room the gateway has just named: the one known when the call
+        # was asked for may be the chat's room before it.
+        set m [$self Matrix]
+        if {$m ne "" && [set room [$m RoomOf $jid]] ne ""} {
+            dict set Sess $jid room $room
+            $self ForgetOtherRooms $jid $room
+        }
         set types [list [V T_MEMBER_A] {*}[V T_MEMBER_B] {*}[V T_SLOT]]
         $self Iq get $jid [j room-state -ns $::tacky::xmpp::client::matrixrtc::NS {
             foreach t $types { j type -body $t }
@@ -1835,6 +1925,10 @@ tacky::type tacky_matrixrtc {
 
     method Refresh {jid n} {
         if {![$self Current $jid $n]} return
+        $self AskRoomNow $jid "" [mymethod RefreshNow $jid]
+    }
+
+    method RefreshNow {jid} {
         dict set Sess $jid created [tacky::clock milliseconds]
         $self SendMembership $jid
     }

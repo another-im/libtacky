@@ -627,6 +627,7 @@ tacky::type::macro livekit_engine {ns} {
             return
         }
         if {[dict get $s resume] ne ""} return
+        $self CheckStream lost
         set now [tacky::clock milliseconds]
         set lost [dict get $s lost_at]
         if {$lost eq ""} {
@@ -647,6 +648,17 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid resume [tacky::clock after $delay [mymethod Resume $jid [dict get $s gen_n]]]
     }
 
+    # The SFU lost or reached again says of the network what the stream, idle
+    # beside the call, finds out a minute later: it is asked at once whether
+    # it is still there (conn network_changed). Lost, only one that is up: a
+    # dial would go into the same hole. Back, one that waits to dial dials
+    # now. Until it is back nobody hears of us what goes by XMPP, and a Matrix
+    # room's delayed leave has us out of the call.
+    method CheckStream {what} {
+        if {[catch {$client conn state} state] || ($what eq "lost" && $state ne "connected")} return
+        if {[catch {$client network_changed} err]} { jlog debug "[$self LogTag]: the stream not checked: $err" }
+    }
+
     method Resume {jid n} {
         if {![$self Current $jid $n]} return
         dict set Sess $jid resume ""
@@ -663,6 +675,7 @@ tacky::type::macro livekit_engine {ns} {
                 dict set Sess $jid state joined
                 dict set Sess $jid tries 0
                 dict set Sess $jid lost_at ""
+                $self CheckStream back
                 # An offer unanswered when the socket went may stay so, and
                 # what it carried (a camera, a screen) would never go out:
                 # the publisher offers again, the queued one in it. The SFU
@@ -1194,8 +1207,25 @@ tacky::type::macro livekit_engine {ns} {
         set pc [$self Pc $jid sub]
         if {$pc eq ""} return
         if {[$self MediaCatch $jid setRemoteDescription $pc -sdp $sdp -type offer]} {
+            dict set Sess $jid answers_due [AnswerAsked [dict getdef [dict get $Sess $jid] answers_due {}]]
             $self MediaCatch $jid setLocalDescription $pc -type answer
         }
+    }
+
+    # The answers a pc of the SFU's offers has yet to make, {N SINCE}: of two
+    # offers in a row (two resumes that reached the SFU together, a socket
+    # we had given up and the next) only the last one's answer goes out. The
+    # SFU takes one, and closes the session on a second. An answer that never
+    # came holds none back for longer than PubWaitMs.
+    proc AnswerAsked {due} {
+        set now [tacky::clock milliseconds]
+        lassign $due n since
+        if {$n eq "" || $now - $since >= [PubWaitMs]} { set n 0 }
+        list [incr n] $now
+    }
+    proc AnswerMade {due} {
+        lassign $due n since
+        list [expr {$n eq "" ? 0 : max(0, $n - 1)}] $since
     }
 
     method OnTrickle {jid e} {
@@ -1234,6 +1264,9 @@ tacky::type::macro livekit_engine {ns} {
                     }
                     dict set Sess $jid pub_offer_id $id
                 } else {
+                    set due [AnswerMade [dict getdef [dict get $Sess $jid] answers_due {}]]
+                    dict set Sess $jid answers_due $due
+                    if {[lindex $due 0]} return
                     $self Lk session answer $lk [dict get $ev sdp]
                 }
             }
@@ -2156,6 +2189,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid pub_next 0
         dict set Sess $jid pub_stale 0
         dict set Sess $jid pub_offer_id 0
+        dict set Sess $jid answers_due {}
         dict set Sess $jid pub_restart 0
         dict set Sess $jid pub_state ""
         dict set Sess $jid pub_check ""
@@ -2341,6 +2375,7 @@ tacky::type::macro livekit_engine {ns} {
                     catch {$self Media setCodecPreference $pc -kind $kind -codecs $codecs}
                 }
                 $self SubSet $jid $key pc $pc
+                $self SubSet $jid $key answers_due {}
                 if {$sealed && ![$self E2ee attach $jid $pc]} {
                     $self SubLost $jid $key "its frames could not be decrypted here"
                     return
@@ -2355,6 +2390,7 @@ tacky::type::macro livekit_engine {ns} {
                 $self SubSet $jid $key sub_sdp [dict get $e sdp]
                 set pc [dict get $c pc]
                 if {$pc ne "" && [$self MediaCatch $jid setRemoteDescription $pc -sdp [dict get $e sdp] -type offer]} {
+                    $self SubSet $jid $key answers_due [AnswerAsked [dict getdef $c answers_due {}]]
                     $self MediaCatch $jid setLocalDescription $pc -type answer
                 }
             }
@@ -2380,7 +2416,11 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict getdef [dict get [$self SubsOf $jid] $key] relay_only 0]
                 && [set ev [RelayOnlyEvent $ev]] eq ""} return
         switch -- [dict get $ev type] {
-            localDescription { $self Lk session answer $lk [dict get $ev sdp] }
+            localDescription {
+                set due [AnswerMade [dict getdef [dict get [$self SubsOf $jid] $key] answers_due {}]]
+                $self SubSet $jid $key answers_due $due
+                if {![lindex $due 0]} { $self Lk session answer $lk [dict get $ev sdp] }
+            }
             iceCandidate {
                 $self Lk session trickle $lk 1 [J jtext [J jobj candidate [J jstr [dict get $ev candidate]] \
                     sdpMid [J jstr [dict get $ev mid]]]]

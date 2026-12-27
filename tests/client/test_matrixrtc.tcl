@@ -1071,6 +1071,92 @@ test matrixrtc-a-resume-closes-the-socket-it-leaves \
         list [dict get [lindex $::mxr::ws::Conns [expr {$n - 1}]] closed] [expr {[llength $::mxr::ws::Conns] - $n}]
     } -result {1 1}
 
+test matrixrtc-the-sfu-lost-or-back-has-the-stream-checked \
+    {the SFU's socket lost: the stream, idle beside the call, is asked at once whether it is still there; so it is when the session is resumed; a stream already gone is dialled no sooner for the loss} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
+        ::mxr::joined
+        c conn connect
+        c conn fire_state connected
+        set was [c conn get_netchanged]
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        ::mxr::wait 60
+        set out [list [expr {[c conn get_netchanged] - $was}]]
+        ::mxr::sfu [dict create type Reconnected]
+        lappend out [expr {[c conn get_netchanged] - $was}]
+    } -result {1 2}
+
+test matrixrtc-of-two-offers-in-a-row-the-last-is-answered \
+    {two offers of the SFU before our first answer is made (two resumes that arrived together): the first one's answer is not sent, the last one's is; the next offer alone is answered; an answer that never came holds none back for good} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set sub [lindex [mockmedia::calls CreatePeer] 0 0]
+        set out {}
+        foreach step {{o o a1 a2} {o a3} {o wait o a4}} {
+            foreach s $step {
+                switch -glob -- $s {
+                    o { ::mxr::sfu [dict create type SubscriberOffer sdp "v=0 sub"] }
+                    wait { set was [::tacky_matrixrtc::PubWaitMs]
+                        set ::tacky::xmpp::client::matrixrtc::PUB_WAIT_MS 1
+                        after 5 }
+                    default { mockmedia::drive localDescription $sub $s answer; ::mxg::pump }
+                }
+            }
+            lappend out [lmap a [::mxr::lk::calls session answer] { lindex $a end }]
+        }
+        set out
+    } -result {a2 {a2 a3} {a2 a3 a4}}
+
+# Bob's DM is another room from now on, ENCRYPTED or not.
+proc ::mxr::movesTo {encrypted} {
+    dict for {id r} $::mxg::Rooms {
+        if {[dict get $r jid] eq $::mxg::BOBJID} { dict set ::mxg::Rooms $id jid gone@mx.example }
+    }
+    dict unset ::mxr::Room $::mxg::BOBJID
+    return [::mxg::newRoom $::mxg::BOBJID 1 $encrypted [dict create $::mxg::ME join $::mxg::BOB join]]
+}
+
+test matrixrtc-a-chat-moved-to-another-room-during-the-call-is-left \
+    {the DM becomes another, unencrypted room during our call: a call event of the new room has the gateway asked which it is now; the call is left, our delayed leave fired in the old room, nothing of ours written into the new one; an event of the old room, come late, is no reason and no member} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set old [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxr::deliverAll [::mxr::stateMsg $::mxg::BOBJID $::mxr::A {$late} !before:matrix.org $::mxg::BOB \
+            [::mxg::M jobj] -state_key "_$::mxg::BOB\_BOBPHONEAA"]
+        ::mxg::pump
+        set out [list [llength [::mxr::ev <Left>]] [dict get [c groupcall status -jid $::mxg::BOBJID] active]]
+        set n [llength [::mxr::sends $::mxr::A]]
+        ::mxr::movesTo 0
+        ::mxr::bobJoins $::mxg::BOBJID
+        lappend out [lmap e [::mxr::ev <Left>] { dict get $e -reason }] \
+            [expr {[llength [::mxr::sends $::mxr::A]] - $n}] [lsort -unique [lmap a [::mxr::delayedActions] { lindex $a 1 }]] \
+            [c groupcall in_call -jid $::mxg::BOBJID]
+    } -result {0 1 {{the chat is another room now}} 0 send 0}
+
+test matrixrtc-a-membership-is-not-written-again-into-another-room \
+    {the delayed leave fired while we were away and the chat is another room by now: our membership is not written there, the call is left} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set n [llength [::mxr::sends $::mxr::A]]
+        ::mxr::movesTo 0
+        c matrixrtc Again $::mxg::BOBJID
+        ::mxg::pump
+        list [expr {[llength [::mxr::sends $::mxr::A]] - $n}] [lmap e [::mxr::ev <Left>] { dict get $e -reason }]
+    } -result {0 {{the chat is another room now}}}
+
+test matrixrtc-a-call-is-in-the-room-the-gateway-names \
+    {the room we knew the DM as is gone and the gateway names a new one: `start` holds the call in it (the room of the call's id and of the token), and a member of the old room's call is none of this one} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        set old [::mxg::roomOfJid $::mxg::BOBJID]
+        set new [::mxr::movesTo 1]
+        c groupcall start -chat $::mxg::BOBJID
+        ::mxg::pump
+        list [expr {$old ne $new}] [expr {[c matrixrtc RoomId $::mxg::BOBJID] eq $new}] \
+            [lsearch -all -inline -glob [c matrixrtc LiveKeys $::mxg::BOBJID] $::mxg::BOB*]
+    } -result {1 1 {}}
+
 # ---- leaving ------------------------------------------------------------------------------
 
 test matrixrtc-leaving-ends-our-membership-and-cancels-the-switch \
