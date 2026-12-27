@@ -16,6 +16,7 @@ Fixes
 - message: after a restart, a line that only the archive could bring no longer stands above lines sent before it that had come live a moment earlier
 - matrix: `groupcall join` and `start` go by the room a chat is now: one that was encrypted and is a new room without encryption is refused with `room-unencrypted` too
 - message: an encrypted file can be forwarded into an unencrypted chat from a page: the host is asked with `<UploadNeeded>`, whose new `source` is the original's link, and answers with `uploaded` (an empty `url` for a failure). `retry_upload` of a forward works without a local file
+- matrix: in an unencrypted chat a MatrixRTC ring, whose call we cannot join, no longer turns away the same person's ordinary call
 - groupcall: after a short loss of the network in a LiveKit call our sound and picture reach the others again: the publisher restarts ICE when the session is resumed, and joins anew when its connection is not back in 10 s. A page (the `remote` media backend) is asked for the new offer with calls `<MediaRestartIce>`
 - groupcall: a call key that comes before its sender's membership is held for it, not dropped; a member back after more than a minute offline stayed unheard
 - groupcall: `video` of a participant is true once they turn their camera on, not only for who joined with it

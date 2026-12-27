@@ -1435,7 +1435,9 @@ test matrixrtc-crossing-a-legacy-invite-first-keeps-ringing-and-declines-the-rin
 test matrixrtc-crossing-a-ring-first-turns-the-legacy-invite-away-busy \
     {the first call rings: bob's MatrixRTC ring rings groupcall; his legacy m.call.invite in the same DM after it never rings the call module and is answered m.call.hangup user_busy, told as a <Warning> -code call-crossed; the ring rings on} \
     {*}$::mxr::env -body {
-        set room [::mxr::plainDm]
+        set room [::mxr::plainDm 1]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
         ::mxr::bobJoins $::mxg::BOBJID
         ::mxr::bobRings $::mxg::BOBJID
         ::mxr::legacyInvite $room
@@ -1443,6 +1445,20 @@ test matrixrtc-crossing-a-ring-first-turns-the-legacy-invite-away-busy \
             [::mxr::legacySent m.call.hangup] [::mxr::crossed] \
             [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; dict get $r invite_state }]
     } -result {1 {} {{legacy1 user_busy}} bob%matrix.org@mx.example {{}}}
+
+test matrixrtc-crossing-a-ring-first-in-a-dm-without-encryption-leaves-the-legacy-invite \
+    {the same in a DM that is not encrypted, where his MatrixRTC call is none we can join: his legacy invite rings beside it and is not answered busy} \
+    {*}$::mxr::env -body {
+        set room [::mxr::plainDm]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        ::mxr::bobJoins $::mxg::BOBJID
+        ::mxr::bobRings $::mxg::BOBJID
+        ::mxr::legacyInvite $room
+        list [llength [::mxr::ev <Invited>]] [lmap e [calls_events] { lrange $e 0 2 }] \
+            [::mxr::legacySent m.call.hangup] [::mxr::crossed] \
+            [lmap r [::mxg::rows c $::mxg::BOBJID] { if {[dict get $r invite] eq ""} continue; dict get $r invite_state }]
+    } -result {1 {{<Incoming> -sid legacy1}} {} {} {{}}}
 
 test matrixrtc-crossing-our-call-first-turns-the-legacy-invite-away-busy \
     {the first call rings: while our MatrixRTC call in the DM is starting (our ring sent), bob's legacy m.call.invite is answered m.call.hangup user_busy and never rings; our call goes on} \

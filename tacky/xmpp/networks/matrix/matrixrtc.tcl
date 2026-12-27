@@ -1371,11 +1371,17 @@ tacky::type tacky_matrixrtc {
 
     # Whether a MatrixRTC call holds the DM CHAT: we are in it (or joining,
     # or starting it), or its ring rings here. matrixcall.tcl turns a
-    # legacy m.call.invite away while it does.
+    # legacy m.call.invite away while it does. Not for a ring in a chat
+    # known to be unencrypted, whose call we could not join (OnSealed): the legacy
+    # one may be the only one to take.
     method Busy {chat} {
         if {$chat eq "" || [catch {Bare $chat} jid]} { return 0 }
         if {[dict exists $Sess $jid]} { return 1 }
-        expr {[dict exists $Ringing $jid] && [tacky::clock milliseconds] < [dict get $Ringing $jid]}
+        if {![dict exists $Ringing $jid] || [tacky::clock milliseconds] >= [dict get $Ringing $jid]} { return 0 }
+        set m [$self Matrix]
+        if {$m eq ""} { return 1 }
+        set room [$m RoomOf $jid]
+        expr {$room eq "" || [$m Get room/$room] eq "" || [$m RoomSaysSealed $room]}
     }
 
     # The ring's lifetime is over: a row still pending was missed.
