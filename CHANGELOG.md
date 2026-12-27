@@ -10,6 +10,9 @@ For the host application
 Security
 - message: a forward into a room whose members do not see each other's addresses, or into a private chat there, no longer tells them the author's: it names the author as the roster does, `someone` without a name (`forward_from` is empty then, on our own row too)
 
+Fixes
+- matrix: a call from a device seen for the first time rings: its invite came before the key that opens it, and was taken for history
+
 ## 1.5-rc4 — 2026-12-27
 
 Changes since 1.5-rc3.

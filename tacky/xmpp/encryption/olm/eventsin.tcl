@@ -69,6 +69,10 @@ tacky::type tacky_matrix_eventsin {
     variable sendqueue
     # The part `bridge`.
     variable bridge
+    # {chat event} -> when it came: the lines that came live and wait for
+    # their key, for LATE_CALL_MS. A call's event among them is no history
+    # yet when it opens (OpenRow).
+    variable CameLive {}
 
     constructor args {
         $self configurelist $args
@@ -408,6 +412,7 @@ tacky::type tacky_matrix_eventsin {
             # (Not said while a to-device message waits for the read of its
             # sender's keys: the room key is most likely that one, a
             # moment behind its event, and the row opens in place.)
+            if {$pid ne "" && $ctx in {live room}} { $self WaitsLive $chat $pid }
             if {($ctx eq "live" || $ctx eq "room") && ![$todevices asking]} {
                 $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason no_key -code no_session \
                     -text "The key to this message has not arrived yet."
@@ -877,7 +882,8 @@ tacky::type tacky_matrix_eventsin {
         if {[dict getdef $f native 0]} { $chatrooms NativeOpened $chat $room $f }
         $self NoteSeen $k [dict get $r index] [dict get $f id]
         set fp [$self RowFp $rec $stanza $chat $f]
-        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] $fp inplace]
+        set ctx [expr {[$self WaitedLive $chat $evid] ? "live" : "inplace"}]
+        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] $fp $ctx]
         if {$node eq ""} {
             $self Handled $chat $rowTs
             return
@@ -926,6 +932,20 @@ tacky::type tacky_matrix_eventsin {
             }
             $client message EmitMessagePatch $chat $ts
         }
+    }
+
+    method WaitsLive {chat evid} {
+        set now [tacky::clock milliseconds]
+        set CameLive [dict filter $CameLive script {k at} {
+            expr {$now - $at < $::tacky::xmpp::client::matrix::LATE_CALL_MS}
+        }]
+        dict set CameLive [list $chat $evid] $now
+    }
+    # Whether it came live, LATE_CALL_MS ago at most; asked once.
+    method WaitedLive {chat evid} {
+        set at [dict getdef $CameLive [list $chat $evid] ""]
+        dict unset CameLive [list $chat $evid]
+        expr {$at ne "" && [tacky::clock milliseconds] - $at < $::tacky::xmpp::client::matrix::LATE_CALL_MS}
     }
 
     # A placeholder that opened to no message of its own (an edit, a

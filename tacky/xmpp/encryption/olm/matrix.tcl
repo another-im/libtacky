@@ -126,6 +126,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # The node of an account's keys and the namespace of everything else:
     # the same name (kept apart where the code means the node).
     variable NSM https://ns.another.im/megolm/0
+    # A call's event that came live and waited for its key no longer than
+    # this still rings (a Matrix invite's life).
+    variable LATE_CALL_MS 60000
     # The fallback key is replaced at least this often (megolm-0 §2.1).
     variable FALLBACK_ROTATE_MS 604800000
     # How long a device whose account has cross-signing keys waits for the

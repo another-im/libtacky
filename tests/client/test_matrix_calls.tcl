@@ -727,3 +727,40 @@ test matrix-calls-signalling-in-the-clear-in-an-encrypted-dm-is-ignored \
         ::mxc::sealed $room m.call.answer [::mxc::answer $sid BOBPARTY $::mxc::BOB_ANSWER]
         lappend out [expr {[llength [mockmedia::calls SetRemoteDescription]] - $n}]
     } -result {0 0 1}
+
+# The first event of a device we do not know yet comes before its room key
+# is read (the device's keys are asked for first), and opens in place.
+proc ::mxc::firstInvite {} {
+    ::mxg::up c
+    ::mxg::dm
+    set room [::mxg::roomOfJid $::mxg::BOBJID]
+    set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+    ::mxg::peer::sayContent BOBPHONEAA $room m.call.invite [::mxc::invite bobcall1 BOBPARTY $::mxc::BOB_OFFER] $g
+    ::mxg::pump
+    return $room
+}
+
+test matrix-calls-an-invite-whose-key-comes-a-moment-later-rings \
+    {bob's m.call.invite is sealed under a session whose key reaches us only after it: it rings once the key is here, and his hangup ends it} \
+    {*}$::mxc::env -body {
+        set room [::mxc::firstInvite]
+        set out [list [llength [::mxc::events]]]
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        lappend out [lmap e [::mxc::events] { lrange $e 0 2 }]
+        ::mxc::sealed $room m.call.hangup [::mxc::content bobcall1 BOBPARTY reason [::mxc::M jstr user_hangup]]
+        lappend out [lindex [::mxc::events] end 0]
+    } -result {0 {{<Incoming> -sid bobcall1}} <Ended>}
+
+test matrix-calls-an-invite-whose-key-comes-after-its-life-does-not-ring \
+    {the same with the key coming after the invite's life (LATE_CALL_MS): nothing rings} \
+    {*}$::mxc::env -body {
+        set room [::mxc::firstInvite]
+        set old $::tacky::xmpp::client::matrix::LATE_CALL_MS
+        set ::tacky::xmpp::client::matrix::LATE_CALL_MS 50
+        after 80
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        set ::tacky::xmpp::client::matrix::LATE_CALL_MS $old
+        ::mxc::events
+    } -result {}
