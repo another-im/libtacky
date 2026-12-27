@@ -140,18 +140,18 @@ hand. The others are tested by the suites above alone.
 <!-- stats:overview -->
 | language | what it is | code | share | tests | coverage |
 |---|---|---:|---:|---:|---:|
-| **Tcl** | the client: everything it does, over the parts below | **171,782** | **75 %** | 316,884 | 98.9 % |
-| | – messages, chats, files, notifications | 46,149 | 20 % | | 99.7 % |
-| | – encryption: devices, trust and keys, over the crates | 27,580 | 12 % | | 98.5 % |
+| **Tcl** | the client: everything it does, over the parts below | **171,842** | **75 %** | 317,160 | 98.9 % |
+| | – messages, chats, files, notifications | 46,172 | 20 % | | 99.7 % |
+| | – encryption: devices, trust and keys, over the crates | 27,596 | 12 % | | 98.5 % |
 | | – rooms, MUX | 16,666 | 7 % | | 96.9 % |
 | | – calls | 14,052 | 6 % | | 99.9 % |
-| | – gateways and other networks | 10,013 | 4 % | | 98.0 % |
+| | – gateways and other networks | 10,034 | 4 % | | 98.0 % |
 | | – accounts, session, storage, contacts, the rest | 57,322 | 25 % | | 99.2 % |
 | **Rust: core** | `tacky-core`, `tacky-keyring`: network, TLS, the XML stream, the key vault | **16,857** | **7 %** | 9,084 | 98.2 % |
 | **Rust: separate crates** | `tacky-crypto`, `tacky-livekit`, `tacky-mtproto`, `tacky-olm`, `tacky-omemo`, `tacky-openpgp`, `tacky-otr`: a C ABI each, usable without libtacky | **10,825** | **5 %** | 11,928 | 98.9 % |
 | **C: bindings** | `ext/`: the core and the crates as Tcl commands | **10,704** | **5 %** | 6,187 | 97.4 % |
 | **C, C++: media** | `tacky-media`, `ext/media`: sound and video, over libwebrtc or libdatachannel | **17,905** | **8 %** | 14,382 | -- |
-| **total** | | **228,073** | | **358,465** | |
+| **total** | | **228,133** | | **358,741** | |
 <!-- /stats:overview -->
 
 Lines of code without blanks, comments and generated files. Coverage by the
@@ -159,7 +159,7 @@ tests: procedures called for Tcl, lines run for Rust and C; sound and video
 are not measured.
 
 <!-- stats:summary -->
-228,073 lines of code, 358,465 lines of tests (46,282 of them integration suites), 17,856 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-26 at commit `v1.5-rc3-108-g0052ce4fd`).
+228,133 lines of code, 358,741 lines of tests (46,323 of them integration suites), 17,870 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-26 at commit `v1.5-rc3-108-g0052ce4fd`).
 <!-- /stats:summary -->
 
 ## Building

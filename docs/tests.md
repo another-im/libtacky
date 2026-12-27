@@ -65,9 +65,9 @@ cases no server runs. `make stats` regenerates it, from a
 |  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.0 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 163,930 | 309,998 | 98.9 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 163,990 | 310,274 | 98.9 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,239 | 11,976 | -- |
-| **total** (without *everything else*) | Tcl 171,782 · C/C++ 28,609 · Rust 27,682 | | **228,073** | **358,465** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines |
+| **total** (without *everything else*) | Tcl 171,842 · C/C++ 28,609 · Rust 27,682 | | **228,133** | **358,741** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-26 at commit `v1.5-rc3-108-g0052ce4fd`.
 <!-- /stats:architecture -->
@@ -80,8 +80,8 @@ default `webrtc` build, and libwebrtc is not measured.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 402 | 14040 |
-| Tacky integration suites (tests/integration, need a server) | 145 | 973 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 403 | 14053 |
+| Tacky integration suites (tests/integration, need a server) | 145 | 974 |
 | Rust: tacky-core | 67 | 530 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
@@ -94,7 +94,7 @@ default `webrtc` build, and libwebrtc is not measured.
 | Tcl extensions (ext/*) | 29 | 1726 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 45 | 44 |
 | C++: tacky-media: webrtc (ctest programs) | 8 | 6 |
-| **total** | **772** | **17856** |
+| **total** | **773** | **17870** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
