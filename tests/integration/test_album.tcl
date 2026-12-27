@@ -378,6 +378,10 @@ namespace eval ::test::album_int {
             set $done 0
             [tacky client $acc] muc create_instant -jid $ROOM -command [list apply {{v args} { set $v 1 }} $done]
             wait_var $done $TIMEOUT
+            # Until the room has said what it is with its new configuration it
+            # counts as one that may be private, and an album goes there file
+            # by file (send_album).
+            until [string map [list ACC $acc] {![[tacky client ACC] muc Restating $ROOM]}]
         }
     }
     variable n 0
