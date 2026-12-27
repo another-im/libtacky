@@ -370,4 +370,48 @@ namespace eval ::test::muc_edit_int {
                 [[tacky client $ROMEO] muc ShowsRealJids $ROOM] \
                 [[tacky client $JULIET] muc my_role -jid $ROOM]
         } -result {1 {pm hello} 1 0 participant}
+    # Whose address a forward shows (files/forwarding.tcl Shown): a line of
+    # a direct chat forwarded into the room, as the other occupant gets it.
+    test muc-int-forward-into-a-semi-anonymous-room-names-no-jid \
+        {Romeo forwards Juliet's direct message into a room: where the members do not see each other's JIDs the forward names hers nowhere, in one that shows them its inner from does} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable CHAT
+            set r [tacky client $ROMEO]
+            set out {}
+            foreach whois {moderators anyone} {
+                set shows [expr {$whois eq "anyone"}]
+                if {[$r muc ShowsRealJids $ROOM] != $shows} {
+                    set form [::tacky::forms::apply [wait_call $r muc get_config -jid $ROOM] \
+                        [list muc#roomconfig_whois $whois]]
+                    wait_call $r muc set_config -jid $ROOM -form $form
+                    set deadline [expr {[clock milliseconds] + 10000}]
+                    while {[$r muc ShowsRealJids $ROOM] != $shows && [clock milliseconds] < $deadline} {
+                        after 100 {set ::test::muc_edit_int::_tick 1}; vwait ::test::muc_edit_int::_tick
+                    }
+                }
+                set body "told to romeo alone, $whois"
+                awaitEvent message <New> -acc $ROMEO -jid $JULIET {
+                    [tacky client $JULIET] message send -chat $ROMEO -body $body
+                }
+                set row ""
+                foreach m [dict get [$r message messagestore get latest $JULIET] messages] {
+                    if {[::test::helpers::msgText $m] eq $body} { set row $m }
+                }
+                awaitEvent message <New> -acc $JULIET -jid $CHAT {
+                    $r message forward -chat $JULIET -to $CHAT \
+                        -id [row_id_of $r $JULIET [dict get $row timestamp]]
+                }
+                set got [lindex [msgs $JULIET] end]
+                set raw [dict get $got raw_xml]
+                # (The stanza's own `to` is Juliet: what is inside counts.)
+                set inner [xsearch [::tacky::core::xml::parse $raw] forwarded -ns urn:xmpp:forward:0 message -get node]
+                lappend out [expr {$inner ne ""}] [regexp {juliet@example} [::tacky::core::xml::write $inner]] \
+                    [regexp {juliet@example} [::test::helpers::msgText $got]]
+            }
+            set out
+        } -result {1 0 0 1 1 0}
 }
