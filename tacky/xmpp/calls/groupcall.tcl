@@ -302,6 +302,9 @@ tacky::type tacky_groupcall {
     # this often, at most this many times (Deliver).
     typevariable SEAL_RETRY_MS 500
     typevariable SEAL_TRIES 20
+    # As many again, at most, while a room has not said whether it is
+    # encrypted (MODE_TRIES * SEAL_RETRY_MS: two minutes).
+    typevariable MODE_TRIES 240
     # The speaking indicator's pace (<AudioLevels>): every leg's audio
     # level asked this often while we are in a call, said only when it
     # changed (at two decimals).
@@ -2866,7 +2869,8 @@ tacky::type tacky_groupcall {
             clear $clear ring [expr {$tag eq "invite"}] outer {} \
             withheld [mymethod Withheld $room $node] \
             allow_clear $allowClear unsealed [mymethod SentClear $room $node] \
-            store [expr {$msgType eq "chat" && $tag eq "invite"}]] $tries
+            store [expr {$msgType eq "chat" && $tag eq "invite"}] \
+            call [if {$tag eq "invite" && [info exists Rooms($room)]} {string cat $room}]] $tries
     }
 
     # A call message carrying $nodes to $chat ($msgType chat or groupchat),
@@ -2880,7 +2884,10 @@ tacky::type tacky_groupcall {
     # id (the message's), ring (XEP-0384's fallback body beside the
     # ciphertext), outer (children beside the $nodes or the ciphertext
     # both, e.g. an origin-id), withheld (a command prefix given the reason),
-    # store (message StoreOwnInvite for our 1:1 invite). Also meetings.tcl's
+    # store (message StoreOwnInvite for our 1:1 invite), call (our call an
+    # invite is to: over before the invite could go, it does not go), asked
+    # (Post's own: the tries spent waiting for the room's mode, which are
+    # none of its keys', issue #170). Also meetings.tcl's
     # (XEP-0483 invitations and answers).
     #
     # Into a room that takes nothing in the clear (a MUX channel, an
@@ -2891,6 +2898,10 @@ tacky::type tacky_groupcall {
     # and words -- is sealed or withheld there whatever $spec's clear and
     # allow_clear say (since 1.5.0-rc1).
     method Post {chat nodes msgType spec {tries 0}} {
+        if {[dict getdef $spec call ""] ne "" && ![info exists Rooms([dict get $spec call])]} {
+            jlog inform "groupcall: an invite to $chat not sent: the call is over"
+            return
+        }
         set key [if {$msgType eq "groupchat"} {string cat "$chat?join"} else {string cat $chat}]
         set allow [dict getdef $spec allow_clear 0]
         set sealOnly [expr {$msgType eq "groupchat" && ![RingsAlone $nodes] && [$self TakesNoClear $key]}]
@@ -2934,7 +2945,14 @@ tacky::type tacky_groupcall {
                 set how clear
             }
         }
-        if {$how eq "wait"} {
+        set modeless [expr {$how eq "wait" && !$allow && [$self ModeUnsaid $key]}]
+        if {$modeless} {
+            if {[dict getdef $spec asked 0] >= $MODE_TRIES} {
+                {*}[dict get $spec withheld] "[ChatBare $key] does not say whether it is encrypted"
+                return
+            }
+            dict incr spec asked
+        } elseif {$how eq "wait"} {
             if {$tries >= $SEAL_TRIES} {
                 if {!$allow} {
                     {*}[dict get $spec withheld] [Unreadable $key "its OMEMO keys did not come"]
@@ -2947,7 +2965,7 @@ tacky::type tacky_groupcall {
         if {$how eq "wait"} {
             # Back in a room whose join's answer is slow: not counted (muc
             # RejoinAsks).
-            if {[catch {$client muc RejoinAsks $chat} once] || !$once} { incr tries }
+            if {!$modeless && ([catch {$client muc RejoinAsks $chat} once] || !$once)} { incr tries }
             tacky::clock after $SEAL_RETRY_MS [mymethod Post $chat $nodes $msgType $spec $tries]
             return
         }
@@ -2999,6 +3017,13 @@ tacky::type tacky_groupcall {
             }
         }
         return 1
+    }
+
+    # Whether $key is a room that has not said yet whether it is encrypted
+    # (chat_state's mode_pending).
+    method ModeUnsaid {key} {
+        if {![string match {*\?join} $key] || ![$client has omemo]} { return 0 }
+        expr {![catch {dict get [$client omemo ChatState $key] reason} reason] && $reason eq "mode_pending"}
     }
 
     # Whether nothing with content goes to $key's chat in the clear
@@ -3118,7 +3143,8 @@ tacky::type tacky_groupcall {
     method Withheld {room node why} {
         jlog warn "groupcall: <[dict get $node tag]/> withheld: $why"
         if {$room ne ""} {
-            $client emit groupcall <Warning> -jid $room -reason $why
+            $client emit groupcall <Warning> -jid $room -reason $why \
+                {*}[if {[dict get $node tag] eq "invite"} {list -code invite-withheld}]
         }
     }
 

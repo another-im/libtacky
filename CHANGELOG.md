@@ -8,8 +8,11 @@ For the host application
 - webxdc: the info of an app's update is a row of the chat's history, content type `webxdc_info` (`app_id`, `body`, `href`): from nobody, never unread, notified or the chat's preview. Draw it, and open the app at `href` when it is tapped
 - webxdc: `send_update` takes `href`, the page of the app its info opens, and `notify`, whom it tells what (JSON of address and text, in the form Monocles sends); the rows of `updates` have `href`
 - webxdc: an app's update that came live and says something to us is told as notify `<Notify>` with `app_id`, by the chat's mute and mentions as a message is
+- groupcall: the `<Warning>` of an invitation that was not sent has the `code` `invite-withheld`
 
 Fixes
+- muxvoice: deafened right as a channel is joined, or moved to another one deafened, nobody is heard any more. The media server subscribed us after we had asked it not to (#168)
+- groupcall: started in a room that takes long to say whether it is encrypted, the call's invitation waits for the room, two minutes at most, instead of being dropped after ten seconds. It does not go once the call is over (#170)
 - webxdc: in a room without occupant ids `self_addr` is an opaque id of ours for that room, the same on all our devices and after a nick change, no longer xmpp:room/nick (XEP-0491)
 - webxdc: elsewhere `self_addr` writes our JID percent-encoded, as Cheogram and Monocles do, so an app takes the same person on two clients for one
 - omemo: a device of an account whose list names more than 128 devices no longer publishes the list over and over while it is connected, nor takes other devices off it. Our own list is read up to 512 devices; a device that finds it full leaves it alone, with a warning in the log

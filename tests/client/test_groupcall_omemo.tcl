@@ -735,6 +735,57 @@ test groupcall-omemo-invite-rides-inside-the-envelope {in a chat whose OMEMO is 
         list [llength $ms] $outside $clear [expr {$::test::gcomemo::RDEV in $rids}] $read
     } -result {1 {encrypted body encryption store} 0 1 {invite call@muc.capulet.lit}}
 
+# An invite to a room, $script run while it waits: {written before, written
+# after, the warnings' codes}. ::how is Seal's answer, ::mode chat_state's
+# reason.
+proc ::test::gcomemo::waitingInvite {script} {
+    set room late@muc.capulet.lit
+    set ::how wait
+    set ::mode mode_pending
+    set ::_emitted {}
+    probe clear
+    mock_rename ::tacky_groupcall Seal Seal.real
+    mock_proc ::tacky_groupcall Seal {key} { return $::how }
+    mock_rename ::tacky_omemo ChatState ChatState.real
+    mock_proc ::tacky_omemo ChatState {jid} { return [dict create enabled 1 reason $::mode] }
+    set sent {{room} { llength [lmap w [probe written] {
+        if {[dict get $w tag] ne "message" || [xsearch $w -get @to] ne $room} continue; set w
+    }] }}
+    set codes {}
+    try {
+        c.groupcall Deliver $room [c.groupcall InviteNode call@muc.capulet.lit id1] groupchat call@muc.capulet.lit 0
+        for {set i 0} {$i < 60} {incr i} { after 2; update }
+        set before [apply $sent $room]
+        eval $script
+        for {set i 0} {$i < 60} {incr i} { after 2; update }
+        foreach e $::_emitted {
+            if {[lrange $e 0 1] eq {groupcall <Warning>}} {
+                lappend codes [dict getdef [lrange $e 2 end] -code ""] [dict get [lrange $e 2 end] -reason]
+            }
+        }
+        list $before [apply $sent $room] $codes
+    } finally {
+        mock_rename ::tacky_groupcall Seal {}
+        mock_rename ::tacky_groupcall Seal.real Seal
+        mock_rename ::tacky_omemo ChatState {}
+        mock_rename ::tacky_omemo ChatState.real ChatState
+    }
+}
+
+test groupcall-omemo-an-invite-waits-for-the-rooms-mode {to a room that has not said whether it is encrypted (issue #170) an invite waits past the tries its keys get, and goes once the room has; one that never says ends in a <Warning> invite-withheld with that reason, and keys that never come in theirs} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        set r [list [::test::gcomemo::waitingInvite { set ::how clear }]]
+        set was $::tacky_groupcall::MODE_TRIES
+        set ::tacky_groupcall::MODE_TRIES 25
+        try { lappend r [::test::gcomemo::waitingInvite {}] } finally { set ::tacky_groupcall::MODE_TRIES $was }
+        lappend r [lindex [::test::gcomemo::waitingInvite { set ::mode default }] 2 end]
+        # The call it is to is over before the room says anything.
+        set rooms [c.groupcall info vars Rooms]
+        set ${rooms}(call@muc.capulet.lit) {video 0}
+        lappend r [::test::gcomemo::waitingInvite [list apply {{v} { unset $v; set ::how clear }} ${rooms}(call@muc.capulet.lit)]]
+    } -result {{0 1 {}} {0 0 {invite-withheld {late@muc.capulet.lit does not say whether it is encrypted}}} {no member of late@muc.capulet.lit can receive an encrypted call invite, and it is not sent in the clear (its OMEMO keys did not come)} {0 0 {}}}
+
 test groupcall-omemo-mixed-peer-gets-the-v2-devices-alone {a peer with a :2 device and a device on the 0.3 list alone: the envelope goes to the :2 device, no 0.3 element and no key for the other} \
     {*}$::test::gcomemo::env -body {
         ::test::gcomemo::up
