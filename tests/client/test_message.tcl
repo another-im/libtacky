@@ -12907,6 +12907,34 @@ test message-forward-aesgcm-into-plaintext-by-a-host-that-uploads \
         }
     } -result {{} 1 failed 0 failed 0 3 uploading -1 https://dl.example/GET/fresh.png 1 pending 1}
 
+test message-uploaded-tells-the-file-as-it-went-up \
+    {a host changed the file before its upload: uploaded -size and -hash are what the message and the row tell; without them the row's size stands and no hash is told} \
+    {*}$msg_common -body {
+        set h1 [binary encode base64 [string repeat a 32]]
+        set h2 [binary encode base64 [string repeat b 32]]
+        set ::tacky_message::HostUploadsForTest 0
+        try {
+            set at 2000000
+            lmap more [list {} [list -size 3 -hash $h2] {-size 3}] {
+                set to to[incr at]@example.com
+                $::_client omemo set_enabled -jid $to -value 0
+                msg_store [list [msg_msg timestamp $at origin_id o$at own_id o$at body "" \
+                    attachments [list [dict create url $fwd_aesgcm path "" type image name pic.png \
+                        size 4 mime image/png kind "" duration 0 sha256 $h1]]]]
+                tacky message forward -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $at] -to $to
+                update
+                tacky message uploaded -acc $acc -chat $to -id [dict get [fwd_row $to] id] \
+                    -url https://dl.example/GET/$at.png {*}$more
+                update
+                set f [xsearch [lindex [$::_client conn get_written] end] file-sharing -ns urn:xmpp:sfs:0 file -get node]
+                list [xsearch $f size -get body] [lsearch [list $h1 $h2] [xsearch $f hash -get body]] \
+                    [dict get [lindex [dict get [fwd_row $to] content attachments] 0] size]
+            }
+        } finally {
+            set ::tacky_message::HostUploadsForTest ""
+        }
+    } -result {{4 -1 4} {3 1 3} {3 -1 3}}
+
 # Forwarding some files of a row (`forward -files`, since 1.3.0-rc1,
 # anotherim-js #144 item 3): the 0-based places in Message.content.attachments
 # a host ticked, in the row's order, one forward each as an album goes.

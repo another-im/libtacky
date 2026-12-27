@@ -236,10 +236,12 @@ tacky::type tacky_message_httpupload {
 
     # uploaded -chat CHAT -id ID -url URL: a host that PUT the bytes
     # itself after <UploadNeeded> finishes the same row, exactly as the
-    # file module's upload would have.
+    # file module's upload would have. -size and -hash (its SHA-256, base64)
+    # are of the file as it went up, which a host may have changed (a photo
+    # without its metadata). Without -hash the message tells none.
     method uploaded {args} {
         set args [$message RowArgs $args]
-        array set opts {-chat "" -timestamp "" -url ""}
+        array set opts {-chat "" -timestamp "" -url "" -size "" -hash ""}
         array set opts $args
         set chatJid $opts(-chat)
         # A secret chat's uploads are its module's own: a plaintext share
@@ -252,6 +254,8 @@ tacky::type tacky_message_httpupload {
             error "uploaded: no upload in progress at $opts(-timestamp)"
         }
         set att [dict remove [lindex [dict get $row content attachments] 0] url]
+        if {[ValidSha256 $opts(-hash)]} { dict set att sha256 $opts(-hash) }
+        if {$opts(-size) ne ""} { dict set att size $opts(-size) }
         set encMode [dict getdef $row encryption ""]
         $self Arrived $chatJid [dict get $row own_id] [dict get $row timestamp] \
             $att $encMode $opts(-url)

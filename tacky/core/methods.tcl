@@ -1016,6 +1016,7 @@ namespace eval ::tacky::core::wire {
         message/threads {general bool light bool}
         message/upload_file {encrypt bool id int}
         message/upload_slot {own bool size int}
+        message/uploaded {size int}
         microblog/comments {max int}
         microblog/posts {max int}
         microblog/posts_page {max int}

@@ -1626,7 +1626,7 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
     message upload_encrypt {acc: jid, chat: jid}                -> bool
     message upload_file {acc: jid, chat: jid, id: int, path: string, encrypt?: bool, name?: string} -> UploadedFile
     message upload_slot {acc: jid, chat: jid, name: string, size: int, mime?: string, own?: bool} -> UploadSlot
-    message uploaded {acc: jid, chat: jid, url: string, id?: string} -> string
+    message uploaded {acc: jid, chat: jid, url: string, hash?: string, id?: string, size?: int} -> string
 
     GotoResult = {anchor: timestamp_us, bounded_after: bool, bounded_before: bool,
                   messages: [Message], ...}
