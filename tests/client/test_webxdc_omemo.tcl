@@ -218,18 +218,22 @@ test webxdc-omemo-off-goes-in-the-clear \
     } -result {chat {thread x origin-id store}}
 
 test webxdc-omemo-a-sealed-update-is-read-after-decryption \
-    {romeo's update inside a :2 envelope is filed under his bare JID and told as <Update>, and makes no chat row} \
+    {romeo's update inside a :2 envelope is filed under his bare JID and told as <Update>, its info a row of the chat, and its notify and href, sealed with it, told and kept} \
     {*}$::test::wxo::env -body {
         ::test::wxo::up
         ::test::wxo::romeoSends u1 chat [list [j thread -ns jabber:client -body $::test::wxo::APP] \
-            [j x -ns $::test::wxo::NS_WX { j json -ns urn:xmpp:json:0 -body {{"move":"e5"}} }] \
+            [j x -ns $::test::wxo::NS_WX {
+                j json -ns urn:xmpp:json:0 -body {{"move":"e5"}}
+                j notify -ns $::test::wxo::NS_WX -body {{"*":"your move"}}
+                j href -ns https://ns.another.im/webxdc/0 -body #e5
+            }] \
             [j body -ns jabber:client -body "Romeo moved."]] \
             [list [j origin-id -ns urn:xmpp:sid:0 -id u1] [j store -ns urn:xmpp:hints]]
         list [lmap u [c webxdc updates -jid $::test::wxo::ROMEO -app_id $::test::wxo::APP] {
-                list [dict get $u sender] [dict get $u is_own] [dict get $u info] [dict get $u payload]
+                list [dict get $u sender] [dict get $u is_own] [dict get $u info] [dict get $u payload] [dict get $u href]
             }] [::test::wxo::events <Update>] [llength [::test::wxo::rows]]
-    } -result [list [list [list romeo@montague.lit 0 {Romeo moved.} {{"move":"e5"}}]] \
-        [list [list -jid romeo@montague.lit -app_id 018fe972-ea89-7f4b-90f8-729b85b7f32d -serial 1]] 0]
+    } -result [list [list [list romeo@montague.lit 0 {Romeo moved.} {{"move":"e5"}} #e5]] \
+        [list [list -jid romeo@montague.lit -app_id 018fe972-ea89-7f4b-90f8-729b85b7f32d -serial 1]] 1]
 
 test webxdc-omemo-sealed-realtime-data-is-told \
     {romeo's realtime data inside a :2 envelope, a no-store headline, is told as <Realtime> with its bytes and stored nowhere} \

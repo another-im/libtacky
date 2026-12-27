@@ -67,6 +67,10 @@ namespace eval ::test::webxdc_int {
             [tacky client $acc] omemo set_enabled -jid $peer -value $omemo
         }
         set ::test::webxdc_int::Realtime {}
+        set ::test::webxdc_int::Notes {}
+        tacky listen -tag wxint notify <Notify> -acc $::test::webxdc_int::B {apply {{ev} {
+            lappend ::test::webxdc_int::Notes [list [dict getdef $ev -app_id ""] [dict get $ev -body] [dict get $ev -mention]]
+        }}}
         tacky listen -tag wxint webxdc <Realtime> {apply {{ev} {
             lappend ::test::webxdc_int::Realtime [list [dict get $ev -acc] [dict get $ev -data]]
         }}}
@@ -84,6 +88,18 @@ namespace eval ::test::webxdc_int {
         lmap u [tacky webxdc updates -acc $B -jid $A -app_id $app] {
             list [dict get $u sender] [dict get $u info] [dict get $u payload]
         }
+    }
+
+    # What an update of $app left B beside itself: the webxdc_info rows of
+    # its chat with A {body href}, and the notices told {body mention}.
+    proc saidAtB {app} {
+        variable A
+        variable B
+        variable Notes
+        list [lmap m [dict get [[tacky client $B] message messagestore get latest $A] messages] {
+            if {[dict getdef $m content type ""] ne "webxdc_info" || [dict get $m content app_id] ne $app} continue
+            list [dict get $m content body] [dict get $m content href]
+        }] [lmap n $Notes { if {[lindex $n 0] ne $app} continue; lrange $n 1 2 }]
     }
 
     # The messages A's session writes to B (session send, traced).
@@ -139,8 +155,10 @@ namespace eval ::test::webxdc_int {
             set Wire {}
             trace add execution ::tacky::xmpp::session::send enter ::test::webxdc_int::onSend
             try {
-                tacky webxdc send_update -acc $A -jid $B -app_id $app -payload {{"n":2}} -info "A moved again."
+                tacky webxdc send_update -acc $A -jid $B -app_id $app -payload {{"n":2}} -info "A moved again." \
+                    -href "#move-2" -notify "{\"xmpp:$B\":\"Your move\"}"
                 waitUntil {[llength [updatesAtB $app]] == 1} [expr {2 * $TIMEOUT}]
+                waitUntil {[llength [lindex [saidAtB $app] 1]] == 1} $TIMEOUT
                 tacky webxdc send_realtime -acc $A -jid $B -app_id $app -data "sealed"
                 waitUntil {[llength $::test::webxdc_int::Realtime] >= 1}
             } finally {
@@ -156,8 +174,8 @@ namespace eval ::test::webxdc_int {
                         + [llength [xsearch $m thread]] + [llength [xsearch $m body]]}
                 }]] \
                 [lsort [lmap m $sealed { xsearch $m -get @type }]] \
-                [updatesAtB $app] [lindex $::test::webxdc_int::Realtime 0]
-        } -result {2 0 {chat chat} {{wxa@example.local {A moved again.} {{"n":2}}}} {wxb@example.local sealed}}
+                [updatesAtB $app] [saidAtB $app] [lindex $::test::webxdc_int::Realtime 0]
+        } -result {2 0 {chat chat} {{wxa@example.local {A moved again.} {{"n":2}}}} {{{{A moved again.} #move-2}} {{{Your move} 1}}} {wxb@example.local sealed}}
 
     test webxdc-int-an-app-is-downloaded-described-and-run-in-the-clear \
         {A sends a .xdc built here; B gets its row, downloads it, describe gives the manifest's name and the files, file gives index.html from memory; an update goes A to B and B's answer back, and realtime data goes as Cheogram's <x><data/></x> chat message and is told} \
@@ -196,8 +214,10 @@ namespace eval ::test::webxdc_int {
             wait_var $var $TIMEOUT
             set d [tacky webxdc describe -acc $B -jid $A -app_id $app]
             set index [tacky webxdc file -acc $B -jid $A -app_id $app -name index.html]
-            tacky webxdc send_update -acc $A -jid $B -app_id $app -payload {{"n":1}} -info "A counted."
+            tacky webxdc send_update -acc $A -jid $B -app_id $app -payload {{"n":1}} -info "A counted." \
+                -href index.html -notify {{"*":"Counted"}}
             waitUntil {[llength [updatesAtB $app]] == 1} $TIMEOUT
+            waitUntil {[llength [lindex [saidAtB $app] 1]] == 1} $TIMEOUT
             tacky webxdc send_update -acc $B -jid $A -app_id $app -payload {{"n":2}}
             waitUntil {[llength [tacky webxdc updates -acc $A -jid $B -app_id $app]] == 2} $TIMEOUT
             set Wire {}
@@ -211,12 +231,12 @@ namespace eval ::test::webxdc_int {
             set rt [lindex $Wire end]
             list [expr {[dict get $m thread] eq $app}] $before [set $var] [dict get $d name] \
                 [lmap f [dict get $d files] { dict get $f name }] [dict get $d self_addr] \
-                $index [updatesAtB $app] \
+                $index [updatesAtB $app] [saidAtB $app] \
                 [lmap u [tacky webxdc updates -acc $A -jid $B -app_id $app] { dict get $u is_own }] \
                 [xsearch $rt -get @type] [xsearch $rt x -ns $NS_WX data -ns $NS_WX -get body] \
                 [lindex $::test::webxdc_int::Realtime 0]
         } -result [list 1 NOT_DOWNLOADED ok Counter {index.html manifest.toml} xmpp:wxb@example.local \
-            <html>int</html> {{wxa@example.local {A counted.} {{"n":1}}} {wxb@example.local {} {{"n":2}}}} {1 0} chat dGljaw== {wxb@example.local tick}]
+            <html>int</html> {{wxa@example.local {A counted.} {{"n":1}}} {wxb@example.local {} {{"n":2}}}} {{{{A counted.} index.html}} {{Counted 0}}} {1 0} chat dGljaw== {wxb@example.local tick}]
 
     # A .xdc as the web toolchains pack one (ArcaneCircle's chess): its
     # entries deflated, directories listed as entries of their own, files

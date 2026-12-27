@@ -75,7 +75,7 @@ proc wx_example_realtime {} {
 }
 
 test webxdc-the-xeps-updates-are-filed-in-serial-order-and-told \
-    {the info, document-and-summary and payload examples from a contact are three updates of the thread's instance, serials 1 to 3, each an <Update>, none of them a chat row} \
+    {the info, document-and-summary and payload examples from a contact are three updates of the thread's instance, serials 1 to 3, each an <Update>; the info alone is a row of the chat} \
     {*}$wx_common -body {
         wx_from_juliet u1 chat [wx_example_info]
         wx_from_juliet u2 chat [wx_example_doc]
@@ -86,7 +86,7 @@ test webxdc-the-xeps-updates-are-filed-in-serial-order-and-told \
         {1 juliet@capulet.lit 0 {Juliet has added an event.} {} {} {}} \
         {2 juliet@capulet.lit 0 {} {Our Calendar} {12 events} {}} \
         {3 juliet@capulet.lit 0 {} {} {} {{}}}] \
-        {{Our Calendar} {12 events} 3} 0 \
+        {{Our Calendar} {12 events} 3} 1 \
         [list [list update juliet@capulet.lit $APP 1] [list update juliet@capulet.lit $APP 2] \
             [list update juliet@capulet.lit $APP 3]]]
 
@@ -330,7 +330,7 @@ test webxdc-send-app-refuses-a-missing-file \
     } -result [list 1 {webxdc send_app: no such file: /nonexistent/x.xdc} 1 "webxdc send_app: not a .xdc file: wx-[pid]-notes.zip" 0 0]
 
 # Join room@muc.example.com as "me", the room vouching for occupant ids.
-proc wx_join_room {} {
+proc wx_join_room {{features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0}}} {
     $::_client muc join -jid room@muc.example.com -nick me
     set q ""
     foreach st [$::_client conn get_written] {
@@ -341,12 +341,12 @@ proc wx_join_room {} {
     $::_client conn feed [j iq -type result -from room@muc.example.com -id [xsearch $q -get @id] {
         j query -ns http://jabber.org/protocol/disco#info {
             j identity -category conference -type text -name Room
-            foreach f {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0} { j feature -var $f }
+            foreach f $features { j feature -var $f }
         }
     }]
     foreach {nick occ self} {bob occ-bob 0 me occ-me 1} {
         $::_client conn feed [j presence -from room@muc.example.com/$nick {
-            j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+            if {"urn:xmpp:occupant-id:0" in $features} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
             j x -ns http://jabber.org/protocol/muc#user {
                 j item -role participant -affiliation member
                 if {$self} { j status -code 110 }
@@ -1000,3 +1000,158 @@ test webxdc-the-wire-answers-describe-typed \
             [expr {[string first {"files":[{"name":"index.html","size":18}} $j] >= 0}] \
             [string match {*"max_serial":0*} $j] [string match "*\"size\":[string length $wx_chess]*" $j]
     } -result {1 1 1 1}
+
+# -- info, href and notify (since 1.5) ---------------------------------------
+
+proc wx_infos {chat} {
+    lmap m [wx_rows $chat] {
+        if {[dict getdef $m content type ""] ne "webxdc_info"} continue
+        list [dict get $m content app_id] [dict get $m content body] [dict get $m content href] [dict get $m from_jid]
+    }
+}
+proc wx_notes {} {
+    set ::wx_notes {}
+    tacky listen -tag wx3 notify <Notify> {apply {{ev} { lappend ::wx_notes $ev }}}
+    tacky setting set -key notify_delay_ms -value 0
+}
+proc wx_said {} {
+    lmap ev $::wx_notes {
+        list [dict get $ev -jid] [dict get $ev -nick] [dict get $ev -body] [dict get $ev -mention] [dict getdef $ev -app_id none] [dict get $ev -id]
+    }
+}
+# An update's children: the <x/> with a payload, a notify and an href, and an info.
+proc wx_full {notify {href ""} {info ""}} {
+    set x [j x -ns $::NS_WX {
+        j json -ns urn:xmpp:json:0 -body "{}"
+        if {$notify ne ""} { j notify -ns $::NS_WX -body $notify }
+        if {$href ne ""} { j href -ns https://ns.another.im/webxdc/0 -body $href }
+    }]
+    list $x {*}[if {$info ne ""} {list [j body -body $info]}]
+}
+
+test webxdc-an-updates-info-is-a-row-of-the-history \
+    {an update's info is one webxdc_info row with the app and the href, nobody's, not unread, not the chat's preview; a repeat adds none, an update with no info none; and the row's update has the href} \
+    {*}$wx_common -body {
+        wx_notes
+        $::_client conn feed [j message -type chat -id m1 -from juliet@capulet.lit/phone { j body -body "a word" }]
+        update
+        set unread [$::_client message messagestore unreadCount juliet@capulet.lit]
+        wx_from_juliet u1 chat [wx_full "" index.html#e7 "Juliet added\n an event."]
+        wx_from_juliet u1 chat [wx_full "" index.html#e7 "Juliet added\n an event."]
+        wx_from_juliet u2 chat [wx_full ""]
+        set e [lindex [tacky chatlist get -acc $::acc] 0]
+        list [wx_infos juliet@capulet.lit] [llength [wx_rows juliet@capulet.lit]] \
+            [expr {[$::_client message messagestore unreadCount juliet@capulet.lit] == $unread}] \
+            [string match "*a word*" $e] [string match "*an event*" $e] [llength $::wx_notes] \
+            [lmap u [tacky webxdc updates -acc $::acc -jid juliet@capulet.lit -app_id $::APP] { dict get $u href }]
+    } -result [list [list [list $APP {Juliet added an event.} index.html#e7 {}]] 2 1 1 0 1 {index.html#e7 {}}]
+
+test webxdc-our-own-info-is-a-row-too \
+    {send_update writes the href and the notify inside <x/>, files our info as a row once, its carbon adding none, and alerts nobody here} \
+    {*}$wx_common -body {
+        wx_notes
+        set id [tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -payload {{}} \
+            -info "Romeo added one." -href "#e8" -notify {{"*":"look"}}]
+        set m [lindex [wx_written] end]
+        dict set m ns jabber:client
+        set m [::tacky::core::xml::parse [::tacky::core::xml::write $m]]
+        $::_client conn feed [j message -from user@test.example.com -to user@test.example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id $id -from user@test.example.com/other -to juliet@capulet.lit {
+                        foreach k [dict get $m children] { j #as-is $k }
+                    }
+                }
+            }
+        }]
+        update
+        list [xsearch $m x -ns $NS_WX href -ns https://ns.another.im/webxdc/0 -get body] \
+            [xsearch $m x -ns $NS_WX notify -ns $NS_WX -get body] [wx_infos juliet@capulet.lit] $::wx_notes
+    } -result [list #e8 {{"*":"look"}} [list [list $APP {Romeo added one.} #e8 {}]] {}]
+
+test webxdc-send-update-refuses-a-bad-href-and-notify \
+    {an href that leads out of the app and a notify that is no object are errors, and nothing is written or filed} \
+    {*}$wx_common -body {
+        set out {}
+        foreach {k v} {-href https://example.org/ -href ../x -href /etc -notify hello -notify {["a"]} -notify {{"a":}}} {
+            lappend out [catch {tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP $k $v}]
+        }
+        list $out [llength [wx_written]] [wx_updates juliet@capulet.lit]
+    } -result {{1 1 1 1 1 1} 0 {}}
+
+test webxdc-a-notify-alerts-by-who-it-names \
+    {an update's notify is a <Notify> with app_id: our own text as a mention, before everybody's; everybody's without one; our bare JID as Monocles takes it; nothing for one that names others, for no object, or for an old copy} \
+    {*}$wx_common -body {
+        wx_notes
+        wx_from_juliet n1 chat [wx_full {{"*":"all","xmpp:user@test.example.com":"you"}}]
+        wx_from_juliet n2 chat [wx_full {{"*":"all of you"}}]
+        wx_from_juliet n3 chat [wx_full {{"user@test.example.com":"bare"}}]
+        wx_from_juliet n4 chat [wx_full {{"xmpp:nurse@capulet.lit":"not you"}}]
+        wx_from_juliet n5 chat [wx_full {["*"]}]
+        wx_from_juliet n6 chat [wx_full {{"*":"late"}}] [list [j delay -ns urn:xmpp:delay -stamp 2026-01-01T00:00:00Z]]
+        wx_from_juliet n1 chat [wx_full {{"*":"again"}}]
+        list [lmap s [wx_said] { lreplace $s 1 1 }] [llength [wx_rows juliet@capulet.lit]] \
+            [$::_client message messagestore unreadCount juliet@capulet.lit]
+    } -result [list [list [list juliet@capulet.lit you 1 $APP n1] [list juliet@capulet.lit {all of you} 0 $APP n2] \
+        [list juliet@capulet.lit bare 1 $APP n3]] 0 0]
+
+test webxdc-a-notify-goes-by-the-chats-mute \
+    {in a muted chat, and in one looked at, an update's notify alerts nobody; in between it does} \
+    {*}$wx_common -body {
+        wx_notes
+        tacky notify set -acc $acc -chat juliet@capulet.lit -muted 1
+        wx_from_juliet n1 chat [wx_full {{"*":"all"}}]
+        tacky notify set -acc $acc -chat juliet@capulet.lit -muted 0
+        set muted [llength $::wx_notes]
+        wx_from_juliet n2 chat [wx_full {{"*":"all"}}]
+        set open [llength $::wx_notes]
+        tacky chats show -acc $acc -jid juliet@capulet.lit
+        wx_from_juliet n3 chat [wx_full {{"*":"all"}}]
+        list $muted $open [llength $::wx_notes]
+    } -result {0 1 1}
+
+test webxdc-in-a-room-a-notify-names-us-by-occupant-id \
+    {in a room, muted but for mentions by default, the notify of an occupant's update alerts when it names our occupant id, with his nick, and not when it says something to everybody} \
+    {*}$wx_common -body {
+        wx_notes
+        wx_join_room
+        foreach {id notify} {g1 {{"*":"all"}} g2 {{"occ-me":"your move","*":"all"}}} {
+            $::_client conn feed [j message -type groupchat -id $id -from room@muc.example.com/bob {
+                j thread -body $::APP
+                j x -ns $::NS_WX { j notify -ns $::NS_WX -body $notify }
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+                j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by room@muc.example.com
+            }]
+            update
+        }
+        lmap s [wx_said] { lrange $s 0 4 }
+    } -result [list [list room@muc.example.com?join bob {your move} 1 $APP]]
+
+test webxdc-self-in-a-room-without-occupant-ids \
+    {where a room gives no occupant ids our address is our JID's if the room shows everybody's, and its nick's if it does not} \
+    {*}$wx_common -body {
+        set out {}
+        foreach f {muc_nonanonymous muc_semianonymous} {
+            wx_join_room [list http://jabber.org/protocol/muc urn:xmpp:sid:0 $f]
+            lappend out [lindex [$::_client webxdc Self room@muc.example.com?join] 0]
+            $::_client muc leave -jid room@muc.example.com
+            $::_client conn feed [j presence -type unavailable -from room@muc.example.com/me {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role none -affiliation member
+                    j status -code 110
+                }
+            }]
+        }
+        set out
+    } -result {xmpp:user@test.example.com xmpp:room@muc.example.com/me}
+
+test webxdc-href-and-address-forms {clean_href keeps what stays in the app; jid_addr writes Android's Uri.encode with @/+ left alone; notify_text one line, bounded} -body {
+    list [lmap h {index.html#about #a page.html?x=1:2 sub/p.html a%2fb
+            /x //h/x http://x javascript:1 ../x a/../b %2e%2E/x a%2f..%2fb a\\b "a b" ""} { webxdc::clean_href $h }] \
+        [webxdc::clean_href [string repeat a 2049]] \
+        [webxdc::jid_addr user+a@example.org] [webxdc::jid_addr "d\u00fcrer@b\u00fccher.example"] [webxdc::jid_addr "room@muc.example/A B#1"] \
+        [webxdc::notify_text "{\"a\":\"x\\ny\u202ez\"}" {b a}] \
+        [string length [lindex [webxdc::notify_text "{\"*\":\"[string repeat w 5000]\"}" {}] 0]] \
+        [webxdc::notify_text {{"*":""}} {}] [webxdc::notify_text {"x"} {x}]
+} -result [list {index.html#about #a page.html?x=1:2 sub/p.html a%2fb {} {} {} {} {} {} {} {} {} {} {}} {} \
+    xmpp:user+a@example.org xmpp:d%C3%BCrer@b%C3%BCcher.example xmpp:room@muc.example/A%20B%231 {{x yz} 1} 1024 {} {}]

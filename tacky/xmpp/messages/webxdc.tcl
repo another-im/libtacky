@@ -19,7 +19,21 @@ if 0 {
     (`serial`), deduplicated on its origin-id (else the stanza-id) and its
     sender, webxdc_instance keeping the launcher's document, summary and
     max_serial, and told as webxdc <Update>. The info is the update's
-    (WebxdcUpdate.info), for the host to show as the app's notice.
+    (WebxdcUpdate.info).
+
+    Of an update filed anew (since 1.5, StoreUpdate's one answer of
+    whether it was here already, so a carbon, a reflection or the
+    archive's copy adds nothing):
+      - its info is a notice in the chat's history, content type
+        `webxdc_info` {app_id body href}: nobody's (from_jid ''), never
+        unread, notified or the chat's preview (InfoRow).
+      - its <notify/> (Monocles' form: a JSON object of address -> text,
+        `*` for everybody, in the <x/>) alerts through the notify module,
+        notify <Notify> with app_id, when it came live, is not ours and
+        names us (our self_addr; in a 1:1 our bare JID too) or everybody.
+        No row and no unread count of its own (Alert).
+      - href, a place in the app its info opens (docs/protocol/webxdc-0.md:
+        <href xmlns='https://ns.another.im/webxdc/0'/> in the <x/>).
 
     Realtime data (XEP-0491 §8) is a message of the thread with
     <no-store/> and the data in base64. Since 1.4.0 it goes in the form
@@ -41,9 +55,12 @@ if 0 {
     manifest.toml only `name` and `source_code_url` are read (manifest, no
     TOML parser); the icon is icon.png, icon.jpg or icon.webp at the root,
     at most MAX_ICON bytes. selfAddr and selfName are Cheogram's: in a room
-    and its private chats our occupant id, else xmpp:room/nick, and our nick
-    there; elsewhere xmpp:
-    and our bare JID, and our nick, else our JID's local part. The
+    and its private chats our occupant id, else our bare JID's where the
+    room shows everybody's (since 1.5), else xmpp:room/nick, and our nick
+    there; elsewhere our bare JID's, and our nick, else our JID's local
+    part. An address made of a JID is `xmpp:` and the JID percent-encoded
+    as Android's Uri.encode with `@/+` left alone (since 1.5), which is
+    what Cheogram and Monocles write: one user, one address. The
     directory read is kept per instance (Archives: CACHE_MAX of them, the
     host's bytes CACHE_BYTES at most, least recently used first), never
     the inflated files; `file` answers one entry from it, reading only that
@@ -131,6 +148,7 @@ if 0 {
             -> the app_id (the widget message's thread)
         tacky webxdc send_update -acc $acc -jid $chat -app_id $id -payload $json
                                  ?-info $t? ?-document $t? ?-summary $t?
+                                 ?-href $relative? ?-notify $json?
             -> the update message's id (its serial in <Update>)
         tacky webxdc updates     -acc $acc -jid $chat -app_id $id ?-since $serial?
             -> the updates after serial `since` (all of them without it)
@@ -164,7 +182,15 @@ if 0 {
                                               message: <thread/>, <x/> and the
                                               info as <body/>
         webxdc::parse_update msgNode       -> {thread info document summary
-                                              payload has_payload} or "" (no <x/>)
+                                              payload has_payload href notify}
+                                              or "" (no <x/>)
+        webxdc::clean_href href            -> the href, "" for one that is no
+                                              place inside an app
+        webxdc::notify_text json addrs     -> {text mention}: what an update's
+                                              notify says to who goes by
+                                              $addrs, mention 1 when it names
+                                              one of them; {} for nothing
+        webxdc::jid_addr jid               -> xmpp:<the JID, percent-encoded>
         webxdc::realtime_children thread data
                                            -> <thread/>, <no-store/>,
                                               <x><data/></x>
@@ -175,7 +201,8 @@ if 0 {
         webxdc::clean_name name            -> the name without control or
                                               direction characters, bounded
 
-    An update dict: thread, info (the body), document, summary and payload
+    An update dict: thread, info (the body), document, summary, href,
+    notify (its JSON text as it came, "" when over MAX_NOTIFY) and payload
     (the JSON text inside XEP-0335's <json/>, "" when none; has_payload says
     whether there was one).
 }
@@ -192,12 +219,19 @@ namespace eval webxdc {
     variable NS_FILE urn:xmpp:file:metadata:0
     variable NS_OOB jabber:x:oob
     variable NS_HINTS urn:xmpp:hints
+    # What the XEP has no element for (docs/protocol/webxdc-0.md).
+    variable NS_OWN https://ns.another.im/webxdc/0
     variable MIME application/webxdc+zip
     # An update's payload past this many bytes is dropped (webxdc's own
     # sendUpdateMaxSize is of this order), and so is every update of an
     # instance past MAX_UPDATES.
     variable MAX_PAYLOAD 131072
     variable MAX_UPDATES 20000
+    # An update's href, its notify (all of its JSON) and the words of one
+    # alert or info row, in characters.
+    variable MAX_HREF 2048
+    variable MAX_NOTIFY 16384
+    variable MAX_WORDS 1024
     # describe: an app's name at most MAX_NAME characters, its source url
     # MAX_URL; its icon (icon.png, icon.jpg or icon.webp at the root) at
     # most MAX_ICON bytes, its manifest.toml MAX_MANIFEST, else none is read.
@@ -277,8 +311,9 @@ proc webxdc::app_of {atts} {
 proc webxdc::update_children {update} {
     variable NS
     variable NS_JSON
+    variable NS_OWN
     set u [dict merge {thread "" info "" document "" summary "" payload ""
-        has_payload 0} $update]
+        has_payload 0 href "" notify ""} $update]
     if {[dict get $u payload] ne ""} { dict set u has_payload 1 }
     set out [list [j thread -body [dict get $u thread]]]
     lappend out [j x -ns $NS {
@@ -287,6 +322,8 @@ proc webxdc::update_children {update} {
         if {[dict get $u has_payload]} {
             j json -ns $NS_JSON -body [dict get $u payload]
         }
+        if {[dict get $u notify] ne ""} { j notify -body [dict get $u notify] }
+        if {[dict get $u href] ne ""} { j href -ns $NS_OWN -body [dict get $u href] }
     }]
     if {[dict get $u info] ne ""} { lappend out [j body -body [dict get $u info]] }
     return $out
@@ -295,15 +332,65 @@ proc webxdc::update_children {update} {
 proc webxdc::parse_update {msgNode} {
     variable NS
     variable NS_JSON
+    variable NS_OWN
+    variable MAX_NOTIFY
     set x [lindex [xsearch $msgNode x -ns $NS] 0]
     if {$x eq ""} { return "" }
+    set notify [xsearch $x notify -ns $NS -get body]
+    if {[string length $notify] > $MAX_NOTIFY} { set notify "" }
     set json [lindex [xsearch $x json -ns $NS_JSON] 0]
     dict create thread [string trim [xsearch $msgNode thread -get body]] \
         info [xsearch $msgNode body -get body] \
         document [xsearch $x document -ns $NS -get body] \
         summary [xsearch $x summary -ns $NS -get body] \
         payload [if {$json ne ""} {dict get $json body}] \
-        has_payload [expr {$json ne ""}]
+        has_payload [expr {$json ne ""}] \
+        href [webxdc::clean_href [xsearch $x href -ns $NS_OWN -get body]] \
+        notify $notify
+}
+
+# An href as an app gives it: relative to its index.html (`index.html#about`,
+# `#about`, `page.html?x=1`), so that it never leads out of the app: no
+# scheme, no host, no absolute path, no `..`, no control character or
+# backslash (a browser reads one as a slash). "" for any other.
+proc webxdc::clean_href {href} {
+    variable MAX_HREF
+    set href [string trim $href]
+    if {$href eq "" || [string length $href] > $MAX_HREF
+            || [regexp {[\x00-\x20\x7f\\]} $href]} { return "" }
+    set path [lindex [split $href ?#] 0]
+    if {[string index $path 0] eq "/" || [string first : $path] >= 0} { return "" }
+    # A segment of dots alone, percent-encoded ones too.
+    if {".." in [split [string map -nocase {%2e . %2f / %5c /} $path] /]} { return "" }
+    return $href
+}
+
+# What an update's notify ($json, an object of address -> text) says to who
+# goes by the addresses $addrs, the first one named; else its `*`, which is
+# everybody's. The text on one line, without control or direction characters.
+proc webxdc::notify_text {json addrs} {
+    variable MAX_NOTIFY
+    if {$json eq "" || [string length $json] > $MAX_NOTIFY} { return {} }
+    if {[catch {::tacky::core::json::parse -null "" $json} d] || [catch {dict size $d}]} { return {} }
+    foreach a [list {*}$addrs *] {
+        if {$a eq "" || ![dict exists $d $a]} continue
+        set text [webxdc::one_line [dict get $d $a]]
+        if {$text ne ""} { return [list $text [expr {$a ne "*"}]] }
+    }
+    return {}
+}
+
+# A JID as an app's address: `xmpp:` and Android's Uri.encode(jid, "@/+"),
+# the UTF-8 bytes of all but letters, digits and _-!.~'()*@/+ in %XX.
+proc webxdc::jid_addr {jid} {
+    set out xmpp:
+    foreach c [split $jid ""] {
+        if {[regexp {^[A-Za-z0-9_!.~'()*@/+-]$} $c]} { append out $c; continue }
+        foreach b [split [encoding convertto utf-8 $c] ""] {
+            append out % [format %02X [scan $b %c]]
+        }
+    }
+    return $out
 }
 
 proc webxdc::realtime_children {thread data} {
@@ -387,10 +474,18 @@ proc webxdc::TomlUnescape {v} {
 # space run together, at most MAX_NAME characters; "" when nothing is left.
 proc webxdc::clean_name {name} {
     variable MAX_NAME
+    webxdc::one_line $name $MAX_NAME
+}
+
+# TEXT an app's update shows outside the app: likewise, MAX_WORDS by default.
+proc webxdc::one_line {name {max ""}} {
+    variable MAX_WORDS
+    if {$max eq ""} { set max $MAX_WORDS }
+    set name [string map {\n { } \r { } \t { }} $name]
     set name [regsub -all {[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]} $name ""]
     set name [string trim [regsub -all {\s+} $name " "]]
-    if {[string length $name] > $MAX_NAME} {
-        set name [string trimright [string range $name 0 [expr {$MAX_NAME - 1}]]]
+    if {[string length $name] > $max} {
+        set name [string trimright [string range $name 0 [expr {$max - 1}]]]
     }
     return $name
 }
@@ -585,7 +680,7 @@ tacky::type tacky_webxdc {
     }
 
     tackymethod send_update {args} {
-        set opts [dict merge {-info "" -document "" -summary "" -payload ""} $args]
+        set opts [dict merge {-info "" -document "" -summary "" -payload "" -href "" -notify ""} $args]
         set chat [$self Chat [dict get $opts -jid]]
         set appId [string trim [dict get $opts -app_id]]
         if {$appId eq ""} { error "webxdc send_update: -app_id is required" }
@@ -594,9 +689,22 @@ tacky::type tacky_webxdc {
         if {[string length [encoding convertto utf-8 $payload]] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_update: the payload is over $::webxdc::MAX_PAYLOAD bytes"
         }
+        # The app's own words: told where they are wrong, not sent and lost.
+        set href [webxdc::clean_href [dict get $opts -href]]
+        if {$href eq "" && [string trim [dict get $opts -href]] ne ""} {
+            error "webxdc send_update: the href is no place inside the app"
+        }
+        set notify [dict get $opts -notify]
+        if {[string length $notify] > $::webxdc::MAX_NOTIFY} {
+            error "webxdc send_update: the notify is over $::webxdc::MAX_NOTIFY characters"
+        }
+        if {$notify ne "" && ([string index [string trimleft $notify] 0] ne "\{"
+                || [catch {::tacky::core::json::parse $notify} d] || [catch {dict size $d}])} {
+            error "webxdc send_update: the notify is no JSON object of address and text"
+        }
         set update [dict create thread $appId info [dict get $opts -info] \
             document [dict get $opts -document] summary [dict get $opts -summary] \
-            payload $payload has_payload [expr {$payload ne ""}]]
+            payload $payload has_payload [expr {$payload ne ""}] href $href notify $notify]
         lassign [$self Address $chat chat] to type
         set id [NewId]
         $self Deliver $chat $how $to $type $id [webxdc::update_children $update] \
@@ -614,12 +722,12 @@ tacky::type tacky_webxdc {
         if {![::tacky::xmpp::isint $since]} { set since 0 }
         set acc [$client account_id]
         set out {}
-        [$self Db] eval {SELECT serial, timestamp, sender, is_own, payload, info, document, summary
+        [$self Db] eval {SELECT serial, timestamp, sender, is_own, payload, info, document, summary, href
                 FROM webxdc_update WHERE account_id = $acc AND chat_jid = $chat
                 AND instance = $appId AND serial > $since ORDER BY serial} r {
             lappend out [dict create app_id $appId serial $r(serial) timestamp $r(timestamp) \
                 sender $r(sender) is_own $r(is_own) payload $r(payload) info $r(info) \
-                document $r(document) summary $r(summary)]
+                document $r(document) summary $r(summary) href $r(href)]
         }
         return $out
     }
@@ -1050,10 +1158,13 @@ tacky::type tacky_webxdc {
     }
 
     # Ours in the chat as an app sees it (Cheogram's values): in a room and
-    # in its private chats (room/nick) our occupant id, else xmpp:room/nick,
-    # and our nick there, never our JID or a part of it, which the app could
-    # send on to who does not know it (issue #140); elsewhere xmpp:<our bare
-    # JID> and our nick (PEP, else vCard), else our JID's local part.
+    # in its private chats (room/nick) our occupant id, else our bare JID
+    # where the room shows everybody's to everybody, else room/nick, and our
+    # nick there; never our JID or a part of it in a room that hides it,
+    # which the app could send on to who does not know it (issue #140);
+    # elsewhere our bare JID and our nick (PEP, else vCard), else our JID's
+    # local part. A JID as jid_addr writes it. In a room with neither
+    # occupant ids nor JIDs shown the address changes with our nick.
     method Self {chat} {
         set bare [jid bare [$client cget -jid]]
         # A secret chat's JID may have a resource too, the contact's device.
@@ -1061,12 +1172,17 @@ tacky::type tacky_webxdc {
             set me [$client message OwnAddressIn $chat]
             set occ ""
             catch {set occ [$client message MyOccupantIdFor [jid bare $me]]}
-            return [list [if {$occ ne ""} {string cat $occ} else {string cat "xmpp:$me"}] [jid resource $me]]
+            if {$occ eq ""} {
+                set shown 0
+                catch {set shown [$client muc ShowsRealJids [jid bare $me]]}
+                set occ [webxdc::jid_addr [if {$shown} {string cat $bare} else {string cat $me}]]
+            }
+            return [list $occ [jid resource $me]]
         }
         set name ""
         catch {set name [$client roster OwnNick]}
         if {$name eq ""} { set name [jid username $bare] }
-        list xmpp:$bare $name
+        list [webxdc::jid_addr $bare] $name
     }
 
     proc Files {dir} {
@@ -1241,7 +1357,10 @@ tacky::type tacky_webxdc {
         if {$thread eq ""} { return 1 }
         lassign $ids serverId ownId originId
         set key [if {$originId ne ""} {string cat $originId} else {string cat $serverId}]
-        $self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update
+        set serial [$self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update]
+        if {$serial && $live && ![dict get $sender is_own] && [dict get $update notify] ne ""} {
+            $self Alert $chatJid $thread [xsearch $msgNode -get @from] $ts $originId $serverId $update
+        }
         return 1
     }
 
@@ -1278,6 +1397,7 @@ tacky::type tacky_webxdc {
         set info [dict get $update info]
         set document [dict get $update document]
         set summary [dict get $update summary]
+        set href [dict getdef $update href ""]
         set isOwn [expr {$isOwn ? 1 : 0}]
         set serial 0
         $db transaction {
@@ -1299,15 +1419,57 @@ tacky::type tacky_webxdc {
             }
             set serial [expr {$max + 1}]
             $db eval {INSERT INTO webxdc_update (account_id, chat_jid, instance, serial,
-                    timestamp, msg_id, sender, is_own, payload, info, document, summary)
+                    timestamp, msg_id, sender, is_own, payload, info, document, summary, href)
                 VALUES ($acc, $chat, $appId, $serial, $ts, $msgId, $from, $isOwn,
-                    $payload, $info, $document, $summary)}
+                    $payload, $info, $document, $summary, $href)}
             $db eval {UPDATE webxdc_instance SET max_serial = $serial,
                     document = CASE WHEN $document != '' THEN $document ELSE document END,
                     summary = CASE WHEN $summary != '' THEN $summary ELSE summary END
                 WHERE account_id = $acc AND chat_jid = $chat AND instance = $appId}
         }
         $client emit webxdc <Update> -jid $chat -app_id $appId -serial $serial
+        $self InfoRow $chat $appId $ts [webxdc::one_line $info] $href
         return $serial
+    }
+
+    # An update's info as a notice of the chat's history (messagestore's
+    # `notice`, as message/callrows.tcl's), told as message <New>: one an
+    # update, for it is written with the update alone.
+    method InfoRow {chat appId ts text href} {
+        if {$text eq "" || ![$client has message]} return
+        set row [dict create timestamp $ts chat_jid $chat from_jid "" body "" server_status "" \
+            notice [dict create type webxdc_info app_id $appId body $text href $href]]
+        if {[catch {dict get [$client message messagestore store [list $row]] inserted} inserted]} {
+            jlog warn "webxdc: an update's info in $chat could not be filed: $inserted"
+            return
+        }
+        if {![llength $inserted]} return
+        $client emit message <New> -jid $chat \
+            -message [lindex [$client message messagestore get ids $chat $inserted] 0]
+    }
+
+    # An update's notify, live and somebody else's: the notify module's
+    # alert for us (AppNote), if it says anything to us.
+    method Alert {chat appId from ts id serverId update} {
+        if {![$client has notify]} return
+        set addrs [$self Addresses $chat]
+        lassign [webxdc::notify_text [dict get $update notify] $addrs] text mention
+        if {$text eq ""} return
+        # As a message's from_jid: the occupant in a room, else the contact.
+        if {![IsMucChatJid $chat]} { set from [jid norm [jid bare $from]] }
+        $client notify AppNote -jid $chat -app_id $appId -from $from -body $text \
+            -mention $mention -timestamp $ts -id $id -server_id $serverId
+    }
+
+    # What an app may name us by in $chat: the address Self gives it, the
+    # same not encoded (this library's before 1.5), and in a 1:1 our bare
+    # JID, as Monocles takes it.
+    method Addresses {chat} {
+        set addr [lindex [$self Self $chat] 0]
+        set bare [jid bare [$client cget -jid]]
+        if {[IsMucChatJid $chat] && [$client message PrivateChat $chat] eq ""} {
+            return [list $addr xmpp:[$client message OwnAddressIn $chat]]
+        }
+        list $addr xmpp:$bare $bare
     }
 }

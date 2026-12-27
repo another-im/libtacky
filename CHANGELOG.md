@@ -4,7 +4,13 @@
 
 Changes since 1.5-rc5.
 
+For the host application
+- webxdc: the info of an app's update is a row of the chat's history, content type `webxdc_info` (`app_id`, `body`, `href`): from nobody, never unread, notified or the chat's preview. Draw it, and open the app at `href` when it is tapped
+- webxdc: `send_update` takes `href`, the page of the app its info opens, and `notify`, whom it tells what (JSON of address and text, in the form Monocles sends); the rows of `updates` have `href`
+- webxdc: an app's update that came live and says something to us is told as notify `<Notify>` with `app_id`, by the chat's mute and mentions as a message is
+
 Fixes
+- webxdc: `self_addr` writes a JID percent-encoded, as Cheogram and Monocles do, so an app takes the same person on two clients for one; in a room with no occupant ids that shows everybody's JID it is our JID's, not our nick's
 - omemo: a device of an account whose list names more than 128 devices no longer publishes the list over and over while it is connected, nor takes other devices off it. Our own list is read up to 512 devices; a device that finds it full leaves it alone, with a warning in the log
 
 ## 1.5-rc5 — 2026-12-27

@@ -550,6 +550,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         info       TEXT    NOT NULL DEFAULT '',
         document   TEXT    NOT NULL DEFAULT '',
         summary    TEXT    NOT NULL DEFAULT '',
+        href       TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, instance, serial)
     ) STRICT;
 
@@ -2186,6 +2187,9 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             if {![HasColumn $db message_reaction seal]} {
                 $db eval {ALTER TABLE message_reaction ADD COLUMN seal TEXT NOT NULL DEFAULT ''}
+            }
+            if {![HasColumn $db webxdc_update href]} {
+                $db eval {ALTER TABLE webxdc_update ADD COLUMN href TEXT NOT NULL DEFAULT ''}
             }
             # The rows a build through 1.3.0-rc10 filed under the empty chat
             # JID (messagestore NeedChat says how), moved out once, with

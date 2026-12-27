@@ -507,6 +507,10 @@ proc NoticeBody {n} {
             if {$k == 1} { return "A scheduled message was cancelled: it would have been sent unencrypted" }
             return "$k scheduled messages were cancelled: they would have been sent unencrypted"
         }
+        webxdc_info {
+            # What an app's update says in the chat (webxdc.tcl InfoRow).
+            return [dict getdef $n body ""]
+        }
         muc_membership {
             # A members-only room's change in who belongs (muc.tcl,
             # "membership notices"), named by their name there (the

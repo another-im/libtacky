@@ -106,6 +106,8 @@
 #                       -file_kind picture|video|voice|audio|file and
 #                       -file_duration MS (since 1.5.0: the message's first
 #                       file; never of a secret chat's or a spoiler's)
+#                       -app_id A (since 1.5: no message, a WebXDC app's
+#                       notify for us, AppNote; -timestamp has no row)
 #                       -told name (since 1.5-rc3: the host showed it without
 #                       its words while the main tier was shut; -quiet is 1)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
@@ -716,7 +718,7 @@ tacky::type tacky_notify {
         # nor a network's service message (docs/protocol/service-0.md §4:
         # "never unread, never notified").
         if {[dict exists $opts(-message) content]
-                && [dict get $opts(-message) content type] in {omemo_session service muc_membership}} return
+                && [dict get $opts(-message) content type] in {omemo_session service muc_membership webxdc_info}} return
         # An OMEMO message this device cannot read, alone or a day's run of
         # them, alerts by its own rule (Unreadable); one refused because its
         # sender's key changed is a warning, and alerts as a message does.
@@ -752,6 +754,22 @@ tacky::type tacky_notify {
             silent [string is true -strict [dict getdef $msg silent 0]] \
             quiet [$self QuietFor $chatJid 0] unreadable $reason \
             id [dict getdef $msg origin_id ""] server_id [dict getdef $msg server_id ""]]
+    }
+
+    # A WebXDC app's update that came live says something to us (webxdc.tcl
+    # Alert): alerts by the chat's policy as a message from -from would, as a
+    # mention when it names us and not everybody. Nothing of it is unread,
+    # so nothing tells it later than now.
+    method AppNote {args} {
+        array set opts $args
+        set jid $opts(-jid)
+        set ts $opts(-timestamp)
+        if {$ts < [$self Floor] || $ts <= [$self Watermark $jid]} return
+        if {[$client chats looking -jid $jid] || ![$self ShouldNotify $jid $opts(-mention)]} return
+        lassign [NoticeWords [$self IsSecret $jid] 0 "" $opts(-body)] body
+        $self Schedule [dict create jid $jid ts $ts mention $opts(-mention) from $opts(-from) \
+            body $body spoiler 0 silent 0 quiet [$self QuietFor $jid $opts(-mention)] \
+            app_id $opts(-app_id) id $opts(-id) server_id $opts(-server_id)]
     }
 
     # Whether the chat has such a message unread and none was told since it
@@ -909,6 +927,7 @@ tacky::type tacky_notify {
             {*}[if {$unreadable ne ""} {list -unreadable $unreadable}] \
             {*}[if {[dict getdef $alert key_changed 0]} {list -unreadable key_changed}] \
             {*}[dict getdef $alert file {}] \
+            {*}[if {[dict exists $alert app_id]} {list -app_id [dict get $alert app_id]}] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
         # The host first: a kill in between has it told twice, never not at all.

@@ -67,6 +67,7 @@ All private PEP nodes of the account, sealed to its own devices.
 
 | Namespace | Purpose | Status | Since | Spec |
 |---|---|---|---|---|
+| `https://ns.another.im/webxdc/0` | The page of a WebXDC app (XEP-0491) that an update's info opens: `<href/>` in the update's `<x/>` | Implemented | v1.5 | [webxdc-0.md](webxdc-0.md) |
 | `https://ns.another.im/otr/0` | Disco feature: this device takes OTR v3 secret chats (XEP-0364); the fallback is OTR's v3 whitespace tag, or the query | Removed in v1.4.0 (neither advertised nor read): XEP-0378's `urn:xmpp:otr:0` says the same | v1.2.0 | [otr-0.md](otr-0.md) |
 | `https://ns.another.im/pin/0` | A message pinned for everyone in a chat: a 1:1 contact with a mutual subscription, a room's moderators, admins and owners; with a fallback body | Implemented (MOSTLY) | v1.2.3 | [pin-0.md](pin-0.md) |
 | `https://ns.another.im/hints/0` | Notification hints, one namespace (since 1.4.0) for `<silent/>` (deliver quietly), `<no-push/>` (no push for it) beside any encryption, and a server's `#sealed-signals` disco feature; replaces silent/0, push-hint/0 and push/sealed-signals/0; written as a XEP-0334 extension | Implemented | v1.4.0 | [hints-0.md](hints-0.md) |
