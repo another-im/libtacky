@@ -29,9 +29,9 @@ Of 1.5-rc5's runs (the cases by name are in [rigs.md](rigs.md), Measured):
   the test waits.
 - ejabberd: a contact's status and the media server's answer to a move between
   voice channels came later than the tests wait. Both passed three times after.
-- Openfire takes a connection that was reset for one that said goodbye, and
-  does not resume its session (`test_avatar`, `test_groupcall`). The library
-  signs in anew, and a group call is left.
+- Openfire's two (`test_avatar`, `test_groupcall`) are a session not resumed
+  after its connection was reset. The run used an older server image; with
+  anotherim-server 2026.12-5 all of 40 such losses were resumed.
 - Rooms that limit how fast a user may write need a rig of their own
   (`test_room_rate`, skipped in the table): 6 passed on ejabberd, 6 on Prosody.
 - Skipped are the cases for what a server does not have, and those that need
