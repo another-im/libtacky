@@ -210,9 +210,11 @@ foreach _ {1 2 3 4 5 6 7 8 9 10 11} { set rc [ecode {tacky::livekit cryptor decr
 check "a tampered frame is CRYPTO" {$rc eq $CRYPTO}
 set evs [tacky::livekit cryptor events $bobc]
 check "one undecryptable event" {[llength $evs] == 1 && [dict get [lindex $evs 0] type] eq "undecryptable" && [dict get [lindex $evs 0] participant] eq "alice" && [dict get [lindex $evs 0] index] == 0}
-check "the index is now STATE" {[ecode {tacky::livekit cryptor decrypt $bobc alice vp8 1 $enc}] eq $STATE}
+check "a bad frame is now STATE" {[ecode {tacky::livekit cryptor decrypt $bobc alice vp8 1 $bad}] eq $STATE}
+check "a good one opens still" {[tacky::livekit cryptor decrypt $bobc alice vp8 1 $enc] eq $vp8}
+check "which is told" {[lmap e [tacky::livekit cryptor events $bobc] { dict get $e type }] eq "decryptable"}
 tacky::livekit cryptor set_key $bobc alice 0 $key
-check "a new key clears it" {[tacky::livekit cryptor decrypt $bobc alice vp8 1 $enc] eq $vp8}
+check "a key set again opens it too" {[tacky::livekit cryptor decrypt $bobc alice vp8 1 $enc] eq $vp8}
 # A ratchet on the sender is followed by the receiver's window.
 set m [tacky::livekit cryptor ratchet $alice "" 0]
 check "a ratchet gives 32 bytes of new material" {[string length $m] == 32 && $m ne $key}

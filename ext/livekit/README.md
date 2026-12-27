@@ -88,7 +88,8 @@ keyframe, ssrc, rtp_ts, in, in_len, out, out_cap)`, which fills the frame
 struct itself and answers the frame's new length, -2 (pass) or -1 (drop).
 `sif_trailer` takes `Joined`'s `sif_trailer`. `events` has
 `{type undecryptable participant P index N}` when an index of P's failed
-more often than the tolerance. Empty frames come back empty.
+more often than the tolerance, and `{type decryptable participant P index
+N}` when a frame opened under it again with no new key. Empty frames come back empty.
 
 ### Policy
 

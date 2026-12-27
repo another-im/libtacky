@@ -1935,7 +1935,7 @@ test matrixrtc-a-member-the-sfu-named-first-is-subscribed-once-their-membership-
     } -result {{TR_l1 0} {TR_l1 1}}
 
 test matrixrtc-our-cryptors-undecryptable-report-sends-our-key-again \
-    {in transform mode the cryptor's undecryptable event for bob is his frames gone bad (decryptionFailed): our current key goes to his device over Olm again, once in RESEND_MS; his next key makes them ok} \
+    {in transform mode the cryptor's undecryptable event for bob is his frames gone bad (decryptionFailed): our current key goes to his device over Olm again, once in RESEND_MS; his next key makes them ok, and so does a frame of his that opens under the key we have} \
     {*}$::mxr::env -body {
         ::mxr::joined
         proc keys {} {
@@ -1954,7 +1954,13 @@ test matrixrtc-our-cryptors-undecryptable-report-sends-our-key-again \
                 member [::mxg::M jobj claimed_device_id [::mxg::M jstr BOBPHONEAA]]]
         ::mxg::pump
         lappend out [dict get [::tacky::media::e2ee::status [c matrixrtc E2eeId $::mxg::BOBJID]] "$::mxg::BOB:BOBPHONEAA"]
-    } -result {1 2 decryptionFailed 2 ok}
+        foreach is {undecryptable decryptable} {
+            set ::mxr::lk::CrEvents [list [dict create type $is participant "$::mxg::BOB:BOBPHONEAA" index 1]]
+            ::mxr::tick
+            lappend out [dict get [::tacky::media::e2ee::status [c matrixrtc E2eeId $::mxg::BOBJID]] "$::mxg::BOB:BOBPHONEAA"]
+        }
+        set out
+    } -result {1 2 decryptionFailed 2 ok decryptionFailed ok}
 
 test matrixrtc-a-bound-track-without-its-key-is-missing-key \
     {in transform mode a track of bob's bound while no key of his has come is missingKey once KEY_WAIT_MS ran out, and our key goes to him again} \

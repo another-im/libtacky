@@ -240,9 +240,10 @@ int tacky_livekit_session_state(tacky_livekit_session_t *session);
  * moves to each key set. A frame names its key's index in its last byte;
  * when it does not decrypt, the key is ratcheted up to the ratchet window
  * and the ratchet kept once it works. After more failures in a row than the
- * tolerance the index is invalid and its frames are E_STATE until a key is
- * set there again; next_event then has {type undecryptable participant P
- * index N}, once per crossing. */
+ * tolerance the index is invalid: its frames are tried with no ratchet and
+ * are E_STATE until one opens or a key is set there again. next_event then
+ * has {type undecryptable participant P index N}, once per crossing, and
+ * {type decryptable participant P index N} when one opened. */
 typedef struct tacky_livekit_cryptor tacky_livekit_cryptor_t;
 
 /* A cryptor: `keyring_size` slots per ring (1 to 256; Element Call 256),

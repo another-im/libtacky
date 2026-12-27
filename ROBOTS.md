@@ -2456,9 +2456,9 @@ SFU's ParticipantUpdate or the member's Matrix membership) is held,
 unsubscribed for having no membership is subscribed again when its
 membership comes (`Resubscribe`). Frame health: the host's and the page's
 cryptors report `frameCryptorState`; in transform mode the tick polls our
-cryptor's `events` (undecryptable -> decryptionFailed) and a bound track
-whose participant's key has not come in `KEY_WAIT_MS` is missingKey, a key
-coming back makes it ok; on a participant gone bad (`OnFrameState`) our
+cryptor's `events` (undecryptable -> decryptionFailed, decryptable ->
+ok) and a bound track whose participant's key has not come in
+`KEY_WAIT_MS` is missingKey, a key coming back makes it ok; on a participant gone bad (`OnFrameState`) our
 current key is sent to that member's device again, once in `RESEND_MS`
 (MatrixRTC has no key request message). Both pcs prefer VP8 and Opus
 (`CODECS`, setCodecPreference; the datachannel backend refuses, the host

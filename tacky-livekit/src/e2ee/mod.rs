@@ -7,9 +7,11 @@
 //! from it. A frame names its key's index in its last byte; when it does not
 //! decrypt under the key at that index, the material is ratcheted forward
 //! (up to the ratchet window) and kept once a ratchet decrypts it; after
-//! more failures than the tolerance in a row the index is marked invalid and
-//! its frames are dropped until a new key arrives (one
-//! [`Cryptor::next_event`] says so). Frames the SFU injects carry its
+//! more failures than the tolerance in a row the index counts as invalid (one
+//! [`Cryptor::next_event`] says so): its frames are tried under the key as it
+//! is, with no more ratchets, until one opens or a new key arrives. The
+//! failures may have been somebody else's frames, given to this track for a
+//! moment, and the key good all along. Frames the SFU injects carry its
 //! trailer and pass in clear when they are one of the known placeholder
 //! frames.
 //!
@@ -54,7 +56,8 @@ pub struct Options {
     pub key_size: usize,
     /// How many ratchets a failing frame tries (8).
     pub ratchet_window: u32,
-    /// Failures in a row before an index is invalid (10); negative: never.
+    /// Failures in a row before an index is invalid, its frames tried with
+    /// no ratchet (10); negative: never.
     pub failure_tolerance: i32,
     /// The HKDF salt ("LKFrameEncryptionKey").
     pub salt: Vec<u8>,
@@ -276,7 +279,8 @@ impl Cryptor {
 
     /// The next thing the cryptor has to say, oldest first: `{type
     /// undecryptable participant P index N}` when an index of P's has just
-    /// failed more often than the tolerance (once per crossing).
+    /// failed more often than the tolerance (once per crossing), and `{type
+    /// decryptable ...}` when a frame opens under it again with no new key.
     pub fn next_event(&mut self) -> Option<Value> {
         self.events.pop_front()
     }
@@ -316,8 +320,8 @@ impl Cryptor {
     /// the SFU's trailer is a placeholder of the SFU's, returned without the
     /// trailer when it is one of the known ones and [`Error::Encoding`] when
     /// not. A participant or index with no key is [`Error::State`], and so
-    /// is an index marked invalid; a frame no key decrypts is
-    /// [`Error::Crypto`].
+    /// is a frame that does not open under an index marked invalid; any
+    /// other no key decrypts is [`Error::Crypto`].
     pub fn decrypt(&mut self, participant: &str, codec: Codec, keyframe: bool, data: &[u8]) -> Result<Outcome, Error> {
         if data.is_empty() {
             return Ok(Outcome::Pass);
@@ -336,9 +340,7 @@ impl Cryptor {
         let salt = self.options.salt.clone();
         let key_bytes = self.key_bytes;
         let ring = self.remote.get_mut(participant).ok_or(Error::State)?;
-        if tolerance >= 0 && i64::from(ring.failures(index)) > i64::from(tolerance) {
-            return Err(Error::State);
-        }
+        let invalid = tolerance >= 0 && i64::from(ring.failures(index)) > i64::from(tolerance);
         let Some(set) = ring.slot(index) else {
             self.failed(participant, index);
             return Err(Error::State);
@@ -346,8 +348,12 @@ impl Cryptor {
         match frame::decrypt_with(&set.cipher, codec, keyframe, data) {
             Ok(plain) => {
                 ring.reset(index);
+                if invalid {
+                    self.say("decryptable", participant, index);
+                }
                 return Ok(Outcome::Frame(plain));
             }
+            Err(Error::Crypto) if invalid => return Err(Error::State),
             Err(Error::Crypto) => {}
             Err(e) => return Err(e),
         }
@@ -389,11 +395,15 @@ impl Cryptor {
         let Some(f) = ring.failures.get_mut(index) else { return };
         *f = f.saturating_add(1);
         if i64::from(*f) == i64::from(tolerance) + 1 {
-            self.events.push_back(record(
-                "undecryptable",
-                vec![("participant", Value::str(participant)), ("index", Value::Int(index as i64))],
-            ));
+            self.say("undecryptable", participant, index);
         }
+    }
+
+    fn say(&mut self, what: &'static str, participant: &str, index: usize) {
+        self.events.push_back(record(
+            what,
+            vec![("participant", Value::str(participant)), ("index", Value::Int(index as i64))],
+        ));
     }
 }
 
@@ -525,9 +535,23 @@ mod tests {
         assert_eq!(ev.get("participant").and_then(Value::as_str), Some("alice"));
         assert_eq!(ev.get("index").and_then(Value::as_int), Some(0));
         assert_eq!(b.next_event(), None);
-        // Now even a good frame is dropped, until a key is set again.
+        // Bad frames go on being dropped, with nothing said and no ratchet
+        // tried: one under the next key stays shut.
+        assert_eq!(b.decrypt("alice", Codec::Vp8, false, &bad), Err(Error::State));
+        let mut next = Cryptor::new(Options::default()).unwrap();
+        next.set_key(None, 0, &[1; 32]).unwrap();
+        next.ratchet(None, 0).unwrap();
+        let ahead = sealed(next.encrypt(Codec::Vp8, false, 1, 2, VP8_DELTA).unwrap());
+        assert_eq!(b.decrypt("alice", Codec::Vp8, false, &ahead), Err(Error::State));
+        assert_eq!(b.next_event(), None);
+        // The key was good all along: its first frame opens, which is told.
         let good = sealed(a.encrypt(Codec::Vp8, false, 1, 2, VP8_DELTA).unwrap());
-        assert_eq!(b.decrypt("alice", Codec::Vp8, false, &good), Err(Error::State));
+        assert!(b.decrypt("alice", Codec::Vp8, false, &good).is_ok());
+        let ev = b.next_event().unwrap();
+        assert_eq!(ev.get("type").and_then(Value::as_str), Some("decryptable"));
+        assert_eq!(ev.get("index").and_then(Value::as_int), Some(0));
+        assert!(b.decrypt("alice", Codec::Vp8, false, &ahead).is_ok());
+        assert_eq!(b.next_event(), None);
         b.set_key(Some("alice"), 0, &[1; 32]).unwrap();
         assert!(b.decrypt("alice", Codec::Vp8, false, &good).is_ok());
         // A frame naming an index with no key counts as a failure too.

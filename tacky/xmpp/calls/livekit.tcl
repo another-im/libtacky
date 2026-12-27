@@ -975,7 +975,8 @@ tacky::type::macro livekit_engine {ns} {
 
     # Our cryptor's reports (transform mode; a host's or a page's cryptor
     # reports frameCryptorState itself): an index of a participant's that
-    # failed past the tolerance is decryptionFailed, a bound track whose
+    # failed past the tolerance is decryptionFailed, one whose frames open
+    # again with no new key ok, a bound track whose
     # participant's key has not come in KEY_WAIT_MS is missingKey, fed to
     # tacky::media::e2ee as the backend's state would be.
     method CryptorEvents {jid now} {
@@ -983,11 +984,12 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict get $s e2ee] ne "transform" || [dict get $s cryptor] eq ""} return
         if {[catch {$self Lk cryptor events [dict get $s cryptor]} events]} { set events {} }
         foreach e $events {
-            if {[dict getdef $e type ""] ne "undecryptable"} continue
+            set is [dict getdef $e type ""]
+            if {$is ni {undecryptable decryptable}} continue
             set who [dict getdef $e participant ""]
             if {$who eq ""} continue
             catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] [dict create type frameCryptorState \
-                track "" participant $who state decryptionFailed]}
+                track "" participant $who state [expr {$is eq "decryptable" ? "ok" : "decryptionFailed"}]]}
         }
         if {![dict exists $Sess $jid]} return
         dict for {who since} [dict get $Sess $jid key_wait] {
