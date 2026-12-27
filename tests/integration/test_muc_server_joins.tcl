@@ -434,7 +434,8 @@ namespace eval ::test::muc_server_joins_int {
             if {$dir eq "out" && [string match <presence* $xml] && [string first $ROOM/juliet $xml] >= 0} {
                 regexp {\sid=["']([^"']+)["']} $xml -> rsent
             }
-            if {$dir eq "in" && [string match <presence* $xml] && [string first {type="error"} $xml] + [string first {type='error'} $xml] > -2} {
+            if {$dir eq "in" && [string match <presence* $xml] && [string first $ROOM/ $xml] >= 0
+                    && [string first {type="error"} $xml] + [string first {type='error'} $xml] > -2} {
                 regexp {\sid=["']([^"']+)["']} $xml -> rgot
             }
         }

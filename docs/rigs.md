@@ -341,28 +341,28 @@ The last recorded run of every rig (`tests/servers/sharded.sh`, then
 table.
 
 <!-- stats:rigs-measured -->
-Measured on 2026-12-27 at commit `0052ce4fd` by tests/servers/sharded.sh: Prosody 5 rigs, ejabberd 5 rigs, MongooseIM 4 rigs, Openfire 2 rigs.
+Measured on 2026-12-27 at commit `aaf10358b` by tests/servers/sharded.sh: Prosody 5 rigs, ejabberd 5 rigs, MongooseIM 4 rigs, Openfire 2 rigs.
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| Prosody | 872 | 1 | 166 |
-| ejabberd | 926 | 1 | 112 |
-| MongooseIM | 751 | 2 | 286 |
-| Openfire | 782 | 2 | 255 |
+| Prosody | 864 | 10 | 178 |
+| ejabberd | 926 | 2 | 124 |
+| MongooseIM | 752 | 2 | 298 |
+| Openfire | 783 | 2 | 267 |
 
 Per suite (passed / failed / skipped), with what the skips named:
 
 | suite | Prosody | ejabberd | MongooseIM | Openfire |
 |---|---|---|---|---|
 | test_account_password.tcl | 5 / 0 / 2 (notProsody 2) | 6 / 0 / 1 (onProsody 1) | 3 / 0 / 4 (notMongoose 3, onProsody 1) | 6 / 0 / 1 (onProsody 1) |
-| test_active_chats.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 8 / 1 / 0 |
-| test_album.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 9 / 0 / 1 (notMongoose 1) | 10 / 0 / 0 |
-| test_album_devices.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_active_chats.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 |
+| test_album.tcl | 7 / 3 / 0 | 10 / 0 / 0 | 9 / 0 / 1 (notMongoose 1) | 10 / 0 / 0 |
+| test_album_devices.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 7 / 1 / 0 | 8 / 0 / 0 |
 | test_anonymous.tcl | 1 / 0 / 6 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1) | 4 / 0 / 3 (anonymousPowRig 1, anonymousSasl2Rig 1, noAnonymousRig 1) | 0 / 0 / 7 (anonymousPowRig 1, anonymousRig 4, anonymousSasl2Rig 1, noAnonymousRig 1) | 4 / 0 / 3 (anonymousSasl2Rig 1, noAnonymousRig 1, notOpenfire 1) |
 | test_apps.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_avatar.tcl | 14 / 0 / 0 | 14 / 0 / 0 | 13 / 1 / 0 | 14 / 0 / 0 |
+| test_avatar.tcl | 14 / 0 / 0 | 14 / 0 / 0 | 14 / 0 / 0 | 13 / 1 / 0 |
 | test_avatar_offline.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_blocking.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_blocking.tcl | 2 / 2 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_bookmarks.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_bookmarks_autojoin.tcl | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
 | test_calls.tcl | 14 / 0 / 1 (turnRig 1) | 15 / 0 / 0 | 14 / 0 / 1 (turnRig 1) | 14 / 0 / 1 (turnRig 1) |
@@ -371,7 +371,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_caps2.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_carbons.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_catchup.tcl | 7 / 0 / 1 (notProsody 1) | 8 / 0 / 0 | 8 / 0 / 0 | 4 / 0 / 4 (walkBringsAll 4) |
-| test_catchup_e2e.tcl | 15 / 0 / 10 (ejabberdOnly 2, s2sRig 8) | 16 / 0 / 9 (mucOccupantId 1, s2sRig 8) | 14 / 1 / 10 (ejabberdOnly 2, s2sRig 8) | 15 / 0 / 10 (ejabberdOnly 2, s2sRig 8) |
+| test_catchup_e2e.tcl | 15 / 0 / 10 (ejabberdOnly 2, s2sRig 8) | 16 / 0 / 9 (mucOccupantId 1, s2sRig 8) | 15 / 0 / 10 (ejabberdOnly 2, s2sRig 8) | 15 / 0 / 10 (ejabberdOnly 2, s2sRig 8) |
 | test_catchup_gaps.tcl | 1 / 0 / 1 (notProsody 1) | 2 / 0 / 0 | 1 / 0 / 1 (notMongoose 1) | 1 / 0 / 1 (notOpenfire 1) |
 | test_catchup_history.tcl | 20 / 0 / 0 | 20 / 0 / 0 | 20 / 0 / 0 | 16 / 0 / 4 (notOpenfire 1, walkBringsAll 3) |
 | test_catchup_rooms.tcl | 7 / 0 / 7 (notProsody 7) | 14 / 0 / 0 | 7 / 0 / 7 (notMongoose 7) | 6 / 0 / 8 (notOpenfire 8) |
@@ -382,7 +382,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_clients.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 0 / 0 / 6 (notMongoose 6) | 6 / 0 / 0 |
 | test_clock_skew.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_component.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_component_lease.tcl | 2 / 0 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) | 2 / 0 / 1 (notMongoose 1) | 1 / 0 / 2 (notOpenfire 2) |
+| test_component_lease.tcl | 1 / 1 / 1 (notProsody 1) | 2 / 0 / 1 (notEjabberd 1) | 2 / 0 / 1 (notMongoose 1) | 1 / 0 / 2 (notOpenfire 2) |
 | test_connection.tcl | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 | 12 / 0 / 0 |
 | test_connection_interrupts.tcl | 15 / 0 / 2 (separateBind 1, serverCsi 1) | 15 / 0 / 2 (noServerCsi 1, separateBind 1) | 15 / 0 / 2 (noServerCsi 1, separateBind 1) | 15 / 0 / 2 (noServerCsi 1, separateBind 1) |
 | test_corrections.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 8 / 0 / 3 (notMongoose 3) | 10 / 0 / 1 (notOpenfire 1) |
@@ -395,8 +395,8 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_flaky_send.tcl | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 | 18 / 0 / 0 |
 | test_gateway_register.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_gateway_upload.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) | 29 / 0 / 2 (withServer 2) | 30 / 0 / 1 (withServer 1) |
-| test_groupcall_omemo.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 6 / 1 / 0 |
+| test_groupcall.tcl | 31 / 0 / 0 | 30 / 0 / 1 (withServer 1) | 29 / 0 / 2 (withServer 2) | 29 / 1 / 1 (withServer 1) |
+| test_groupcall_omemo.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_groupcall_video.tcl | 13 / 0 / 0 | 13 / 0 / 0 | 13 / 0 / 0 | 13 / 0 / 0 |
 | test_history.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_history_late_device.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
@@ -417,14 +417,14 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_megolm_todevice.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_megolm_trust.tcl | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 | 9 / 0 / 0 |
 | test_megolm_voice.tcl | 0 / 0 / 13 (megolmVoiceRig 13) | 0 / 0 / 13 (megolmVoiceRig 13) | 0 / 0 / 13 (megolmVoiceRig 13) | 0 / 0 / 13 (megolmVoiceRig 13) |
-| test_message.tcl | 14 / 0 / 0 | 13 / 0 / 1 (notEjabberd 1) | 14 / 0 / 0 | 14 / 0 / 0 |
+| test_message.tcl | 11 / 3 / 0 | 13 / 0 / 1 (notEjabberd 1) | 14 / 0 / 0 | 14 / 0 / 0 |
 | test_message_delete.tcl | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_microblog.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 1 / 0 / 4 (notMongoose 4) | 3 / 0 / 2 (notOpenfire 2) |
-| test_mood_geoloc.tcl | 6 / 1 / 0 | 7 / 0 / 0 | 3 / 0 / 4 (notMongoose 4) | 7 / 0 / 0 |
+| test_mood_geoloc.tcl | 7 / 0 / 0 | 6 / 1 / 0 | 3 / 0 / 4 (notMongoose 4) | 7 / 0 / 0 |
 | test_mtproto_gateway.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
 | test_muc_captcha.tcl | 2 / 0 / 4 (notProsody 4) | 4 / 0 / 2 (noRoomPow 2) | 2 / 0 / 4 (notMongoose 4) | 2 / 0 / 4 (notOpenfire 4) |
 | test_muc_config.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 4 / 0 / 1 (notMongoose 1) | 4 / 0 / 1 (notOpenfire 1) |
-| test_muc_edit.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_muc_edit.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_muc_ghost.tcl | 0 / 0 / 5 (notProsody 5) | 4 / 0 / 1 (captchaLimit 1) | 0 / 0 / 5 (notMongoose 5) | 0 / 0 / 5 (notOpenfire 5) |
 | test_muc_hats.tcl | 0 / 0 / 3 (notProsody 3) | 3 / 0 / 0 | 1 / 0 / 2 (notMongoose 2) | 0 / 0 / 3 (notOpenfire 3) |
 | test_muc_invite.tcl | 9 / 0 / 2 (notProsody 2) | 10 / 0 / 1 (notEjabberd 1) | 10 / 0 / 1 (notMongoose 1) | 9 / 0 / 2 (notOpenfire 2) |
@@ -437,7 +437,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_muc_readers.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 0 / 1 (notMongoose 1) | 2 / 0 / 1 (notOpenfire 1) |
 | test_muc_rejoin.tcl | 30 / 0 / 0 | 30 / 0 / 0 | 29 / 0 / 1 (notMongoose 1) | 30 / 0 / 0 |
 | test_muc_removal.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
-| test_muc_server_joins.tcl | 10 / 0 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) | 0 / 0 / 15 (notMongoose 15) | 7 / 0 / 8 (notOpenfire 8) |
+| test_muc_server_joins.tcl | 9 / 1 / 5 (notProsody 5) | 9 / 0 / 6 (notEjabberd 6) | 0 / 0 / 15 (notMongoose 15) | 7 / 0 / 8 (notOpenfire 8) |
 | test_muc_threads.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 0 / 1 (withServer 1) | 3 / 0 / 0 |
 | test_mucservice.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_mucsub.tcl | 0 / 0 / 22 (notProsody 22) | 22 / 0 / 0 | 0 / 0 / 22 (notMongoose 22) | 0 / 0 / 22 (notOpenfire 22) |
@@ -448,7 +448,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_mux_omemo.tcl | 7 / 0 / 2 (anonRig 1, s2sRig 1) | 8 / 0 / 1 (s2sRig 1) | 0 / 0 / 9 (muxRig 9) | 0 / 0 / 9 (muxRig 9) |
 | test_mux_perms.tcl | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) | 0 / 0 / 1 (muxSelfPerms 1) |
 | test_mux_subreq.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 0 / 0 / 2 (muxRig 2) | 0 / 0 / 2 (muxRig 2) |
-| test_mux_voice.tcl | 29 / 0 / 2 (muxVoiceChat 2) | 29 / 0 / 2 (muxVoiceChat 2) | 0 / 0 / 31 (muxVoiceRig 31) | 0 / 0 / 31 (muxVoiceRig 31) |
+| test_mux_voice.tcl | 29 / 0 / 2 (muxVoiceChat 2) | 28 / 1 / 2 (muxVoiceChat 2) | 0 / 0 / 31 (muxVoiceRig 31) | 0 / 0 / 31 (muxVoiceRig 31) |
 | test_mux_voice_peer.tcl | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) | 0 / 0 / 1 (muxVoicePeer 1) |
 | test_oauth.tcl | 8 / 0 / 4 (notProsody 4) | 4 / 0 / 8 (notEjabberd 8) | 0 / 0 / 12 (notMongoose 12) | 0 / 0 / 12 (notOpenfire 12) |
 | test_omemo.tcl | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -463,7 +463,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_own_notify.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_ox.tcl | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_pep_access.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
-| test_pep_statuses.tcl | 8 / 0 / 0 | 7 / 1 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_pep_statuses.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_polls.tcl | 4 / 0 / 0 | 4 / 0 / 0 | 0 / 0 / 4 (withServer 4) | 4 / 0 / 0 |
 | test_pte_reseal.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_pubsub_generic.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
@@ -479,6 +479,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_replies.tcl | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_retraction.tcl | 7 / 0 / 1 (notProsody 1) | 8 / 0 / 0 | 7 / 0 / 1 (notMongoose 1) | 8 / 0 / 0 |
 | test_room_first_line.tcl | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
+| test_room_rate.tcl | 0 / 0 / 12 (roomRate 12) | 0 / 0 / 12 (roomRate 12) | 0 / 0 / 12 (roomRate 12) | 0 / 0 / 12 (roomRate 12) |
 | test_room_resume.tcl | 0 / 0 / 4 (notProsody 4) | 4 / 0 / 0 | 0 / 0 / 4 (notMongoose 4) | 0 / 0 / 4 (notOpenfire 4) |
 | test_roster.tcl | 2 / 0 / 0 | 2 / 0 / 0 | 1 / 0 / 1 (notMongoose 1) | 1 / 0 / 1 (notOpenfire 1) |
 | test_sasl2_switch.tcl | 6 / 0 / 2 (noSasl2Rig 2) | 6 / 0 / 2 (noSasl2Rig 2) | 6 / 0 / 2 (noSasl2Rig 2) | 6 / 0 / 2 (noSasl2Rig 2) |
@@ -499,7 +500,7 @@ Per suite (passed / failed / skipped), with what the skips named:
 | test_wake_unread.tcl | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 
-Skipped on every rig measured (78):
+Skipped on every rig measured (90):
 
 - `test_anonymous.tcl` anonymous-int-signs-in-over-sasl2-with-bind-2 (MongooseIM: anonymousSasl2Rig; Openfire: anonymousSasl2Rig; Prosody: anonymousSasl2Rig; ejabberd: anonymousSasl2Rig)
 - `test_calls_crossversion.tcl` cx-int-camera-then-screen-on-one-video (MongooseIM: crossPeer; Openfire: crossPeer; Prosody: crossPeer; ejabberd: crossPeer)
@@ -576,16 +577,38 @@ Skipped on every rig measured (78):
 - `test_mux_voice.tcl` mux-voice-chat-out (MongooseIM: muxVoiceRig; Openfire: muxVoiceRig; Prosody: muxVoiceChat; ejabberd: muxVoiceChat)
 - `test_mux_voice_peer.tcl` mux-voice-peer (MongooseIM: muxVoicePeer; Openfire: muxVoicePeer; Prosody: muxVoicePeer; ejabberd: muxVoicePeer)
 - `test_omemo_flood.tcl` omemo-flood-int-our-sends-not-held-up (MongooseIM: c2sShaped; Openfire: c2sShaped; Prosody: c2sShaped; ejabberd: c2sShaped)
+- `test_room_rate.tcl` room-rate-here-file (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-here-forward (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-here-forwardfile (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-here-omemo-forward (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-here-omemo-text (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-here-text (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-s2s-file (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-s2s-forward (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-s2s-forwardfile (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-s2s-omemo-forward (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-s2s-omemo-text (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
+- `test_room_rate.tcl` room-rate-s2s-text (MongooseIM: roomRate; Openfire: roomRate; Prosody: roomRate; ejabberd: roomRate)
 - `test_sasl2_switch.tcl` sasl2-int-default-signs-in-without-sasl2 (MongooseIM: noSasl2Rig; Openfire: noSasl2Rig; Prosody: noSasl2Rig; ejabberd: noSasl2Rig)
 - `test_sasl2_switch.tcl` sasl2-int-required-is-refused-without-sasl2-then-signs-in-turned-off (MongooseIM: noSasl2Rig; Openfire: noSasl2Rig; Prosody: noSasl2Rig; ejabberd: noSasl2Rig)
 - `test_sm_window.tcl` sm-window-shaped-server (MongooseIM: smShaped; Openfire: smShaped; Prosody: smShaped; ejabberd: smShaped)
 
 Failed in this run:
 
-- Prosody `test_mood_geoloc.tcl` mood-int-contact-receives-the-mood-and-the-status
-- ejabberd `test_pep_statuses.tcl` pep-int-activity-heard-and-followed
-- MongooseIM `test_avatar.tcl` avatar-int-picture-and-nick-together
-- MongooseIM `test_catchup_e2e.tcl` catchup-e2e-room-link-cut-thrice-resumed
-- Openfire `test_active_chats.tcl` active-chats-int-peeks-give-every-active-chat-its-row
-- Openfire `test_groupcall_omemo.tcl` groupcall-omemo-int-one-to-one-invite-sealed
+- Prosody `test_album.tcl` album-int-poll-vote-and-close
+- Prosody `test_album.tcl` album-int-room-plain-album-with-caption-is-https
+- Prosody `test_album.tcl` album-int-room-file-with-caption
+- Prosody `test_blocking.tcl` blocking-int-block-then-message-is-not-delivered
+- Prosody `test_blocking.tcl` blocking-int-unblock-restores-delivery
+- Prosody `test_component_lease.tcl` component-lease-int-a-second-stream-for-the-domain-on-prosody-is-refused-conflict
+- Prosody `test_message.tcl` message-int-history-after-send
+- Prosody `test_message.tcl` message-int-send-confirmed-without-sm
+- Prosody `test_message.tcl` message-int-mam-backfill
+- Prosody `test_muc_server_joins.tcl` muc-server-joins-int-the-join-id-on-the-answers
+- ejabberd `test_mood_geoloc.tcl` mood-int-contact-receives-the-mood-and-the-status
+- ejabberd `test_mux_voice.tcl` mux-voice-move
+- MongooseIM `test_album_devices.tcl` album-devices-own-omemo
+- MongooseIM `test_muc_edit.tcl` muc-int-forward-into-a-semi-anonymous-room-names-no-jid
+- Openfire `test_avatar.tcl` avatar-int-picture-and-nick-after-a-resume
+- Openfire `test_groupcall.tcl` groupcall-int-peer-connection-resumes
 <!-- /stats:rigs-measured -->
