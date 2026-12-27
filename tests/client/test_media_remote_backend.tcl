@@ -106,6 +106,18 @@ test media-remote-close-data-carries-the-room \
         set ::rb_page
     } -result {{<MediaDataClose> -sid ft-2 -room hall@muc.example -participant hall@muc.example/bob}}
 
+test media-remote-an-offer-with-an-ice-restart-is-asked-of-the-page \
+    {setLocalDescription -ice-restart 1 on a pc the page holds is <MediaRestartIce> for its sid; before that it opens the pc as ever} \
+    {*}$rb_env -body {
+        ::tacky::media createPeer d3 -command rb_pc_sink -sid room#pub -emit rb_page
+        ::tacky::media setLocalDescription d3 -type offer -ice-restart 1
+        set first [lmap e $::rb_page { lindex $e 0 }]
+        set ::rb_page {}
+        ::tacky::media setLocalDescription d3 -type offer
+        ::tacky::media setLocalDescription d3 -type offer -ice-restart 1
+        list $first $::rb_page
+    } -result {<MediaOpen> {{<MediaRestartIce> -sid room#pub}}}
+
 # -- the self-view with no pc ------------------------------------------------
 
 test media-remote-declares-preview {the page shows the shared camera with no pc} \

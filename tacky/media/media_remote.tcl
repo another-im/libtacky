@@ -55,6 +55,13 @@
 #        screen is the line the <MediaRemote> offer marks a=content:slides,
 #        its mid <ScreenShare>'s -mid
 #
+#   calls <MediaRestartIce> -sid $sid
+#     -> (since 1.5.0) an SFU call's publisher, whose session was resumed
+#        after a loss of the network: make a new offer under new ICE
+#        credentials (createOffer iceRestart) and report it as ever. Told
+#        once a resume; a page that does not know it makes none, and the
+#        call joins the SFU anew when the pc does not come back by itself
+#
 #   calls local_description -sid $sid -sdp $sdp -type offer|answer
 #   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
 #   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
@@ -433,9 +440,13 @@ proc ::tacky::media::remote::RepublishTrack {h track} {
 # An explicit answer is the page's already (autoAnswer), so nothing to do.
 proc ::tacky::media::remote::SetLocalDescription {h args} {
     variable Peer
-    set opts [dict merge {-sdp "" -type ""} $args]
+    set opts [dict merge {-sdp "" -type "" -ice-restart 0} $args]
     if {![info exists Peer($h)]} return
     if {[dict get $opts -type] eq "answer"} return
+    if {[dict get $opts -ice-restart] && [dict get $Peer($h) opened]} {
+        Event $h <MediaRestartIce>
+        return
+    }
     OpenAs $h offer
     return
 }

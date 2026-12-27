@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 718 methods, 269 events, 271 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 718 methods, 270 events, 271 types.
 
 ## Contents
 
@@ -2765,6 +2765,7 @@ Events:
     calls <MediaRemote> {acc: jid, sdp: string, sid: string, type: string, participant?: string,
                          room?: jid}   dynamic
     calls <MediaRemoveScreen> {acc: jid, sid: string}           dynamic
+    calls <MediaRestartIce> {acc: jid, sid: string, participant?: string, room?: jid} dynamic
     calls <MediaSifTrailer> {acc: jid, ring: string, trailer: string} dynamic
     calls <Outgoing> {acc: jid, sid?: string, to?: jid, video?: bool}
     calls <PeerState> {acc: jid, audio_muted: bool, held: bool, sid: string, video_muted: bool}
@@ -2809,6 +2810,7 @@ Events:
 - `<MediaPreviewOpen>`: The page should show the camera as a self-view under `preview`, with no peer connection (a group call's own tile, which outlives every leg), until \<MediaPreviewClose\> with that name (the remote media backend, tacky::media openPreview). It is the one camera every call's sender also uses (a clone of its track each), so a call ending does not stop it; the page picks the camera. Nothing is answered: the page renders the self-view and shows a camera that will not open itself. An open for a name already open is not sent again.
 - `<MediaRemote>`: The peer's SDP for the page to set (the remote media backend): for an offer the page makes the answer and reports it with `calls local_description`. In a call that is up an offer or answer is a renegotiation (since 1.2.0). Documented since 1.5.0 (it was always sent).
 - `<MediaRemoveScreen>`: Stop the screen \<MediaAddScreen\> shared and take its track off the pc (and its sound's, since 1.3.0-rc1), then report the new offer with local_description (the remote media backend; since 1.3.0). Since 1.5.0 on a call's pc too.
+- `<MediaRestartIce>`: An SFU call's publisher, its session resumed after a loss of the network (the remote media backend): make a new offer under new ICE credentials (createOffer with iceRestart) and report it with calls local_description as ever. Told once a resume. A page that does not know it makes none, and the call joins the SFU anew when the pc is not connected again 10 s later.
 - `<MediaSifTrailer>`: The SFU's trailer for frames it injects in the clear: such a frame is passed, never decrypted.
 - `<Outgoing>`: Our call is out.
 - `<PeerState>`: The peer put the call on hold or took it off, or muted or unmuted its audio or video (XEP-0167 session-info; \<active/\> clears all three). Carries the whole state after the change.
@@ -8470,6 +8472,13 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
        rejected and not by a rollback (docs/modules/calls.md). The peer's
        screen is the line the <MediaRemote> offer marks a=content:slides,
        its mid <ScreenShare>'s -mid
+
+  calls <MediaRestartIce> -sid $sid
+    -> (since 1.5.0) an SFU call's publisher, whose session was resumed
+       after a loss of the network: make a new offer under new ICE
+       credentials (createOffer iceRestart) and report it as ever. Told
+       once a resume; a page that does not know it makes none, and the
+       call joins the SFU anew when the pc does not come back by itself
 
   calls local_description -sid $sid -sdp $sdp -type offer|answer
   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid

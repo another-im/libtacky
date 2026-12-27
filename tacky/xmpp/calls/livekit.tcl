@@ -604,6 +604,7 @@ tacky::type::macro livekit_engine {ns} {
         $self PubTick $jid $now
         $self Flush $jid
         $self SubsTick $jid $now
+        if {[dict exists $Sess $jid]} { $self PubBack $jid $now }
         if {![dict exists $Sess $jid]} return
         $self ArmTick $jid
     }
@@ -664,8 +665,16 @@ tacky::type::macro livekit_engine {ns} {
                 dict set Sess $jid lost_at ""
                 # An offer unanswered when the socket went may stay so, and
                 # what it carried (a camera, a screen) would never go out:
-                # the publisher offers again, the queued one in it.
-                if {[dict get $Sess $jid pub_busy] && [$self OffersOurs]} {
+                # the publisher offers again, the queued one in it. The SFU
+                # restarts ICE of the subscriber's pc by itself; ours to
+                # restart is the publisher's, whose path the loss may have
+                # ended with nobody else to say so.
+                dict set Sess $jid pub_check [expr {[tacky::clock milliseconds] + [PubBackMs]}]
+                if {[$self RestartsIce]} {
+                    dict set Sess $jid pub_restart 1
+                    dict set Sess $jid pub_busy 0
+                    $self PubOffer $jid
+                } elseif {[dict get $Sess $jid pub_busy] && [$self OffersOurs]} {
                     dict set Sess $jid pub_busy 0
                     $self PubOffer $jid
                 } else {
@@ -832,12 +841,41 @@ tacky::type::macro livekit_engine {ns} {
         return 10000
     "
 
+    # How long after a resume the publisher may be without its connection
+    # (PubBack).
+    proc PubBackMs {} "
+        if {\[info exists ${ns}::PUB_BACK_MS\]} { return \[set ${ns}::PUB_BACK_MS\] }
+        return 10000
+    "
+
+    # Whether the publisher's offer can be made under new ICE credentials:
+    # the backend's restartIce, and the page, which is told (media_remote.tcl
+    # <MediaRestartIce>).
+    method RestartsIce {} {
+        if {![catch {::tacky::media backend} b] && $b eq "remote"} { return 1 }
+        expr {![catch {::tacky::media capability restartIce} is] && $is}
+    }
+
+    # The publisher's pc still not connected PUB_BACK_MS after a resume: the
+    # others neither hear nor see us, while all else looks well. A session
+    # of its own brings it back.
+    method PubBack {jid now} {
+        set s [dict get $Sess $jid]
+        set at [dict getdef $s pub_check ""]
+        if {$at eq "" || $now < $at || [dict get $s state] ne "joined"} return
+        dict set Sess $jid pub_check ""
+        set state [dict getdef $s pub_state ""]
+        if {$state in {"" connected}} return
+        jlog inform "[$self LogTag]: $jid: our media did not come back after the resume ($state); joining the SFU anew"
+        $self Rejoin $jid
+    }
+
     method PubOffer {jid} {
         if {![dict exists $Sess $jid]} return
         set pc [$self Pc $jid pub]
         if {$pc eq ""} return
         if {![$self OffersOurs]} {
-            $self MediaCatch $jid setLocalDescription $pc -type offer
+            $self MediaCatch $jid setLocalDescription $pc -type offer {*}[$self RestartOpt $jid]
             return
         }
         set now [tacky::clock milliseconds]
@@ -854,9 +892,16 @@ tacky::type::macro livekit_engine {ns} {
         # The offer about to come is of the pc as it is now: a camera
         # being added is in it (CameraOffered).
         dict set Sess $jid pub_stale 0
-        if {![$self MediaCatch $jid setLocalDescription $pc -type offer]} {
+        if {![$self MediaCatch $jid setLocalDescription $pc -type offer {*}[$self RestartOpt $jid]]} {
             dict set Sess $jid pub_busy 0
         }
+    }
+
+    # The option of the one offer that restarts ICE after a resume.
+    method RestartOpt {jid} {
+        if {![dict getdef [dict get $Sess $jid] pub_restart 0]} { return "" }
+        dict set Sess $jid pub_restart 0
+        return {-ice-restart 1}
     }
 
     # The publisher's offer answered, or its answer not to come: the one
@@ -1202,6 +1247,7 @@ tacky::type::macro livekit_engine {ns} {
             }
             videoChannel { $self OnVideoChannel $jid $which $ev }
             connectionState {
+                if {$which eq "pub"} { dict set Sess $jid pub_state [dict get $ev state] }
                 if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
             }
             deviceLost {
@@ -2109,6 +2155,9 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid pub_next 0
         dict set Sess $jid pub_stale 0
         dict set Sess $jid pub_offer_id 0
+        dict set Sess $jid pub_restart 0
+        dict set Sess $jid pub_state ""
+        dict set Sess $jid pub_check ""
         foreach k {held unsubscribed key_wait resent streams track_ids preview published lost speakers mutes
                 screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last ptracks
                 track_chan watch_key screen_preview gone} {

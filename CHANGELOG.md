@@ -15,6 +15,7 @@ Fixes
 - message: a line to a room that the server took and the room refused (its rate) just as the app was killed was lost, with a tick on it: after a restart the lines of the last day the room never showed are looked for in its archive, and one that is surely not there is sent again. So is a line written again over a resumed stream when that second copy was refused
 - message: after a restart, a line that only the archive could bring no longer stands above lines sent before it that had come live a moment earlier
 - matrix: `groupcall join` and `start` go by the room a chat is now: one that was encrypted and is a new room without encryption is refused with `room-unencrypted` too
+- groupcall: after a short loss of the network in a LiveKit call our sound and picture reach the others again: the publisher restarts ICE when the session is resumed, and joins anew when its connection is not back in 10 s. A page (the `remote` media backend) is asked for the new offer with calls `<MediaRestartIce>`
 - groupcall: a call key that comes before its sender's membership is held for it, not dropped; a member back after more than a minute offline stayed unheard
 - groupcall: `video` of a participant is true once they turn their camera on, not only for who joined with it
 - groupcall: a member of a Matrix call or a voice channel whose membership lapsed for a moment stayed silent and dark for us till they joined again: their tracks are theirs again when they are back, and a Matrix member's key is kept for a minute

@@ -2722,6 +2722,62 @@ test matrixrtc-an-offer-unanswered-when-the-sfu-socket-went-is-made-again \
         set out
     } -result {1 2 3 live}
 
+# The SFU restarts the subscriber's ICE on a resume; the publisher's is ours.
+test matrixrtc-a-resumed-session-restarts-the-publishers-ice \
+    {each resume makes one offer of the publisher under new ICE credentials, an offer unanswered or not, and the next offer is an ordinary one again} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
+        ::mxr::webrtcMock restartIce 1
+        ::mxr::joined
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
+        set out {}
+        foreach answered {1 0} {
+            ::mxr::ws::event [dict create type close code 1006 reason gone]
+            ::mxr::wait 150
+            ::mxr::sfu [dict create type Reconnected]
+            ::mxg::pump
+            if {$answered} { ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}] }
+        }
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
+        c matrixrtc PubOffer $::mxg::BOBJID
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        set out [lmap o [mockmedia::calls SetLocalDescription] {
+            if {[lindex $o 0] ne $pub} continue
+            dict getdef [lrange $o 1 end] -ice-restart 0
+        }]
+        ::tacky::media open mock
+        set out
+    } -result {0 1 1 0}
+
+foreach {mxr_name mxr_states mxr_new} {
+    lost {disconnected} 1  back {disconnected connected} 0  never-gone {connected} 0
+} {
+    test matrixrtc-a-publisher-not-back-after-a-resume-joins-anew-$mxr_name \
+        {our pc still not connected PUB_BACK_MS after the resume: the SFU is joined again with a new token, once; one that came back, or never went, stays} \
+        {*}$::mxr::env -body [string map [list @STATES@ $mxr_states] {
+            set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
+            set ::tacky::xmpp::client::matrixrtc::PUB_BACK_MS 200
+            set tick $::tacky::xmpp::client::matrixrtc::TICK_MS
+            set ::tacky::xmpp::client::matrixrtc::TICK_MS 50
+            ::mxr::webrtcMock restartIce 1
+            ::mxr::joined
+            set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+            foreach st {@STATES@} { ::tacky::media::emit $pub connectionState state $st }
+            set asked [llength $::mxr::http::Asked]
+            ::mxr::ws::event [dict create type close code 1006 reason gone]
+            ::mxr::wait 100
+            ::mxr::sfu [dict create type Reconnected]
+            ::mxr::wait 100
+            set early [expr {[llength $::mxr::http::Asked] - $asked}]
+            ::mxr::wait 500
+            set out [list $early [expr {[llength $::mxr::http::Asked] - $asked}] [llength [::mxr::ev <Left>]]]
+            unset ::tacky::xmpp::client::matrixrtc::PUB_BACK_MS
+            set ::tacky::xmpp::client::matrixrtc::TICK_MS $tick
+            ::tacky::media open mock
+            set out
+        }] -result [list 0 $mxr_new 0]
+}
+
 test matrixrtc-an-answer-that-never-comes-does-not-hold-the-next-offer-for-good \
     {an SFU that leaves the publisher's offer unanswered holds the queued one for PUB_WAIT_MS, then it goes (the tick); and the answer to an offer another has replaced, named by the id the SFU repeats, is not applied} \
     {*}$::mxr::env -body {
