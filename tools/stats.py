@@ -385,27 +385,30 @@ TOTAL_LANG = {'Tcl': 'Tcl', 'C': 'C/C++', 'C++': 'C/C++', 'Rust': 'Rust'}
 COV_UNIT = {'Tcl': 'procs', 'Rust': 'lines', 'C': 'lines'}
 
 
+def covered_files(cov, root):
+    """(language, path, covered, measured) per source of a coverage run: Rust
+    per source file, C per source file of each gcov summary, Tcl per tacky/
+    file."""
+    r, c, t = measure(cov, root)
+    if r is not None:
+        for files in r[1].values():
+            for fn, covered, total in files:
+                yield 'Rust', fn, covered, total
+    for label, covered, total in c:
+        yield 'C', label.split(': ', 1)[1], covered, total
+    for f, covered, total in t or ():
+        yield 'Tcl', 'tacky/' + f, covered, total
+
+
 def component_coverage(cov, root):
     """{(component, language): [covered, measured]} from a coverage run, the
-    total per language under ('**total**', language): Rust per source file,
-    C per source file of each gcov summary, Tcl per tacky/ file."""
+    total per language under ('**total**', language)."""
     per = {}
-    r, c, t = measure(cov, root)
-
-    def add(lang, path, covered, total):
+    for lang, path, covered, total in covered_files(cov, root):
         for key in ((component_of(path), lang), ('**total**', lang)):
             cell = per.setdefault(key, [0, 0])
             cell[0] += covered
             cell[1] += total
-    if r is not None:
-        for files in r[1].values():
-            for fn, covered, total in files:
-                add('Rust', fn, covered, total)
-    for label, covered, total in c:
-        path = label.split(': ', 1)[1]
-        add('C', path, covered, total)
-    for f, covered, total in t or ():
-        add('Tcl', 'tacky/' + f, covered, total)
     return per
 
 
@@ -536,35 +539,73 @@ OVERVIEW = [
 ]
 
 
-def overview(root):
-    """The README's table of the code by language and purpose, with shares."""
+def overview_place(comp, lang, path):
+    """The OVERVIEW part a file belongs to, and its row inside it or None."""
+    at = [i for i, o in enumerate(OVERVIEW) if o[2](comp, lang)]
+    if len(at) != 1:
+        raise SystemExit('stats.py: OVERVIEW has %d parts for %s, %s' % (len(at), comp, lang))
+    m = re.match(r'tacky/xmpp/([^/]+)/', path)
+    folder = m.group(1) if m else None
+    for i, (_, folders) in enumerate(OVERVIEW[at[0]][3]):
+        if folders is None or folder in folders:
+            return at[0], i
+    return at[0], None
+
+
+def overview_coverage(cov, root):
+    """{(part, row or None): coverage cell} of a run, as overview() names them."""
+    per = {}
+    for lang, path, covered, total in covered_files(cov, root):
+        comp = component_of(path)
+        if comp == REST[0]:
+            continue
+        part, row = overview_place(comp, lang, path)
+        for key in {(part, None), (part, row)}:
+            cell = per.setdefault(key, [0, 0])
+            cell[0] += covered
+            cell[1] += total
+    return {k: '%s %%' % pct(*v) for k, v in per.items() if v[1]}
+
+
+def old_overview_coverage(section):
+    """The coverage cells of an overview already in the README."""
+    cells = {}
+    part, row = -1, None
+    for line in section.split('\n')[2:]:
+        cols = [x.strip() for x in line.strip().strip('|').split('|')]
+        if len(cols) != 6 or cols[0] == '**total**':
+            continue
+        if cols[0]:
+            part, row = part + 1, None
+        else:
+            row = 0 if row is None else row + 1
+        cells[(part, row)] = cols[-1]
+    return cells
+
+
+def overview(root, cells):
+    """The README's table of the code by language and purpose, with shares.
+    cells: overview_coverage's."""
     parts = [[0, 0, [0] * len(subs)] for _, _, _, subs in OVERVIEW]
     for path, counts in file_counts(root):
         comp, lang = row_of(path)
         if lang is None:
             continue
-        at = [i for i, o in enumerate(OVERVIEW) if o[2](comp, lang)]
-        if len(at) != 1:
-            raise SystemExit('stats.py: OVERVIEW has %d parts for %s, %s' % (len(at), comp, lang))
-        part, subs = parts[at[0]], OVERVIEW[at[0]][3]
-        part[0] += counts['code']
-        part[1] += counts['tests']
-        if subs:
-            m = re.match(r'tacky/xmpp/([^/]+)/', path)
-            folder = m.group(1) if m else None
-            for i, (_, folders) in enumerate(subs):
-                if folders is None or folder in folders:
-                    part[2][i] += counts['code']
-                    break
+        i, row = overview_place(comp, lang, path)
+        parts[i][0] += counts['code']
+        parts[i][1] += counts['tests']
+        if row is not None:
+            parts[i][2][row] += counts['code']
     total = sum(p[0] for p in parts)
     share = lambda n: '%.0f %%' % (100.0 * n / total)
-    out = ['| language | what it is | code | share | tests |', '|---|---|---:|---:|---:|']
-    for (name, what, _, subs), (code, tests, inner) in zip(OVERVIEW, parts):
-        out.append('| **%s** | %s | **%s** | **%s** | %s |' % (
-            name, what, format(code, ','), share(code), format(tests, ',')))
-        for (sub, _), n in zip(subs, inner):
-            out.append('| | – %s | %s | %s | |' % (sub, format(n, ','), share(n)))
-    out.append('| **total** | | **%s** | | **%s** |' % (
+    out = ['| language | what it is | code | share | tests | coverage |', '|---|---|---:|---:|---:|---:|']
+    for i, ((name, what, _, subs), (code, tests, inner)) in enumerate(zip(OVERVIEW, parts)):
+        out.append('| **%s** | %s | **%s** | **%s** | %s | %s |' % (
+            name, what, format(code, ','), share(code), format(tests, ','), cells.get((i, None), '--')))
+        for row, ((sub, _), n) in enumerate(zip(subs, inner)):
+            out.append('| | – %s | %s | %s | | %s |' % (
+                sub, format(n, ','), share(n), cells.get((i, row), '--')))
+    out.append('| **total** | | **%s** | | **%s** | |' % (
         format(total, ','), format(sum(p[1] for p in parts), ',')))
     return '\n'.join(out) + '\n'
 
@@ -847,17 +888,19 @@ def readme(root, cov, check, rig_logs=None):
             old[path] = f.read()
     if cov:
         cells = coverage_cells(component_coverage(cov, root))
+        shown = overview_coverage(cov, root)
         run = run_stamp(cov)
     else:
         # The coverage column is the record of the last full run, which
         # `make docs` does not repeat: read it back and write it again.
         cells, run = old_coverage(section(old[paths[1]], 'architecture') or '')
+        shown = old_overview_coverage(section(old[paths[0]], 'overview') or '')
     table, code, tests, integration = architecture(root, cells, run)
     cases = sum(row[2] for row in count_tests(root))
     bodies = {
         'tests': tests_markdown(root),
         'architecture': table,
-        'overview': overview(root),
+        'overview': overview(root, shown),
         'summary': summary_line(code, tests, integration, cases, cells.get('**total**', '--'), run),
     }
     rigs = rig_matrix().update(root, rig_logs, check)
