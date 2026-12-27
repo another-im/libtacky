@@ -448,6 +448,7 @@ tacky::type tacky_matrix {
     delegate method RoomInfo to chatrooms
     delegate method RoomJids to chatrooms
     delegate method RoomOf to chatrooms
+    delegate method RoomSaysSealed to chatrooms
     delegate method RoomTaken to chatrooms
     delegate method Stale to chatrooms
     delegate method TakeNative to chatrooms

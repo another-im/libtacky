@@ -181,6 +181,10 @@ namespace eval ::tacky::xmpp::client::matrixrtc {
     # A member's keys are kept this long after their membership ended, for
     # one whose membership lapsed and comes back (livekit.tcl GoneKeep).
     variable GONE_KEYS_MS 60000
+    # A key that came before its sender's membership is held this long for
+    # it, at most EARLY_KEYS of them in a call.
+    variable EARLY_KEY_MS 60000
+    variable EARLY_KEYS 64
     variable KEY_WAIT_MS 10000
     variable RESEND_MS 10000
     # The codecs a MatrixRTC call's pcs offer and answer first (design
@@ -1231,6 +1235,9 @@ tacky::type tacky_matrixrtc {
                 }
                 if {[dict get $s state] eq "joined"} { $self PolicyMembership $jid }
             }
+            foreach k $after {
+                if {$k ne $own && $k ni $before && [dict exists $Sess $jid]} { $self EarlyKeys $jid $k }
+            }
         } else {
             # Out of the call: a call with nobody left in it is over; one
             # another device of ours is in was answered there (its ring
@@ -1525,7 +1532,7 @@ tacky::type tacky_matrixrtc {
             since 0 lk "" ws "" ws_error "" pcs {} cryptor "" e2ee "" pending_keys {} peer_keys {} policy "" key_index -1 keys {} \
             participants {} identities {} streams {} track_ids {} preview {} published {} lost {} pub_busy 0 sub_sdp "" tries 0 lost_at "" resume "" restart "" refresh "" \
             tick "" left_sent 0 warning "" peers {} gen_n [incr Seq] verb $verb sid "" \
-            camera $video adding "" muted 0 got_keys {} held {} unsubscribed {} key_wait {} resent {} \
+            camera $video adding "" muted 0 got_keys {} early_keys {} held {} unsubscribed {} key_wait {} resent {} \
             speakers {} mutes {} level_timer "" level_sent "" \
             screen {} sharing {} screens {} lktracks {} track_src {} deaf 0 audio_sids {} listen_off {} \
             watch {} watch_told {} screen_sids {} gated {} screen_last {} ptracks {}]
@@ -2120,17 +2127,15 @@ tacky::type tacky_matrixrtc {
             return
         }
         set m [dict getdef [dict create {*}[$self Live $jid]] $sender|$dev ""]
-        if {$m eq "" && [set was [$self GoneIdentity $jid $sender|$dev]] ne "" && [llength [set ik [CallKeyOf $c]]]} {
-            # Out for a moment, and their key here before their membership.
-            $self GoneKey $jid $was {*}$ik
-            return
-        }
-        if {$m eq ""} {
-            jlog inform "matrixrtc: a call key from $sender $dev, who is not in $jid's call, dropped"
-            incr Refused
-            return
-        }
         set ik [CallKeyOf $c]
+        if {$m eq "" && $ik ne ""} {
+            # A device sends its key beside its membership, and either may
+            # come first.
+            jlog inform "matrixrtc: a call key from $sender $dev, who is not in $jid's call yet, held"
+            set held [lrange [dict get $Sess $jid early_keys] end-[expr {[V EARLY_KEYS] - 2}] end]
+            dict set Sess $jid early_keys [list {*}$held [list [tacky::clock milliseconds] $sender $dev $c]]
+            return
+        }
         lassign $ik index key
         if {$ik eq ""} {
             jlog inform "matrixrtc: a malformed call key from $sender $dev dropped"
@@ -2163,6 +2168,19 @@ tacky::type tacky_matrixrtc {
         dict set Sess $jid peer_keys $identity $index $key
         jlog inform "matrixrtc: call key $index of $sender $dev taken for $jid"
         $self Touch $jid
+    }
+
+    # The member KEY is in the call: the keys held for them.
+    method EarlyKeys {jid key} {
+        set mine {}
+        set others {}
+        foreach e [dict get $Sess $jid early_keys] {
+            lassign $e at sender dev
+            if {[tacky::clock milliseconds] - $at >= [V EARLY_KEY_MS]} continue
+            if {"$sender|$dev" eq $key} { lappend mine $e } else { lappend others $e }
+        }
+        dict set Sess $jid early_keys $others
+        foreach e $mine { $self OnKey {*}[lrange $e 1 end] }
     }
 
     # =====================================================================

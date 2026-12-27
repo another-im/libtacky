@@ -22,6 +22,7 @@ if 0 {
       RoomTaken, Rebind, Unbind   the bridge's (bridge.tcl)
       TakeNative CHAT ?ON?, NativeFacts, NativeRoomId, IsMegolm, IsRoomChat   ours
       ChatWasEncrypted CHAT, KeptSealed CHAT, SealedSeen CHAT
+      RoomSaysSealed ROOM    whether that room itself is, whatever the chat was before
       ChatEncrypts CHAT, GatewaySealed   a gateway's chat known as encrypted by
                              the gateway's word alone; all of those known
       NativeWait, NativeWaitDone   the queue's: a send waits for the members
@@ -218,16 +219,25 @@ tacky::type tacky_matrix_chatrooms {
             unknown { return 1 }
         }
         dict set r encrypted 1
+        dict set r by_lines 1
         dict set r algorithm $::tacky::xmpp::client::matrix::MEGOLM
         $olmrows Put room/$room $r
         return 1
+    }
+
+    # Whether ROOM itself is encrypted, by its own word: not for the chat's
+    # lines alone (RoomSealed's by_lines), which may be of a room before it.
+    method RoomSaysSealed {room} {
+        set r [$olmrows Get room/$room]
+        expr {[dict getdef $r encrypted 0] && ![dict getdef $r by_lines 0]}
     }
 
     # ROOM is encrypted, by ALGORITHM, its session's length by PERIODS
     # (m.room.encryption's rotation_period_*); it never goes back.
     method RoomEncrypts {room algorithm {periods {}}} {
         set r [$olmrows Get room/$room]
-        if {$r eq "" || [dict getdef $r encrypted 0]} return
+        if {$r eq "" || [$self RoomSaysSealed $room]} return
+        dict unset r by_lines
         $olmrows Put room/$room [dict merge $r [dict create encrypted 1 algorithm $algorithm] $periods]
         $matrix EmitState [dict get $r jid]
     }
@@ -415,6 +425,7 @@ tacky::type tacky_matrix_chatrooms {
             encrypted [expr {$alg ne "" || [dict getdef $old encrypted 0]}] \
             algorithm [if {$alg ne ""} {string cat $alg} else {dict getdef $old algorithm ""}] \
             fetched_at [tacky::clock milliseconds]]]
+        if {$alg eq "" && [dict getdef $old by_lines 0]} { dict set r by_lines 1 }
         set wasEnc [dict getdef $old encrypted 0]
         $olmrows Put room/$id $r
         dict set r encrypted [$self RoomSealed $id [Bare $chat]]

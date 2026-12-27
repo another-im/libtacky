@@ -1335,6 +1335,35 @@ test matrixrtc-a-room-without-encryption-has-no-call-for-us \
         lappend out [llength [::mxr::ev <Warning>]] [c groupcall in_call -jid $::mxg::BOBJID]
     } -result {{{matrixrtc room-unencrypted} {matrixrtc room-unencrypted}} 2 1 0 0 2 1}
 
+# The peer left the encrypted chat and opened another: one address, two rooms.
+foreach {mxr_name mxr_known} {known 1 by-its-lines-only 0} {
+    test matrixrtc-a-chat-that-is-another-room-now-without-encryption-$mxr_name \
+        {a DM that was encrypted is a new room without encryption: join and start are refused room-unencrypted and nothing of the call is written, by the room's row or by the chat's encrypted lines alone; a room that turns encrypted takes the call} \
+        {*}$::mxr::env -body [string map [list @KNOWN@ $mxr_known] {
+            set old [::mxr::plainDm 1]
+            c message send -chat $::mxg::BOBJID -body hello
+            ::mxg::pump
+            set enc [c matrix ChatWasEncrypted $::mxg::BOBJID]
+            if {!@KNOWN@} {
+                # As a start finds it that has the lines and no row.
+                c.matrix.rows Del room/$old
+                c.matrix.chatrooms SealedSeen $::mxg::BOBJID
+            }
+            dict unset ::mxg::Rooms $old
+            set new [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
+            foreach verb {{join -jid} {start -chat}} {
+                c groupcall {*}$verb $::mxg::BOBJID
+                ::mxg::pump
+            }
+            set out [list $enc [lmap e [::mxr::ev <Warning>] { dict get $e -code }] [llength $::mxr::Sends] \
+                [c groupcall in_call -jid $::mxg::BOBJID]]
+            dict set ::mxg::Rooms $new encrypted 1
+            c groupcall join -jid $::mxg::BOBJID
+            ::mxg::pump
+            lappend out [c groupcall in_call -jid $::mxg::BOBJID]
+        }] -result {1 {room-unencrypted room-unencrypted} 0 0 1}
+}
+
 test matrixrtc-a-call-asked-before-the-room-join-waits-for-it \
     {a call asked in a room the gateway has us not in yet: nothing is written; once the join is through, an encrypted room's call goes, one without encryption is refused room-unencrypted, and with no join at all it fails after ROOM_WAIT_MS} \
     {*}$::mxr::env -body {
@@ -1684,6 +1713,22 @@ proc ::mxr::bobNow {} {
     list [dict getdef $p stream ""] [dict getdef $p encrypted ""] [dict getdef $p video_muted ""]
 }
 
+test matrixrtc-a-camera-turned-on-after-the-join-is-video \
+    {bob joined with sound alone: his row's video is false till he has a camera's track, and stays true while that is muted; a shared screen makes none} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set mic [dict create sid TR_a kind audio source 2 muted 0]
+        lmap tracks [list [list $mic] [list $mic [dict create sid TR_s kind video source 3 muted 0]] \
+                [list $mic [dict create sid TR_v kind video source 1 muted 0]] \
+                [list $mic [dict create sid TR_v kind video source 1 muted 1]]] {
+            ::mxr::sfu [dict create type ParticipantUpdate participants [list [dict create sid PA_bob \
+                identity "$::mxg::BOB:BOBPHONEAA" tracks $tracks]]]
+            ::mxg::pump
+            set p [lindex [dict get [lindex [::mxr::ev <State>] end] -participants] 0]
+            list [dict get $p video] [dict get $p video_muted]
+        }
+    } -result {{0 0} {0 0} {1 0} {1 1}}
+
 test matrixrtc-a-member-out-for-a-moment-is-heard-again \
     {bob's membership ends and comes back while he stays at the SFU: his key (and one that came meanwhile) is set again, his tracks are his to the cryptor again, his picture and mute shown; nobody sends any of it anew} \
     {*}$::mxr::env -body {
@@ -1702,7 +1747,7 @@ test matrixrtc-a-member-out-for-a-moment-is-heard-again \
     } -result {{{0 K}} 2 {{0 K} {0 K} {1 L}} {tr3 tr4 tr3 tr4} 1 1}
 
 test matrixrtc-a-members-keys-are-kept-for-a-while-only \
-    {bob back after GONE_KEYS_MS: his tracks are his again, his old key is not set, and a key of his that comes while he is out so long is refused} \
+    {bob back after GONE_KEYS_MS: his tracks are his again, his old key is not set, and the key he sends just before he is back is} \
     {*}$::mxr::env -body {
         set ::tacky::xmpp::client::matrixrtc::GONE_KEYS_MS 30
         ::mxr::joined
@@ -1715,7 +1760,31 @@ test matrixrtc-a-members-keys-are-kept-for-a-while-only \
         ::mxg::pump
         set ::tacky::xmpp::client::matrixrtc::GONE_KEYS_MS 60000
         list [::mxr::bobsSet] [lmap c [::mxr::lk::calls cryptor bind_track] { lindex $c 1 }] [lindex [::mxr::bobNow] 1]
-    } -result {{{0 K}} {tr3 tr3} 0}
+    } -result {{{0 K} {1 L}} {tr3 tr3} 1}
+
+test matrixrtc-a-key-before-its-senders-membership-is-held \
+    {a key of a device not in the call: set once its membership comes, not after EARLY_KEY_MS, and at most EARLY_KEYS of them are held, the oldest going first} \
+    {*}$::mxr::env -body {
+        set was [list $::tacky::xmpp::client::matrixrtc::EARLY_KEY_MS $::tacky::xmpp::client::matrixrtc::EARLY_KEYS]
+        ::mxr::joined
+        set out {}
+        foreach {ms max} {60000 64 30 64 60000 2} {
+            set ::tacky::xmpp::client::matrixrtc::EARLY_KEY_MS $ms
+            set ::tacky::xmpp::client::matrixrtc::EARLY_KEYS $max
+            set ::tacky::xmpp::client::matrixrtc::GONE_KEYS_MS 0
+            ::mxr::bobLeaves $::mxg::BOBJID
+            set n [llength [::mxr::bobsSet]]
+            foreach {i k} {1 L 2 M 3 N} { ::mxr::bobsKey $i $k }
+            set early [expr {[llength [::mxr::bobsSet]] - $n}]
+            after 40
+            ::mxr::bobJoins $::mxg::BOBJID
+            ::mxg::pump
+            lappend out [list $early [lrange [::mxr::bobsSet] $n end]]
+        }
+        set ::tacky::xmpp::client::matrixrtc::GONE_KEYS_MS 60000
+        lassign $was ::tacky::xmpp::client::matrixrtc::EARLY_KEY_MS ::tacky::xmpp::client::matrixrtc::EARLY_KEYS
+        set out
+    } -result {{0 {{1 L} {2 M} {3 N}}} {0 {}} {0 {{2 M} {3 N}}}}
 
 test matrixrtc-a-member-who-left-the-sfu-too-brings-new-tracks \
     {bob out of the room's call and off the SFU, then back: his key stands, his old tracks and picture do not} \

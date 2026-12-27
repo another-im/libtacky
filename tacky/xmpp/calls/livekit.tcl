@@ -1462,6 +1462,15 @@ tacky::type::macro livekit_engine {ns} {
         return $out
     }
 
+    # Whether a member has a camera's track at an SFU, muted or not: one who
+    # joined with sound alone may have turned it on since.
+    method HasCamera {jid identity} {
+        foreach t [$self MemberTracks $jid $identity] {
+            if {[dict getdef $t kind audio] eq "video" && [dict getdef $t source 0] ne [V SRC_SCREEN]} { return 1 }
+        }
+        return 0
+    }
+
     # Track SIDS subscribed (ON 1) or unsubscribed at the SFU of the
     # connection that carries each (ptracks; one not listed anywhere is
     # the call's own connection's). The frames go out with the next flush
@@ -1933,17 +1942,12 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid gone $identity $g
     }
 
-    # Who of the gone the member KEY was, "" for nobody: a key of theirs that
-    # overtook their membership is kept with the others (GoneKey).
+    # Who of the gone the member KEY was, "" for nobody.
     method GoneIdentity {jid key} {
         dict for {identity g} [$self SG $jid gone] {
             if {[dict get $g key] eq $key} { return $identity }
         }
         return ""
-    }
-
-    method GoneKey {jid identity index key} {
-        dict set Sess $jid gone $identity keys $index $key
     }
 
     # Keys kept no longer than their time.
@@ -3145,8 +3149,10 @@ tacky::type::macro livekit_engine {ns} {
             set screen ""
             set watching 0
             set mute {audio_muted 0 video_muted 0}
+            set has_video [expr {[dict get $m intent] eq "video"}]
             if {$in} {
                 set s [dict get $Sess $jid]
+                if {!$has_video} { set has_video [$self HasCamera $jid $identity] }
                 if {[dict exists [dict get $s peers] $k]} { set leg connecting }
                 if {[$self IdentityAt $jid $identity]} { set leg active }
                 set enc [dict exists [dict get $s got_keys] $identity]
@@ -3159,7 +3165,7 @@ tacky::type::macro livekit_engine {ns} {
             set watch [expr {[V SCREEN_OPT_IN] ? [list watching $watching] : {}}]
             lappend people [dict create nick [dict get $m user] \
                 jid [$self PeerJid $jid $m] joined 1 \
-                video [expr {[dict get $m intent] eq "video"}] leg $leg reason "" warning "" \
+                video $has_video leg $leg reason "" warning "" \
                 stream $stream screen $screen {*}$watch encrypted $enc {*}$mute {*}[dict getdef $m extra {}] \
                 {*}[expr {[dict exists [dict getdef $m extra {}] occupant_id] ? {} : [list occupant_id $k]}]]
         }
