@@ -1396,6 +1396,17 @@ tacky::type::macro livekit_engine {ns} {
         set again [expr {[dict getdef [dict get $Sess $jid track_ids] $track ""] eq $identity}]
         dict set Sess $jid track_ids $track $identity
         if {[dict get $ev kind] eq "audio"} {
+            # Kept off (SetDeafen, SetListen), and the SFU subscribed us
+            # all the same: we asked before it had done so, right after a
+            # join or a move. Said again now that it has (issue #168); the
+            # track is attached for when the sound comes back.
+            if {[$self SoundOff $jid $identity]} {
+                set tsid [MsidTrack [$self ConnSdp $jid $conn] [dict getdef $ev mid ""]]
+                if {$tsid ne ""} {
+                    $self SubscribeSids $jid [list $tsid] 0
+                    $self FlushAll $jid
+                }
+            }
             if {!$again} { $self MediaCatch $jid attachAudio $pc $track }
         } else {
             # Their camera's stream or their shared screen's, as the SFU

@@ -954,6 +954,34 @@ namespace eval ::test::muxvoice_int {
             list $s [expr {$jwt1 ne "" && $jwt1 ne $jwt0}] [expr {$k ne ""}] [hears $h $A] [hears $h $B]
         } -result {joined 1 1 1 1}
 
+    test mux-voice-deafened-through-a-rejoin \
+        {vox1 deafened, then given a new session at the SFU (a full rejoin, as after a move): the SFU subscribes it to the others by itself, and it hears nobody all the same (issue #168); undeafened it hears again} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable VC
+            set cl [c $A]
+            callOk $A muxvoice set_deafen -jid $VC -enabled 1
+            settle 1000
+            set out {}
+            for {set i 0} {$i < 3} {incr i} {
+                set jwt0 [$cl muxvoice SG $VC jwt]
+                $cl muxvoice OnLk $VC {type Leave action RECONNECT}
+                set end [expr {[clock milliseconds] + 30000}]
+                while {([catch {$cl muxvoice SG $VC state} s] || $s ne "joined" || [$cl muxvoice SG $VC jwt] eq $jwt0)
+                        && [clock milliseconds] < $end} { settle 100 }
+                settle 4000
+                set h [hearing $VC [list $A $B]]
+                puts "    deafened, after rejoin $i ($s): $h"
+                lappend out [expr {[lindex [dict get $h $A] 0] < 20}]
+            }
+            callOk $A muxvoice set_deafen -jid $VC -enabled 0
+            settle 3000
+            set h [hearing $VC [list $A $B]]
+            puts "    undeafened: $h"
+            lappend out [hears $h $A]
+        } -result {1 1 1 1}
+
     test mux-voice-resume \
         {vox1's SFU WebSocket cut (as a network change leaves it): the call resumes (joined again) and vox1 and vox2 still hear each other} \
         {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {

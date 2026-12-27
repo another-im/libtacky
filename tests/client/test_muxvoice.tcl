@@ -1516,6 +1516,24 @@ test muxvoice-set-listen-keeps-their-sound-off-through-new-tracks-undeafen-and-a
         lappend a [subs_since $n]
     } -result {{{lk1 TR-b 0} {lk1 {TS-b TSA-b} 0} {lk1 TR-c 0}} {{lk1 TS-b 1}} {{lk1 TA-a 0} {lk1 TA-a 1}} {{lk1 {TR-b TR-c TSA-b} 1}}}
 
+test muxvoice-a-sound-that-comes-though-deafened-is-refused-again \
+    {the SFU subscribes us to bob's microphone after we, deafened, asked it not to (issue #168): his track coming, the same is asked again, and undeafened his sound is subscribed; with nothing off a track asks for nothing} \
+    {*}$vc_env -body {
+        joined [list [bob 0]]
+        c muxvoice set_deafen -jid $VC -enabled 1
+        pump
+        set n [llength [::vc::lk::calls session subscribe]]
+        bob_track 3 TR-b audio
+        set a [list [subs_since $n]]
+        set n [llength [::vc::lk::calls session subscribe]]
+        c muxvoice set_deafen -jid $VC -enabled 0
+        pump
+        lappend a [subs_since $n]
+        set n [llength [::vc::lk::calls session subscribe]]
+        bob_track 3 TR-b audio
+        lappend a [subs_since $n]
+    } -result {{{lk1 TR-b 0}} {{lk1 TR-b 1}} {}}
+
 test muxvoice-set-listen-on-while-deafened-waits-for-the-undeafen \
     {bob heard again while we are deafened subscribes nothing; the undeafen then subscribes his sound with the rest} \
     {*}$vc_env -body {
