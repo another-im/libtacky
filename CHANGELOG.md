@@ -55,6 +55,7 @@ Security
 Fixes
 - notify: with the inbox of a locked store full, `<Sealed>` and `<SealedRead>` still tell of new messages and of chats read elsewhere; they stopped
 - omemo: on a server with a low rate limit a new device can be written to 0.1 to 1.3 s after its first sign-in, it took 5 to 8 s: its first bundles hold 25 pre-keys, filled up to 100 half a minute later, and what can wait goes behind them and the device lists
+- omemo: a new device's keys are the same identity under both OMEMO versions for a client that compares them; one built on python-omemo that speaks both refused the messages of about every other new device
 - caps: this client's own version is not asked for over the network
 - avatar: on Openfire a nickname set right after a new picture no longer brings the old picture back in the vCard
 - omemo: a message to a contact whose device list is being read again waits for that read, 5 s at most

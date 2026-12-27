@@ -108,6 +108,17 @@ pub fn ed25519_identity(secret: &Key) -> Key {
     public
 }
 
+/// Whether the point of the clamped X25519 `secret` has its sign bit clear
+/// by itself, so that [`sign`] and [`sign_ed25519`] sign under one point.
+pub fn sign_bit_clear(secret: &Key) -> bool {
+    let mut clamped = Zeroizing::new(*secret);
+    clamped[0] &= 0xf8;
+    clamped[31] &= 0x7f;
+    clamped[31] |= 0x40;
+    let k = Zeroizing::new(Scalar::from_bytes_mod_order(*clamped));
+    EdwardsPoint::mul_base(&k).compress().as_bytes()[31] & 0x80 == 0
+}
+
 /// Sign `message` as XEdDSA's specification does with the X25519 `secret`:
 /// a standard Ed25519 signature under [`ed25519_identity`], `random` the
 /// specification's Z in the nonce.

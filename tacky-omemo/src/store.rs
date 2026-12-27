@@ -126,9 +126,18 @@ pub struct Store {
 
 impl Store {
     /// A new device: a fresh identity, a signed pre-key and [`PREKEYS`]
-    /// pre-keys.
+    /// pre-keys. The identity is one whose Ed25519 point has its sign bit
+    /// clear, every other key: OMEMO 0.3's signature names the point's own
+    /// sign and OMEMO 2's bundle always the clear one, so that a peer that
+    /// reads both and compares (python-omemo) held any other for two
+    /// identities and refused our key exchanges.
     pub fn generate() -> Result<Self, Error> {
-        let identity = KeyPair::generate()?;
+        let identity = loop {
+            let pair = KeyPair::generate()?;
+            if crate::xeddsa::sign_bit_clear(&pair.secret) {
+                break pair;
+            }
+        };
         let signed = SignedPreKey::generate(1, &identity)?;
         let mut store = Store { identity, signed, previous: None, prekeys: Vec::with_capacity(PREKEYS), next_id: 2, accepted: Vec::new(), spent: Vec::new(), holding: false };
         store.refill_prekeys()?;
@@ -755,6 +764,20 @@ mod tests {
         let store = Store::generate().unwrap();
         wiped_on_drop(&store.to_bytes());
         wiped_on_drop(&store.signed.to_bytes());
+    }
+
+    /// A reader of both profiles (python-omemo) takes one identity from
+    /// either bundle: the Ed25519 point of OMEMO 0.3's key under the sign bit
+    /// its signature carries is the key OMEMO 2's bundle publishes.
+    #[test]
+    fn both_bundles_of_a_new_device_name_one_ed25519_identity() {
+        for _ in 0..24 {
+            let store = Store::generate().unwrap();
+            let legacy = store.bundle();
+            let mut point = xeddsa::montgomery_to_ed25519(&legacy.identity).unwrap();
+            point[31] |= legacy.signed_prekey.2[63] & 0x80;
+            assert_eq!(point, store.bundle_for::<V2>().identity);
+        }
     }
 
     #[test]

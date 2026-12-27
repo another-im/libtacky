@@ -461,6 +461,7 @@ proc server_unfriend {a b {timeout 10000}} {
             [tacky client $acc] roster remove -jid $peer
         }
     }
+    set again [expr {[clock milliseconds] + 2000}]
     foreach {acc peer} [list $a $b $b $a] {
         while {[set sub [tacky roster subscription -acc $acc -jid $peer]] ne ""} {
             if {[clock milliseconds] > $deadline} {
@@ -469,6 +470,14 @@ proc server_unfriend {a b {timeout 10000}} {
             # A push that left the item at none (the other's removal came
             # first) is removed here too.
             if {$sub eq "none"} { [tacky client $acc] roster remove -jid $peer }
+            # Two removals that cross: ejabberd's push of the one may come
+            # after the other's. The roster is asked for, and what is left
+            # removed, every 2 s.
+            if {[clock milliseconds] > $again} {
+                set again [expr {[clock milliseconds] + 2000}]
+                [tacky client $acc] roster request
+                [tacky client $acc] roster remove -jid $peer
+            }
             after 100 [list set ${ns}(tick) 1]
             vwait ${ns}(tick)
         }

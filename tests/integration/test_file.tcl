@@ -565,6 +565,15 @@ namespace eval ::test::file_int {
             file mkdir $dir
             set out {}
             foreach bot [list $BOT_LEGACY $BOT_V2] {
+                # A device of romeo's an earlier suite left on the 0.3 list
+                # alone, stopped between the two, reads the url only and
+                # rightly has the file keep its type for it: left out here.
+                set c [tacky client $::test::file_int::ROMEO]
+                foreach row [$c omemo trust_list -jid $::test::file_int::ROMEO] {
+                    if {[dict get $row profiles] ne "legacy"} continue
+                    tacky omemo trust -acc $::test::file_int::ROMEO -jid $::test::file_int::ROMEO \
+                        -device [dict get $row device] -state untrusted
+                }
                 set p [file join $dir holiday-[clock microseconds].png]
                 set f [open $p wb]; puts -nonewline $f [string repeat "png-ish " 200]; close $f
                 lassign [sendToBot $bot $p] fn ct url
