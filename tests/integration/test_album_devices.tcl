@@ -193,11 +193,17 @@ namespace eval ::test::album_devices {
         variable B
         variable C
         foreach c [list $A $B $C [tacky client $JULIET]] name {A B C J} {
+            foreach p {v2 legacy} {
+                puts stderr "album-dev omemo $name $p: device=[catch {$c omemo DeviceId} d]/$d\
+                    romeo=[$c omemo ListOf $ROMEO $p] juliet=[$c omemo ListOf $JULIET $p]"
+            }
             foreach e [$c conn console 1] {
                 set xml [dict get $e xml]
                 if {![string match "*file-sharing*" $xml] && ![string match "*attach-to*" $xml]
                         && ![string match "*<body>*" $xml]} continue
-                puts stderr "album-dev wire $name [dict get $e dir]: [string range $xml 0 700]"
+                # Whom an encrypted one is for: past what is shown of it below.
+                set for [lmap {all id} [regexp -all -inline {rid=['"](\d+)} $xml] {set id}]
+                puts stderr "album-dev wire $name [dict get $e dir] rids={$for}: [string range $xml 0 700]"
             }
             foreach m [rows $c [expr {$name eq "J" ? $ROMEO : $JULIET}]] {
                 if {[dict get $m timestamp] <= $::test::album_devices::Mark} continue
