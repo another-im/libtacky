@@ -227,7 +227,7 @@ tacky::type tacky_messagestore {
             attachSourcesPending
         }
         removal {
-            DropRow UnshownUrls showsUrl clearChat ClearDelete Scrub deleteRows dropFiles
+            DropRow AppGone InfoRowsOf UnshownUrls showsUrl clearChat ClearDelete Scrub deleteRows dropFiles
             isDeleted deletedId archiveForeign archived attachmentLists omemoAttachmentLists
         }
         inviterows {

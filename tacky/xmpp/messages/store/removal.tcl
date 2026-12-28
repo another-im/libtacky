@@ -37,11 +37,8 @@ tacky::type tacky_messagestore_removal {
         # A WebXDC app (XEP-0491, webxdc.tcl): its instance is the row's
         # thread, its state the updates filed under it, which go with it
         # unless another row of the chat is the same app.
-        set app [dict get $row thread]
-        if {$app ne "" && "webxdc" in [dict get $row media]
-                && ![$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
-                    AND chat_jid=$chatJid AND thread=$app AND kind='message'
-                    AND instr(media, 'webxdc') > 0}]} {
+        set app [$self AppGone $chatJid $row]
+        if {$app ne ""} {
             $db eval {DELETE FROM webxdc_update WHERE account_id=$account
                 AND chat_jid=$chatJid AND instance=$app}
             $db eval {DELETE FROM webxdc_instance WHERE account_id=$account
@@ -49,6 +46,32 @@ tacky::type tacky_messagestore_removal {
         }
         foreach a [dict get $row attachments] { lappend urls [dict getdef $a url ""] }
         return $urls
+    }
+
+    # The WebXDC app that went from the chat with $row, a row deleted: its
+    # thread, or "" for a row that was none, or while another row of the
+    # chat is the same app.
+    method AppGone {chatJid row} {
+        set app [dict get $row thread]
+        if {$app eq "" || "webxdc" ni [dict get $row media]
+                || [$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND thread=$app AND kind='message'
+                    AND instr(media, 'webxdc') > 0}]} { return "" }
+        return $app
+    }
+
+    # The rows of what the updates of the app $app said (webxdc.tcl
+    # InfoRow), and no other notice's: they go as the app's message does.
+    method InfoRowsOf {chatJid app} {
+        if {$app eq ""} { return {} }
+        set out {}
+        $db eval {SELECT timestamp AS ts, notice AS n FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND kind='message' AND instr(notice, 'webxdc_info') > 0} {
+            if {[catch {list [dict get $n type] [dict get $n app_id]} is]
+                    || [lindex $is 0] ne "webxdc_info" || [lindex $is 1] ne $app} continue
+            lappend out [$ms rowAt $chatJid $ts]
+        }
+        return $out
     }
 
     # Of $urls, those no live row of the account shows, once each, sorted:
@@ -198,7 +221,9 @@ tacky::type tacky_messagestore_removal {
 
     # Delete the message rows of $chatJid whose ids (chat_message.id) are
     # $ids (`message delete`), with the captions folded into each
-    # (foldCaption): the row a view draws is the file and its words. With
+    # (foldCaption): the row a view draws is the file and its words, and
+    # with a WebXDC app's last message the rows of what its updates said
+    # (InfoRowsOf). With
     # `preserve_history` on (the default) nothing is deleted: each row moves
     # to message_archive as clearChat moves one, its revisions, reactions
     # and downloaded files kept. Off, each is deleted with its revisions,
@@ -238,7 +263,9 @@ tacky::type tacky_messagestore_removal {
                     lappend rows $cap
                 }
             }
-            foreach row $rows {
+            # The list grows: an app's info rows follow it.
+            for {set i 0} {$i < [llength $rows]} {incr i} {
+                set row [lindex $rows $i]
                 set ts [Int [dict get $row timestamp]]
                 # A run deleted: the messages it counted are unread no more.
                 # Their ids stay, so the archive read again does not count
@@ -274,6 +301,11 @@ tacky::type tacky_messagestore_removal {
                     lappend urls {*}[$self DropRow $chatJid $row]
                 }
                 lappend gone [dict get $row id]
+                foreach info [$self InfoRowsOf $chatJid [$self AppGone $chatJid $row]] {
+                    if {[dict exists $seen [dict get $info id]]} continue
+                    dict set seen [dict get $info id] 1
+                    lappend rows $info
+                }
             }
         }
         if {$keep} {

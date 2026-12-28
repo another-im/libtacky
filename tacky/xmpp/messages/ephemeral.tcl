@@ -695,6 +695,9 @@ tacky::type tacky_ephemeral {
             catch {$client message TidyQuotes}
             $client emit message <Expired> -jid $chat -id $id -timestamp $ts \
                 -message_id [dict getdef [dict get $gone row] id ""]
+            if {[llength [dict getdef $gone infos {}]]} {
+                $client emit message <Deleted> -jid $chat -ids [dict get $gone infos]
+            }
         }
         $self Arm
     }

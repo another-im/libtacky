@@ -71,7 +71,7 @@ tacky::type tacky_messagestore_expiry {
     # XEP-0466 has it ("after which a message MUST be discarded"): the row,
     # its revisions, the reactions, votes, patches and aliases that name
     # it, an archived copy of it; answers {row R urls U}, the row as it
-    # was and the urls of its files that no live row still shows, for
+    # was (with `infos`, the ids of the rows a WebXDC app took with it, InfoRowsOf, where there were any) and the urls of its files that no live row still shows, for
     # message.tcl UncacheUrls. "" when there was no such row.
     method expireRow {chatJid ts} {
         set ts [Int $ts]
@@ -87,6 +87,11 @@ tacky::type tacky_messagestore_expiry {
         set ids [RowWireIds $db $account $row]
         $db transaction {
             set urls [$ms DropRow $chatJid $row]
+            set infos {}
+            foreach info [$ms InfoRowsOf $chatJid [$ms AppGone $chatJid $row]] {
+                $ms DropRow $chatJid $info
+                lappend infos [dict get $info id]
+            }
             # The ids it went by, kept a while (the newest MaxGoneIds of the
             # chat): a correction, retraction, reaction or vote that names
             # it after its end is dropped, not held as a pending patch for
@@ -105,7 +110,7 @@ tacky::type tacky_messagestore_expiry {
         }
         set out [$ms UnshownUrls $urls]
         $ms Scrub
-        return [list row $row urls $out]
+        return [list row $row urls $out {*}[if {[llength $infos]} {list infos $infos}]]
     }
 
     # Whether $id named an ephemeral row of the chat whose end has passed

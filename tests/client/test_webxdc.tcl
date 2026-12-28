@@ -1422,6 +1422,52 @@ test webxdc-an-archives-info-is-not-told-as-new \
         lappend out [lsort $::wx_new]
     } -result {2 {} Three. {} {Early. media}}
 
+# Juliet's app $app (its .xdc $name) and an info of it.
+proc wx_app_with_info {app name info} {
+    set was $::APP
+    set ::APP $app
+    wx_widget_from_juliet $app https://up.example.com/$name.xdc
+    wx_from_juliet i-$app-$name chat [wx_full "" "" $info]
+    set ::APP $was
+}
+# The ids of the app's own rows, and what the history says.
+proc wx_app_ids {app} {
+    lmap m [wx_rows juliet@capulet.lit] {
+        if {[dict getdef $m thread ""] ne $app} continue
+        dict get $m id
+    }
+}
+proc wx_words {} {
+    lsort [lmap m [wx_rows juliet@capulet.lit] {
+        if {[dict getdef $m content body ""] eq ""} continue
+        dict get $m content body
+    }]
+}
+
+test webxdc-an-app-deleted-takes-its-infos-with-it \
+    {deleting an app's message takes the info rows of that app, named by <Deleted>, and nothing else: not another app's, not a message that says the same words; while another row is the same app they stay; with the history kept and without, and where the message's time is up} \
+    {*}$wx_common -body {
+        set out {}
+        tacky listen -tag wx3 message <Deleted> {apply {{ev} { lappend ::wx_gone [llength [dict get $ev -ids]] }}}
+        foreach keep {1 0} {
+            tacky setting set -key preserve_history -value $keep
+            set ::wx_gone {}
+            wx_app_with_info one$keep a "Of one."
+            wx_app_with_info one$keep b "Of one too."
+            wx_app_with_info two$keep c "Of two."
+            $::_client conn feed [j message -type chat -id m$keep -from juliet@capulet.lit/phone { j body -body "webxdc_info one$keep" }]
+            update
+            foreach id [wx_app_ids one$keep] {
+                lappend out [tacky message delete -acc $acc -chat juliet@capulet.lit -ids [list $id]] [wx_words]
+            }
+            lappend out $::wx_gone
+            tacky message delete -acc $acc -chat juliet@capulet.lit -ids [lmap m [wx_rows juliet@capulet.lit] { dict get $m id }]
+        }
+        wx_app_with_info three d "Of three."
+        set ts [dict get [lindex [lsort -command {apply {{a b} { expr {[dict get $a timestamp] - [dict get $b timestamp]} }}} [wx_rows juliet@capulet.lit]] 0] timestamp]
+        lappend out [llength [dict getdef [$::_client message messagestore expireRow juliet@capulet.lit $ts] infos {}]] [wx_words]
+    } -result {1 {{Of one too.} {Of one.} {Of two.} {webxdc_info one1}} 3 {{Of two.} {webxdc_info one1}} {1 3} 1 {{Of one too.} {Of one.} {Of two.} {webxdc_info one0}} 3 {{Of two.} {webxdc_info one0}} {1 3} 1 {}}
+
 test webxdc-href-and-address-forms {clean_href keeps what stays in the app; jid_addr writes Android's Uri.encode with @/+ left alone; notify_text one line, bounded} -body {
     list [lmap h {index.html#about #a page.html?x=1:2 sub/p.html a%2fb
             /x //h/x http://x javascript:1 ../x a/../b %2e%2E/x a%2f..%2fb a\\b "a b" ""} { webxdc::clean_href $h }] \
