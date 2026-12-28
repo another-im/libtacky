@@ -36,6 +36,7 @@ Fixes
 - message: a one-to-one line that follows another within seconds stands below it also when the link dropped between them, or the server's clock is up to five seconds off ours. One read live stands at its arrival and one from the archive or the offline store at the server's stamp (whole seconds on Prosody with an SQL store other than SQLite), so the later could stand above the earlier, for good. A live line, in a room too, goes below what the archive has brought already, though that is stamped a little after now
 - muc: an anonymous login refused by an encrypted channel of MUX 0.4 is told the service's words (join it with an account), as with older MUX; it was told the channel is of a kind this client cannot join
 - mam: on a server that does not announce `urn:xmpp:sid:0`, one place in the archive it no longer knows (expired, removed) does not turn every later page of the session to go by time. Where the archive stamps whole seconds and one second held more messages than a page, the reading stopped there and the messages after it were not shown
+- chats: a pin for everybody that the room we are in refused is taken back here (`<SharedPins>`); it stayed shown to us alone. Say that it was refused where a pin you just made goes
 
 ## 1.5-rc6 — 2026-12-28
 

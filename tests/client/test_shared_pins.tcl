@@ -591,6 +591,25 @@ test sharedpin-s9-a-bounce-puts-it-back \
         list [sp_pins alice@example.com] $::spEvents
     } -result {{} {{alice@example.com o1} {alice@example.com {}}}}
 
+test sharedpin-s9-a-room-s-refusal-puts-it-back \
+    {a room we are in refuses our marker (MUX: no right to pin): the pin state is as before; an occupant's error says nothing} \
+    {*}$sp_env -body {
+        sp_join moderator member {bob moderator member bob-occ}
+        $::_client message messagestore store [list [dict create timestamp 6000000 \
+            chat_jid $RCHAT from_jid $ROOM/bob body "theirs" server_id s9]]
+        tacky chats pin_shared -acc $acc -jid $RCHAT -id [$::_client message messagestore idAt $RCHAT 6000000]
+        set id [xsearch [lindex [sp_written] end] -get @id]
+        set out {}
+        foreach from [list $ROOM/bob $ROOM] {
+            $::_client conn feed [j message -type error -id $id -from $from -to user@test.example.com/res {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            update
+            lappend out [sp_pins $RCHAT]
+        }
+        set out
+    } -result {{{s9 me 1}} {}}
+
 test sharedpin-s10-forget-drops-the-state \
     {chats Forget and chatsync forgetChat (otr, mtproto forget) drop the chat's shared pins, kept state too} \
     {*}$sp_env -body {

@@ -541,6 +541,8 @@ tacky::type tacky_muc_incoming {
         # Not now, says a room that takes one message at a time: it goes again.
         if {!$fromOccupant && [$client has message]
                 && [$client message RoomSaysWait $roomJid $stanza]} return
+        # A pin for everybody that the room refused: back to what stood.
+        if {!$fromOccupant && [$client has chats]} { catch {$client chats SharedPinBounced $id $roomJid} }
         # A reaction of ours refused (XEP-0444 3.3: a room restricting
         # reactions answers not-acceptable): there is no row to fail, and
         # our set on the message goes back to what it was, told as message

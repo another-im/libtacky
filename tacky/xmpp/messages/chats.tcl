@@ -194,7 +194,7 @@ tacky::type tacky_chats {
         $self SharedList $chat
     }
 
-    # message.tcl OnMessage: an error bounce naming a marker of ours, from
+    # message.tcl OnMessage, muc FailRoomSend: an error bounce naming a marker of ours, from
     # the address it went to and within SHARED_BOUNCE_US of the send, puts
     # the message's entry back as it was before (S9).
     method SharedPinBounced {id from} {
