@@ -616,8 +616,8 @@ test conn-resume-connects-again {resume from suspended dials again with the opti
         c configure -password newer
         set did [c resume]
         list $did [c state] [dict get [mocksession::config [h]] -password] \
-            [lrange [mocksession::calls [h]] end-2 end]
-    } -result {1 connecting newer {suspend configure connect}}
+            [lrange [mocksession::calls [h]] end-3 end]
+    } -result {1 connecting newer {suspend configure configure connect}}
 
 test conn-resume-while-live-is-nothing {resume on a live session leaves it alone} \
     {*}$common \
@@ -1066,6 +1066,20 @@ test conn-a-replaced-stream-asks-onreplaced-and-leaves-the-redial-to-the-session
         list $::_treplaced [dict get [mocksession::config [h]] -resource] \
             [expr {[llength [lsearch -all [mocksession::calls [h]] connect*]] == $before}]
     } -result {1 {res 2} 1}
+
+test conn-a-new-password-reaches-the-sessions-own-redial {a password set on a connected account signed in by its token is the session's at once, for the redial it makes itself; the live stream is left alone} \
+    {*}$common \
+    -body {
+        c configure -autoreconnect 1 -fast-token only -fast-token-mechanism HT-SHA-256-NONE -password ""
+        c connect
+        drive_to_ready
+        set was [dict get [mocksession::config [h]] -password]
+        set before [llength [lsearch -all [mocksession::calls [h]] connect*]]
+        c configure -password {new one}
+        set now [mocksession::config [h]]
+        list $was [dict get $now -password] [dict get $now -fast-token] [c state] \
+            [expr {[llength [lsearch -all [mocksession::calls [h]] connect*]] == $before}]
+    } -result {{} {new one} only connected 1}
 
 test conn-fast-token-rejected-is-forgotten {a fast_token_rejected event clears the token and reaches -onfasttokenrejected} \
     {*}$common \

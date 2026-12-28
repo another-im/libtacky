@@ -188,12 +188,22 @@ namespace eval ::test::account_password_int {
         -cleanup { ::test::account_password_int::cleanup } \
         -body {
             variable ACC
+            variable TIMEOUT
             variable ORIGINAL
             set fast [viaFast]
             set new "pw-[clock microseconds]"
             set r [changeWith $new $ORIGINAL]
             set stored [tacky account get -acc $ACC -field password]
-            set ready [[tacky client $ACC] conn isReady]
+            # A server may end the account's other streams at a change
+            # (anotherim-server: <reset/>, "Password changed"), this one
+            # among them: it is back by itself then, on the new password.
+            after 1000 [list set [namespace current]::tick 1]
+            vwait [namespace current]::tick
+            set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+            while {![set ready [[tacky client $ACC] conn isReady]] && [clock milliseconds] < $deadline} {
+                after 100 [list set [namespace current]::tick 1]
+                vwait [namespace current]::tick
+            }
             list $fast $r [expr {$stored eq $new}] $ready [signIn $new]
         } -result {1 {ok {}} 1 1 1}
 

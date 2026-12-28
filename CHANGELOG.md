@@ -42,6 +42,7 @@ Fixes
 - mam: on a server that does not announce `urn:xmpp:sid:0`, one place in the archive it no longer knows (expired, removed) does not turn every later page of the session to go by time. Where the archive stamps whole seconds and one second held more messages than a page, the reading stopped there and the messages after it were not shown
 - chats: a pin for everybody that the room we are in refused is taken back here (`<SharedPins>`); it stayed shown to us alone. Say that it was refused where a pin you just made goes
 - conn: in a browser a server that names its TLS version (XEP-0515) is signed in to; the page is not told its own version, and each such sign-in was refused as an attack. No server is known to send it yet
+- account: a device signed in by its token stays connected after `change_password` on a server that ends the account's streams then, as ejabberd does. It signed in again with what it had before, was refused, and asked to be linked anew until the next start
 
 ## 1.5-rc6 — 2026-12-28
 

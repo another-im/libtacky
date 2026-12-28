@@ -638,7 +638,10 @@ tacky::type conn {
     # it on enable, so a URL saved while connected reaches the next dial.
     option -url -default ""
     option -username -default ""
-    option -password -default ""
+    # Handed to a configured session at once, as -resource is: a server may end
+    # the streams of an account whose password changed and drop its FAST
+    # tokens, and the session's own redial must have the new password then.
+    option -password -default "" -configuremethod SetLive
     option -anonymous -default 0
     option -sasl2 -default auto
     option -sasl-pin -default ""
