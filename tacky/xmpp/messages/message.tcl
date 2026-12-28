@@ -1113,6 +1113,8 @@ tacky::type tacky_message {
         # ends a link that died hours before. What was read
         # since the sleep began is stamped at the wake, and the walks look
         # under it (walkstarts.tcl Suspect).
+        # (The rooms first, while what they said they are still stands.)
+        $roomwalks Settle
         lassign [$stamps down] heard slept
         $walkstarts dropped $heard $slept
         # A send from here on waits in the session's queue for the next
@@ -1751,6 +1753,7 @@ tacky::type tacky_message {
         if {[xsearch $stanza -get @type] ne "groupchat"} return
         set nick [jid resource $from]
         if {[catch {$client muc is_joined -jid $room} joined] == 0 && $joined} {
+            $roomwalks copyCame ${room}?join
             $client muc OnGroupchatMessage $room $nick $stanza
             return
         }
@@ -4788,6 +4791,7 @@ tacky::type tacky_message {
         set n [$messagestore clearChat $chatJid]
         $replies tidy
         $gwhistory forget $chatJid
+        $roomwalks cleared $chatJid
         $client emit message <Cleared> -jid $chatJid
         $client emit chatlist <Changed>
         return $n

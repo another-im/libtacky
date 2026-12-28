@@ -5809,6 +5809,7 @@ test closemain-a-strangers-share-holds-in-the-archive-walk \
         set out
     } -result {4 w4 {e1 e2} b1}
 
+
 # ---- where a room was read to, against sealed copies and the rest ----------
 
 # A room's line as MUC/Sub hands it over while we are not in the room.
@@ -5840,6 +5841,54 @@ proc keep_in_room {K1 K2 rows} {
     return $a
 }
 
+foreach {what rows script} {
+    after-a-live-line  0 {
+        set f [keep_relock $K2]
+        keep_join $f
+        keep_line $f r9
+        t storage close_main
+        keep_copy [t client alice@example.com] r12
+    }
+    while-out-unheard  1 {
+        keep_copy $f r9
+        t storage close_main
+        keep_copy [t client alice@example.com] r12
+    }
+    twice-with-no-join  0 {
+        t storage close_main
+        keep_copy [t client alice@example.com] r7
+        t storage unlock -mainKey $K2
+        t storage close_main
+        keep_copy [t client alice@example.com] r12
+    }
+} {
+    test keep-a-sealed-copy-stands-for-no-line-before-it-$what \
+        {a room read up to r5 and MUC/Sub copies above lines nobody heard: the unlock asks the room after r5} \
+        {*}$tiers_env -body {
+            set f [keep_in_room $K1 $K2 $rows]
+            eval $script
+            [t client alice@example.com] conn clear
+            t storage unlock -mainKey $K2
+            set f [t client alice@example.com]
+            keep_join $f
+            list [lindex [keep_room_walks $f] 0] \
+                [expr {{line r12} in [lmap r [closetest_rows alice@example.com $keep_room?join] { lindex $r 0 }]}]
+        } -result {r5 1}
+}
+
+test keep-a-copy-in-a-room-with-no-row-holds-its-place-over-a-new-session \
+    {a room read up to r5, no line of it here, that put us out unheard: a copy r9 comes, then a fresh bind; the walk still starts at r5} \
+    {*}$tiers_env -body {
+        set f [keep_in_room $K1 $K2 0]
+        keep_copy $f r9
+        $f conn fire_state waiting
+        $f conn fire_disconnect "session gone"
+        $f conn clear
+        $f conn fire_ready 0
+        keep_join $f
+        list [lindex [keep_room_walks $f] 0] [dict get [$f message roomwalks RoomFrontier $keep_room?join get] value]
+    } -result {peek r5}
+
 test keep-a-sealed-copy-stands-where-it-came \
     {a MUC/Sub copy sealed an hour before the unlock is filed at the time it came, so what is said between the two stands below it} \
     {*}$tiers_env -body {
@@ -5856,6 +5905,36 @@ test keep-a-sealed-copy-stands-where-it-came \
             expr {abs([lindex $r 1] - $came) < 5000000}
         }
     } -result 1
+
+test keep-a-room-left-or-cleared-is-joined-as-new \
+    {a room read up to r5, then left, or its history cleared, or everyone's: after a lock the join asks for the newest page} \
+    {*}$tiers_env -body {
+        set out {}
+        set f [keep_in_room $K1 $K2 1]
+        foreach how {left cleared all} {
+            switch $how {
+                left {
+                    $f muc leave -jid $keep_room
+                    $f conn feed [j presence -type unavailable -from $keep_room/Ann -to alice@example.com/res {
+                        j x -ns http://jabber.org/protocol/muc#user {
+                            j item -affiliation member -role none
+                            j status -code 110
+                        }
+                    }]
+                    update
+                    $f message clear_history -chat $keep_room?join
+                }
+                cleared { $f message clear_history -chat $keep_room?join }
+                all { $f message clear_history }
+            }
+            set f [keep_relock $K2]
+            keep_join $f
+            lappend out [lindex [keep_room_walks $f] 0]
+            keep_line $f r1$how
+            keep_room_read $f r5
+        }
+        set out
+    } -result {peek peek peek}
 
 test keep-a-message-dropped-is-looked-for-by-the-client-that-can \
     {the call tier dropped a message and the link went; the unlock's client never got the stream, another lock comes, the link is resumed: the next unlock asks the newest page} \
@@ -5879,6 +5958,390 @@ test keep-a-message-dropped-is-looked-for-by-the-client-that-can \
         t storage unlock -mainKey $K2
         keep_walk [[t client alice@example.com] conn get_written]
     } -result peek
+
+# A small server with six subscribed rooms and one contact, and short random
+# sequences of what may come between a lock and an unlock (KEEP_FUZZ="FROM TO"
+# runs those seeds by hand; one seed alone replays itself). After a last quiet unlock every
+# line of either archive is in its chat or in a hole of it.
+namespace eval keepfuzz {
+    variable rng 1
+    proc rnd {n} { variable rng; set rng [expr {($rng * 48271) % 2147483647}]; expr {$rng % $n} }
+    proc stamp {us} {
+        return [clock format [expr {$us / 1000000}] -format %Y-%m-%dT%H:%M:%S -gmt 1].[format %06d [expr {$us % 1000000}]]Z
+    }
+    proc c {} { t client alice@example.com }
+    proc say {what} { variable log; lappend log $what }
+
+    proc start {seed} {
+        variable rng [expr {($seed * 2654435 + 7) % 2147483646 + 1}]
+        variable N            ;# the last line's number (the account's go on over the seeds)
+        variable archive      ;# {id us body} each, body "" for no row
+        if {![info exists N]} { lassign {0 {acc {}}} N archive }
+        variable rooms [lmap k {a b c d e f} { string cat room$seed$k@muc.example.com }]
+        variable in {}        ;# room -> whether it has us
+        variable cleared {}   ;# room -> lines up to this number were cleared away
+        variable first {}     ;# room -> lines up to this one were said before its first page was read
+        foreach room $rooms {
+            dict set archive $room {}
+            dict set in $room 0
+            dict set cleared $room $N
+        }
+        variable up 1         ;# the link
+        variable late {}      ;# the ids of those that did
+        variable queue {}     ;# what the session keeps for us while it is down
+        variable asked {}     ;# archive questions not answered: {which iq}
+        variable tier full
+        variable cap [lindex {3 50} [rnd 2]]
+        variable log {}
+        variable peer peer$seed@example.com
+    }
+
+    # What the client wrote since: answered, but for the archive questions.
+    proc serve {} {
+        variable asked; variable in; variable up; variable archive
+        variable rooms
+        for {set i 0} {$i < 50} {incr i} {
+            update
+            if {!$up} return
+            set written [[c] conn get_written]
+            [c] conn clear
+            if {![llength $written]} return
+            foreach st $written {
+                set to [xsearch $st -get @to]
+                if {[dict get $st tag] eq "presence" && [set room [regsub {/.*} $to {}]] in $rooms} {
+                    if {[xsearch $st -get @type] eq "unavailable"} {
+                        if {[dict get $in $room]} {
+                            [c] conn feed [j presence -type unavailable -from $room/Ann -to alice@example.com/res {
+                                j x -ns http://jabber.org/protocol/muc#user {
+                                    j item -affiliation member -role none
+                                    j status -code 110
+                                }
+                            }]
+                        }
+                        dict set in $room 0
+                    } elseif {![dict get $in $room] && [llength [xsearch $st x -ns http://jabber.org/protocol/muc]]} {
+                        dict set in $room 1
+                        [c] conn feed [j presence -from $room/Ann -to alice@example.com/res {
+                            j x -ns http://jabber.org/protocol/muc#user {
+                                j item -affiliation member -role participant
+                                j status -code 110
+                            }
+                        }]
+                    }
+                }
+                if {[dict get $st tag] ne "iq" || [xsearch $st -get @type] ni {get set}} continue
+                if {[llength [xsearch $st query -ns urn:xmpp:mam:2]] && [xsearch $st -get @type] eq "set"} {
+                    lappend asked [list [expr {$to in $rooms ? $to : "acc"}] $st]
+                } elseif {$to in $rooms && [llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]} {
+                    [c] conn feed [j iq -type result -from $to -id [xsearch $st -get @id] {
+                        j query -ns http://jabber.org/protocol/disco#info {
+                            j identity -category conference -type text
+                            foreach f {http://jabber.org/protocol/muc urn:xmpp:mam:2 urn:xmpp:sid:0} { j feature -var $f }
+                        }
+                    }]
+                } elseif {$to in {"" alice@example.com} && [llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]} {
+                    [c] conn feed [j iq -type result -from alice@example.com -id [xsearch $st -get @id] {
+                        j query -ns http://jabber.org/protocol/disco#info {
+                            j identity -category account -type registered
+                            foreach f {urn:xmpp:mam:2 urn:xmpp:sid:0} { j feature -var $f }
+                        }
+                    }]
+                } else {
+                    refuse $st service-unavailable
+                }
+            }
+        }
+    }
+
+    proc refuse {iq cond} {
+        [c] conn feed [j iq -type error -from [xsearch $iq -get @to] -id [xsearch $iq -get @id] {
+            j error -type [expr {$cond eq "internal-server-error" ? "wait" : "cancel"}] {
+                j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            }
+        }]
+    }
+
+    # The archive question number I answered.
+    proc answer {i {fail 0}} {
+        variable asked; variable archive; variable cap
+        lassign [lindex $asked $i] which iq
+        set asked [lreplace $asked $i $i]
+        set q [lindex [xsearch $iq query] 0]
+        say "answer $which after [xsearch $q set after -get body] [lmap f [xsearch $q x field] {
+            if {[dict get $f attrs var] eq "FORM_TYPE"} continue
+            list [dict get $f attrs var] [xsearch $f value -get body]
+        }] fail $fail"
+        if {$fail} { refuse $iq internal-server-error; serve; return }
+        set all [dict get $archive $which]
+        foreach field [xsearch $q x field] {
+            if {[dict get $field tag] ne "field"} continue
+            set value [xsearch $field value -get body]
+            switch [dict get $field attrs var] {
+                start { set us [::tacky_backup::ParseStamp $value]; set all [lmap e $all { if {[lindex $e 1] < $us} continue; set e }] }
+                end { set us [::tacky_backup::ParseStamp $value]; set all [lmap e $all { if {[lindex $e 1] > $us} continue; set e }] }
+                with { if {$which eq "acc"} { set all [lmap e $all { if {[lindex $e 3] ne $value} continue; set e }] } }
+            }
+        }
+        set after [xsearch $q set after -get body]
+        set before [xsearch $q set before -get body]
+        foreach {id cut} [list $after {$k+1 end} $before {0 $k-1}] {
+            if {$id eq ""} continue
+            if {[lsearch -exact -index 0 [dict get $archive $which] $id] < 0} { refuse $iq item-not-found; serve; return }
+            set n [string range $id 1 end]
+            set all [lmap e $all {
+                set m [string range [lindex $e 0] 1 end]
+                if {$cut eq {0 $k-1} ? $m >= $n : $m <= $n} continue
+                set e
+            }]
+        }
+        variable first; variable N
+        if {$which ne "acc" && ![dict exists $first $which]} { dict set first $which $N }
+        set max [xsearch $q set max -get body]
+        set max [expr {$max eq "" ? $cap : min($max, $cap)}]
+        set complete [expr {[llength $all] <= $max ? "true" : "false"}]
+        set page [expr {[llength [xsearch $q set before]] ? [lrange $all end-[expr {$max - 1}] end] : [lrange $all 0 $max-1]}]
+        set own [expr {$which ne "acc" ? $which : "alice@example.com"}]
+        foreach e $page {
+            lassign $e id us body who
+            [c] conn feed [j message -from $own -to alice@example.com/res {
+                j result -ns urn:xmpp:mam:2 -queryid [xsearch $q -get @queryid] -id $id {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp [stamp $us]
+                        j #as-is [line $which $id $body 0 $who]
+                    }
+                }
+            }]
+        }
+        [c] conn feed [j iq -type result -from $own -to alice@example.com/res -id [xsearch $iq -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete $complete {
+                j set -ns http://jabber.org/protocol/rsm {
+                    if {[llength $page]} { j first -body [lindex $page 0 0]; j last -body [lindex $page end 0] }
+                }
+            }
+        }]
+        serve
+    }
+
+    proc line {which id body live who} {
+        if {$which ne "acc"} {
+            return [j message -from $which/bob -to alice@example.com/res -type groupchat -id m$id {
+                if {$body eq ""} { j silent -ns urn:example:silent } else { j body -body $body }
+                if {$live} { j stanza-id -ns urn:xmpp:sid:0 -by $which -id $id }
+            }]
+        }
+        j message -from $who/phone -to alice@example.com/res -type chat -id m$id {
+            if {$body eq ""} { j silent -ns urn:example:silent } else { j body -body $body }
+            if {$live} { j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id $id }
+        }
+    }
+
+    proc deliver {st} {
+        variable up; variable queue
+        if {$up} { [c] conn feed $st; serve } else { lappend queue $st }
+    }
+
+    # A line said in WHICH: to the room as an occupant hears it, as a copy
+    # where it has us not (COPY), or not at all.
+    proc said {which copy {body 1}} {
+        variable N; variable archive; variable in; variable peer; variable up; variable late
+        set id [string index $which 0][incr N]
+        set body [expr {$body ? "line $id" : ""}]
+        dict lappend archive $which [list $id [::tacky::clock::microseconds] $body $peer]
+        if {!$up} { lappend late $id }
+        say "[stamp [::tacky::clock::microseconds]] $which $id in [expr {$which ne "acc" && [dict get $in $which]}] copy $copy body [expr {$body ne ""}]"
+        if {$which eq "acc" || [dict get $in $which]} { deliver [line $which $id $body 1 $peer]; return }
+        if {!$copy} return
+        deliver [j message -from $which -to alice@example.com/res {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:messages {
+                    j item -id $id { j #as-is [line $which $id $body 1 $peer] }
+                }
+            }
+        }]
+    }
+
+    proc lock {} {
+        variable tier; variable asked {}; variable in; variable up
+        serve
+        t storage close_main
+        set tier call
+        serve
+        # (Written to a link that is down, the leave goes with its queue.)
+        set in [dict map {_ has} $in { set has 0 }]
+    }
+    proc unlock {} {
+        variable tier; variable asked {}; variable K2
+        t storage unlock -mainKey $K2
+        set tier full
+        serve
+    }
+    proc join {room} {
+        if {![[c] muc is_joined -jid $room]} { catch { [c] muc join -jid $room -nick Ann } }
+        serve
+    }
+    proc link {how} {
+        variable up; variable queue; variable in; variable asked
+        switch $how {
+            down { set up 0; [c] conn fire_state waiting; [c] conn fire_interrupted "connection reset" }
+            resumed {
+                set up 1
+                [c] conn fire_ready 1
+                foreach st $queue { [c] conn feed $st }
+                set queue {}
+            }
+            fresh {
+                if {$up} { set up 0; [c] conn fire_state waiting; [c] conn fire_interrupted "connection reset" }
+                [c] conn fire_disconnect "session gone"
+                [c] conn clear
+                lassign {1 {} {}} up queue asked
+                set in [dict map {_ has} $in { set has 0 }]
+                [c] conn fire_ready 0
+            }
+        }
+        serve
+    }
+
+    proc step {} {
+        variable tier; variable up; variable in; variable asked; variable N; variable cleared; variable peer; variable first; variable rooms
+        set room [lindex $rooms [rnd 6]]
+        ::tacky::clock::shift [expr {1000 * [lindex {3 20 400 4000} [rnd 4]]}]
+        set r [rnd 100]
+        if {$r < 34} {
+            for {set i 0} {$i < 3} {incr i} {
+                said [lindex $rooms [rnd 6]] [expr {[rnd 10] < 6}] [expr {[rnd 10] < 7}]
+            }
+        } elseif {$r < 40} {
+            said acc 0 [expr {[rnd 10] < 7}]
+        } elseif {$r < 62} {
+            say [expr {$tier eq "full" ? "lock" : "unlock"}]
+            if {$tier eq "full"} {
+                lock
+            } else {
+                unlock
+                foreach room $rooms { if {[rnd 5]} { say "join $room"; join $room } }
+            }
+        } elseif {$r < 80} {
+            for {set k 0} {$k < 3 && [llength $asked] && $up} {incr k} {
+                set i [rnd [llength $asked]]
+                set fail [expr {[rnd 6] == 0}]
+                answer $i $fail
+            }
+        } elseif {$r < 84} {
+            if {$up} { say down; link down } else { say resumed; link resumed }
+        } elseif {$r < 87} {
+            say fresh; link fresh
+        } elseif {$r < 91} {
+            if {[dict get $in $room]} { say "put out of $room"; dict set in $room 0 }
+        } elseif {$r < 93} {
+            if {$tier eq "call"} {
+                say "dropped"
+                fulltest_caps {MAX_ROWS 0} { said acc 0 }
+            }
+        } elseif {$r < 95} {
+            if {$tier eq "full"} {
+                say "cleared $room"; dict set cleared $room $N; dict unset first $room
+                [c] message clear_history -chat $room?join
+                serve
+            }
+        } elseif {$r < 96} {
+            if {$tier eq "full" && $up} { say "leave $room"; dict unset first $room; catch { [c] muc leave -jid $room }; serve }
+        } elseif {$tier eq "full"} {
+            say "join $room"; join $room
+        }
+    }
+
+    # The lines of the two archives that are in no chat and in no hole.
+    proc missing {} {
+        variable archive; variable cleared; variable peer; variable first; variable rooms; variable late
+        set out {}
+        foreach which [concat $rooms acc] {
+            set chat [expr {$which eq "acc" ? $peer : "$which?join"}]
+            set known [expr {$which eq "acc" ? 0 : max([dict get $cleared $which], [dict get $first $which])}]
+            set have {}
+            foreach m [[c] message messagestore rows $chat] {
+                if {[dict get $m body] ne ""} { dict set have [dict get $m body] [dict get $m timestamp] }
+            }
+            set holes [[c] message messagestore hole list $chat]
+            set lines [lmap e [dict get $archive $which] { if {[lindex $e 2] eq "" || [lindex $e 3] ne $peer} continue; set e }]
+            for {set i 0} {$i < [llength $lines]} {incr i} {
+                lassign [lindex $lines $i] id us body
+                if {[dict exists $have $body]} continue
+                # (Before a room's first page is read no note says where it
+                # was read to: its first join reads the newest page alone.)
+                if {[string range $id 1 end] <= $known} continue
+                set lo 0; set hi [expr {1 << 62}]
+                foreach e [lrange $lines 0 $i-1] { if {[dict exists $have [lindex $e 2]]} { set lo [dict get $have [lindex $e 2]] } }
+                foreach e [lrange $lines $i+1 end] { if {[dict exists $have [lindex $e 2]]} { set hi [dict get $have [lindex $e 2]]; break } }
+                set held 0
+                foreach h $holes { if {[lindex $h 0] >= $lo && [lindex $h 0] <= $hi} { set held 1 } }
+                if {!$held} { lappend out $id }
+            }
+            # And in the archive's order, but for what the session held while
+            # the link was down: nobody says when that came.
+            set last ""
+            foreach e $lines {
+                if {![dict exists $have [lindex $e 2]] || [string range [lindex $e 0] 1 end] <= $known || [lindex $e 0] in $late} continue
+                set at [dict get $have [lindex $e 2]]
+                if {$last ne "" && $at < $last} { lappend out order:[lindex $e 0] }
+                set last $at
+            }
+        }
+        return $out
+    }
+
+    proc seed {n} {
+        variable asked; variable tier; variable up; variable K2; variable log; variable N; variable cap
+        start $n
+        variable rooms
+        link fresh
+        foreach room $rooms {
+            [c] mucsub Put $room Ann messages
+            for {set i [rnd 6]} {$i > 0} {incr i -1} { said $room 0 [rnd 2] }
+            join $room
+        }
+        for {set i [rnd 6]} {$i > 0 && [llength $asked]} {incr i -1} { answer 0 }
+        if {[rnd 3]} { while {[llength $asked]} { answer 0 } }
+        for {set i [expr {10 + [rnd 25]}]} {$i > 0} {incr i -1} { step }
+        say "-- the last"
+        if {!$up} { link resumed }
+        if {$tier eq "full"} { lock }
+        ::tacky::clock::shift 60000
+        unlock
+        foreach room $rooms { join $room }
+        for {set i 0} {[llength $asked] && $i < 300} {incr i} { answer 0 }
+        set out [missing]
+        if {$i >= 300} { lappend out endless }
+        return $out
+    }
+}
+
+# Seeds FROM to TO, each with six rooms and a contact of its own, on a fresh
+# session: those that lost a line, each with what it lost.
+proc keep_fuzz {from to K1 K2} {
+    set out {}
+    set ::keepfuzz::K2 $K2
+    closetest_open $K1 $K2
+    callstate_ready alice@example.com
+    t account disable -acc bob@example.com
+    try {
+        for {set n $from} {$n <= $to} {incr n} {
+            if {[catch {::keepfuzz::seed $n} lost opts]} { set lost [list failed [dict get $opts -errorinfo]] }
+            if {![llength $lost]} continue
+            lappend out $n $lost
+            if {[info exists ::env(KEEP_FUZZ)]} { puts "seed $n: [::join $lost]\n    [::join $::keepfuzz::log "\n    "]" }
+        }
+    } finally {
+        # (The steps moved the clock on.)
+        ::tacky::clock::shift [expr {[::clock milliseconds] - [::tacky::clock::milliseconds]}]
+    }
+    return $out
+}
+
+test keep-any-order-of-locks-and-lines-loses-none \
+    {30 random sequences, six rooms in each, of locks, unlocks, live lines, sealed copies, unheard lines, archive answers whole, cut and refused, links gone, resumed and bound anew: after a last quiet unlock every line is in its chat, in the archive's order, or in a hole} \
+    {*}$tiers_env -body {
+        keep_fuzz {*}[if {[info exists ::env(KEEP_FUZZ)]} { set ::env(KEEP_FUZZ) } else { list 1 30 }] $K1 $K2
+    } -result {}
 
 test keep-an-answer-to-the-join-before-a-lock-is-not-the-next-joins \
     {a link so slow that a room answers the first unlock's join, and the leave at the lock after it, once the second unlock has joined: that join's own answer has us in the room} \

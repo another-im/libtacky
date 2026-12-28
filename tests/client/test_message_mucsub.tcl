@@ -543,7 +543,7 @@ test message-mucsub-a-decline-is-no-stranger-when-subscribed \
 # a room last heard as an occupant before our newest rows starts the next
 # walk (and the hole) from where it was last heard.
 test message-mucsub-a-ghost-room-walks-from-where-it-was-last-heard \
-    {put out of a room after its MUC/Sub events stored rows newer than its last occupant traffic, the room's next walk starts after the row it was last heard with, not after the newest} \
+    {put out of a room after its MUC/Sub events stored rows newer than its last occupant traffic, the room's next walk starts after the row it was last heard with, not after the newest, from the first such event on} \
     {*}$sub_common -body {
         set old $::tacky_message::OutSlackUs
         set ::tacky_message::OutSlackUs 100000
@@ -572,7 +572,7 @@ test message-mucsub-a-ghost-room-walks-from-where-it-was-last-heard \
         } finally {
             set ::tacky_message::OutSlackUs $old
         }
-    } -result {s2 after s1 s2}
+    } -result {s1 after s1 s1}
 
 # The report of 2026-12-09 (discuss@conference.another.im on a PC back after
 # eight hours): our archive holds the room's MUC/Sub events only for the
