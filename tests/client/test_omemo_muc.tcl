@@ -2942,6 +2942,34 @@ test omemo-muc-forged-private-message-changes-no-pin {a room's private message a
             }] [::t::rowOf $::t::ROMEO 11 $::t::H($::t::ROMEO,11)] [llength [::t::events <TrustChanged>]]
     } -result {{{[OMEMO] Sender's identity key changed - possible MITM}} {real undecided new_key} 0}
 
+foreach ::p $::xmpp::client::omemo::PROFILES { foreach ::kept {0 1} {
+    test omemo-muc-unlisted-device-opens-no-room-message-$::p-$::kept \
+        "a room message and a room's private message of a device the member's list, read again, does not name are not opened ($::p), [expr {$::kept ? "though it wrote one-to-one and is kept" : "nor is it kept"}]" \
+        {*}$::t::common -body {
+            ::t::privateRoom $::p
+            set h [::t::impostor $::t::ROMEO 13]
+            ::t::learnJuliet $h $::p
+            if {$::kept} {
+                # The member's list may be asked for again at once.
+                set [${::_client}.omemo.listing info vars InboundListAt] {}
+                set pm [::t::pm $h $::t::ROMEO romeo "direct" $::p]
+                dict set pm attrs from $::t::ROMEO/x
+                c conn feed [dict replace $pm children [lsearch -all -inline -not [dict get $pm children] *muc#user*]]
+                ::t::settle
+            }
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "room" $::p]
+            c conn feed [::t::pm $h $::t::ROMEO romeo "private" $::p]
+            ::t::settle
+            set all {}
+            foreach chat [list $::t::ROOM $::t::ROOM/romeo $::t::ROMEO] {
+                foreach r [c message messagestore rows $chat] { lappend all [dict get $r body] }
+            }
+            list [lsearch -all -inline -regexp $all {room$|private$|direct$}] \
+                [expr {[c omemo UnlistedOf $::t::ROMEO 13] ne ""}] [c omemo Row $::t::ROMEO 13]
+        } -result [list [if {$::kept} {string cat direct}] $::kept {}]
+}}
+unset -nocomplain ::p ::kept
+
 test omemo-muc-private-message-key-is-found-under-the-real-jid {a room's private message names its key by sender_fp, which find_key finds among the occupant's real JID's devices with its trust, case, spaces and colons ignored; an unknown key finds nothing} \
     {*}$::t::common -body {
         ::t::privateRoom legacy

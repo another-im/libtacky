@@ -32,6 +32,7 @@ OMEMO: encryption for all devices of both sides.
 | `plan.tcl` | whom a message goes to: each device's profile, who is left out and why, what is still to be fetched |
 | `sealer.tcl` | the sealer's face and its work: keys wrapped, the element made, empty messages, a session keyed anew |
 | `unwrap.tcl` | one key read through the ratchet: whose it is, whether it is the pin's, what it moved kept or undone |
+| `strays.tcl` | what a device wrote that its owner's list does not name: read, marked, the device kept apart from all others |
 | `heal.tcl` | broken sessions healed by a key exchange of ours, and heartbeats; both bounded |
 | `find.tcl` | which `<encrypted/>` of a stanza is read, and the encryptions we cannot read, named |
 | `incoming.tcl` | a live message's gates; one held while its sender's list is read again; one that waits for its sender's key |

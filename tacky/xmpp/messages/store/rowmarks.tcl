@@ -42,6 +42,20 @@ tacky::type tacky_messagestore_rowmarks {
         return
     }
 
+    # The OMEMO rows $jid wrote under the key $fp marked as from a device its
+    # owner's list does not name (`claimed:`, message.tcl SenderUntrusted), in
+    # its chat, or where $own in any: {chat stamp ...}.
+    method markUnlisted {jid fp own} {
+        set to claimed:$fp
+        if {$own} {
+            return [$db eval {UPDATE chat_message INDEXED BY chat_message_own_id SET sender_fp=$to
+                WHERE account_id=$account AND own_id != '' AND encryption='omemo'
+                  AND sender_fp=$fp AND from_jid=$jid RETURNING chat_jid, timestamp}]
+        }
+        $db eval {UPDATE chat_message SET sender_fp=$to WHERE account_id=$account AND chat_jid=$jid
+            AND encryption='omemo' AND sender_fp=$fp AND from_jid=$jid RETURNING chat_jid, timestamp}
+    }
+
     # The OMEMO versions a row of ours went out in, as its stanza was built
     # again (a retry, an upload that finished): `v2`, `legacy`, both, or ""
     # for none.

@@ -3536,7 +3536,7 @@ test omemo-devicelist-duplicate-id-is-one-device {a device id listed twice is on
             [llength [lsearch -all [xsearch $node header key -gather @rid] 4242]]
     } -result {4242 1}
 
-test omemo-key-exchange-from-an-unlisted-device-is-not-read {a key exchange from a device the sender's known list does not name is not read: the placeholder and a <DecryptFailed>, no row and no session for it, and the list asked for again} \
+test omemo-key-exchange-from-an-unlisted-device-makes-no-device {a key exchange from a device the sender's known list does not name, nor the list asked for again: the message is read, and there is no row and no session for the device} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
@@ -3551,7 +3551,7 @@ test omemo-key-exchange-from-an-unlisted-device-is-not-read {a key exchange from
             [::test::omemo::romeoDevices] \
             [[c store] module_get [c account_id] omemo session/legacy/$::test::omemo::ROMEO/5151] \
             [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy]]
-    } -result {{{[OMEMO] Message from a device the sender does not list}} unlisted 4242 {} 1}
+    } -result {hi {} 4242 {} 1}
 
 test omemo-first-key-exchange-of-an-account-that-never-signed-in-is-read {juliet writes to romeo before his account ever signed in (his list read as no node, so empty); he signs in, lists his device and writes: his first message, a key exchange from a device the list we hold does not name, waits for the list read again and is read, no placeholder} \
     {*}$common -body {
@@ -3573,7 +3573,7 @@ test omemo-first-key-exchange-of-an-account-that-never-signed-in-is-read {juliet
             [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy]]
     } -result {{} {} {hello again} {} 4242 1}
 
-test omemo-unlisted-key-exchange-waits-and-still-fails-when-the-list-does-not-name-it {a key exchange from an unlisted device waits for the list read again, and is refused as before when the fresh list still leaves the device out; messages held meanwhile are read in order} \
+test omemo-unlisted-key-exchange-waits-and-is-read-when-the-list-does-not-name-it {a key exchange from an unlisted device waits for the list read again, and is read when the fresh list still leaves the device out; messages held meanwhile are read in order} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoOffers legacy
@@ -3586,10 +3586,10 @@ test omemo-unlisted-key-exchange-waits-and-still-fails-when-the-list-does-not-na
         c feed [::test::omemo::romeoSends two legacy $::R2]
         set held [::test::omemo::bodies]
         ::test::omemo::settle
-        list $held [llength [::test::omemo::bodies]] \
+        list $held [::test::omemo::bodies] \
             [lmap e [c events <DecryptFailed>] { dict get $e -reason }] \
             [::test::omemo::fetchesOf $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy]]
-    } -result {{} 2 {unlisted unlisted} 1}
+    } -result {{} {one two} {} 1}
 
 test omemo-a-device-added-after-its-list-was-read-is-read-at-once {a list read before the sender added a device: the new device's first key exchange waits for the list read again, which names it now, and is read} \
     {*}$common -body {
@@ -3722,6 +3722,7 @@ test omemo-heal-only-a-listed-device {a broken message from a device the sender'
         $::R2 set_device_list $::test::omemo::ROMEO legacy {5151}
         set msg [::test::omemo::notKex [::test::omemo::romeoSends hi legacy $::R2]]
         c clear
+        srv fail_read [::xmpp::client::omemo::devicesNode legacy] remote-server-timeout
         c feed $msg
         ::test::omemo::settle
         list [::test::omemo::bodies] \

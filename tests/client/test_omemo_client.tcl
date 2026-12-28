@@ -2574,7 +2574,7 @@ test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session bui
             [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
     } -result {sealed 1}
 
-test omemo-client-an-archived-message-of-a-device-newer-than-the-list-waits {romeo wrote from a device he added after juliet read his list, and a page of the archive brings it: it waits, and is read once the list names the device; one whose fresh list does not name it is the refusal it was} \
+test omemo-client-an-archived-message-of-a-device-newer-than-the-list-waits {romeo wrote from a device he added after juliet read his list, and a page of the archive brings it: it waits, and is read once the list names the device; one whose fresh list does not name it is read and marked} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers legacy
@@ -2600,10 +2600,10 @@ test omemo-client-an-archived-message-of-a-device-newer-than-the-list-waits {rom
             lappend out [dict get [::test::omemoclient::romeoRowOf $sid] unreadable]
             ::test::omemoclient::settleClient
             set row [::test::omemoclient::romeoRowOf $sid]
-            lappend out [dict get $row unreadable] [dict get $row body]
+            lappend out [dict get $row unreadable] [dict get $row body] [string match claimed:* [dict get $row sender_fp]]
         }
         set out
-    } -result {sealed {} {from 5151} sealed {} {[OMEMO] Message from a device the sender does not list}}
+    } -result {sealed {} {from 5151} 0 sealed {} {from 5252} 1}
 
 # ---- link previews under OMEMO ------------------------------------------------
 #

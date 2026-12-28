@@ -279,6 +279,19 @@ tacky::type tacky_omemo_read {
     method PlainOf {stanza r} {
         set r [$self Unshown $stanza $r]
         set kind [dict get $r kind]
+        # From a device its sender does not list: what stands beside the
+        # ciphertext counts as little as what was in it (strays.tcl), and
+        # the row says so by its sender_fp (message.tcl SenderUntrusted).
+        if {$kind in {plaintext dropped} && [dict getdef $r unlisted 0]} {
+            set node [if {$kind eq "dropped" || [unlistedActs [dict get $stanza children]]} {
+                $self SynthesiseBodyless $stanza [dict get $r p]
+            } else {
+                $self SynthesisePlain $stanza [dict get $r body] claimed:[dict get $r fp] [dict get $r p] \
+                    [dict get $r content]
+            }]
+            dict set node children [unlistedChildren [dict get $node children]]
+            return [dict replace $node omemo_unlisted 1]
+        }
         # A room's message that opened: the room was encrypted here
         # (WasEncrypted).
         if {$kind eq "plaintext" && [xsearch $stanza -get @type] eq "groupchat"} {
@@ -331,8 +344,9 @@ tacky::type tacky_omemo_read {
     # message is filed in, where a 0.3 session's first message is told
     # (LegacyStarted); "" for what is no message (a key transport, a call's
     # seal, a JET key, a PTE item). $relayed: the room named $peerJid as the
-    # sender (Unwrap, invariant 6).
-    method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0} {noticeChat ""} {relayed 0}} {
+    # sender (Unwrap, invariant 6). $may is Unwrap's: what a message may be
+    # read as from a device its sender does not list; "" for what is none.
+    method DoDecrypt {encNode peerJid isMam {when 0} {sceTo ""} {sceGroup 0} {noticeChat ""} {relayed 0} {may ""}} {
         set accountJid [$omemo AccountJid]
         set Device [$omemo DeviceId]
         set p [profileOf $encNode]
@@ -352,7 +366,7 @@ tacky::type tacky_omemo_read {
             return [dict replace $r status not_for_us]
         }
         if {[catch {$omemo Unwrap $peerJid [encFromNode $encNode $Device] $when $relayed \
-                [expr {$isMam == 3}] [expr {!$isMam}] [if {$sceGroup} {string cat $sceTo}]} d opts]} {
+                [expr {$isMam == 3}] [expr {!$isMam}] [if {$sceGroup} {string cat $sceTo}] $may} d opts]} {
             if {[dict get $opts -errorcode] eq {TACKY_OMEMO STORAGE}} {
                 jlog error "OMEMO $p from $peerJid: not read, the store failed: $d"
             } else {
@@ -370,7 +384,7 @@ tacky::type tacky_omemo_read {
         if {$isMam} { $omemo archived }
         jlog debug "OMEMO $p from $peerJid/$dev: $status[expr {$isMam ? " (mam)" : ""}][expr {
             $status eq "sealed" ? ", [dict get $d refused]: for the walk" : ""}]"
-        if {$p eq "legacy" && $status in {ok payload}} {
+        if {$p eq "legacy" && $status in {ok payload} && ![dict get $d unlisted]} {
             set slot [list $peerJid $dev]
             if {[dict get $d session_new] && $peerJid ne $accountJid} {
                 $omemo LegacyIsNew {*}$slot 1
@@ -447,6 +461,7 @@ tacky::type tacky_omemo_read {
         }
         set r [$self Outcome $d $p $hasPayload $peerJid $sceTo $sceGroup $when]
         if {$r eq ""} { return {} }
+        if {[dict get $d unlisted]} { set r [$omemo UnlistedWords $r] }
         return [dict replace $r status $status]
     }
 
@@ -598,6 +613,8 @@ tacky::type tacky_omemo_read {
     # $sealed: the catch-up's peek left the message for the walk (DoDecrypt,
     # $failed why): an empty message marked `omemo_sealed`, which message.tcl
     # stores as a placeholder with the stanza as it came, to open in order.
+    # $fp is `claimed:` and the key for a message from a device its sender
+    # does not list.
     # `untrusted` marks it `omemo_key_changed`: no such message but a
     # warning, a row of its own always (message.tcl Open).
     method SynthesisePlain {origStanza plaintext fp p {content {}} {failed ""} {sealed 0}} {
@@ -766,7 +783,9 @@ tacky::type tacky_omemo_read {
             return [$self SynthesiseBodyless $msgNode $p]
         }
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
-            0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}]]
+            0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}] [if {$room eq ""} {
+                $omemo UnlistedMay $peerJid $p [if {$how ne ""} {dict getdef $msgNode omemo_reads 0}]
+            }]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         if {$room eq "" && [dict getdef $r status ""] eq "ok" && [$omemo SenderOf $from] eq $peerJid} {
             $omemo NoteResource $from $sid $when

@@ -676,6 +676,9 @@ tacky::type tacky_omemo_devices {
         set Device [$omemo DeviceId]
         set jid [dict get $args -jid]
         if {![$omemo IdentityLoaded]} { return 0 }
+        # Those no list ever named here leave room for others (not counted:
+        # they stand in no trust_list).
+        $omemo UnlistedForget $jid
         set n 0
         foreach row [$self Devices $jid] {
             set dev [dict get $row device]

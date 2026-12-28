@@ -56,6 +56,9 @@ tacky::type tacky_omemo_lists {
     # {jid profile} -> how often its list was read this process: a list
     # read since a message came decides whether it names the device.
     variable ListReads {}
+    # {jid profile} -> whether the list held is one that was read, and whole
+    # (ApplyDevicelist).
+    variable Whole {}
     # jid -> device -> {label L labelsig S} of its :2 list as last read or
     # published, unverified (DeviceLabel checks them).
     variable Labels {}
@@ -334,9 +337,9 @@ tacky::type tacky_omemo_lists {
         if {$jid ne $accountJid && ![catch {jid domain $jid} domain]} {
             $self DomainAnswered $domain
         }
-        set devices [$self ParseDevicelist $stanza $p]
+        set devices [$self ParseDevicelist $stanza $p found whole]
         jlog debug "OMEMO $p device list of $jid: [llength $devices] device(s) = $devices"
-        $self ApplyDevicelist $jid $p $devices
+        $self ApplyDevicelist $jid $p $devices $whole
         notify $waiters $jid $p $devices 1 1
     }
 
@@ -370,7 +373,7 @@ tacky::type tacky_omemo_lists {
             jlog debug "OMEMO $p device list +notify from $jid ignored: not an account"
             return
         }
-        set devices [$self ParseDevicelist $stanza $p found]
+        set devices [$self ParseDevicelist $stanza $p found whole]
         if {!$found} {
             # A configuration change says nothing of the items.
             if {[llength [xsearch $stanza event configuration]]} return
@@ -379,7 +382,7 @@ tacky::type tacky_omemo_lists {
             return
         }
         jlog debug "OMEMO $p device list +notify from $jid: [llength $devices] device(s) = $devices"
-        $self ApplyDevicelist $jid $p $devices
+        $self ApplyDevicelist $jid $p $devices $whole
     }
 
     # Whether a device list +notify from $jid (a bare JID, not our own:
@@ -405,12 +408,15 @@ tacky::type tacky_omemo_lists {
     }
 
     # The device ids of a fetched or pushed list stanza, empty when there is
-    # none or it does not parse; $foundVar says whether it held a list at all.
+    # none or it does not parse; $foundVar says whether it held a list at
+    # all, $wholeVar whether every id of it is among them.
     # A :2 list's labels are kept for the JID, unverified (DeviceLabel checks
     # them).
-    method ParseDevicelist {stanza p {foundVar ""}} {
+    method ParseDevicelist {stanza p {foundVar ""} {wholeVar ""}} {
         if {$foundVar ne ""} { upvar 1 $foundVar found }
+        if {$wholeVar ne ""} { upvar 1 $wholeVar whole }
         set found 0
+        set whole 0
         set node [listElementOf $stanza $p]
         if {$node eq ""} { return [list] }
         set found 1
@@ -427,6 +433,7 @@ tacky::type tacky_omemo_lists {
         set sender [$omemo SenderOf [xsearch $stanza -get @from]]
         set max [expr {$sender eq [$omemo AccountJid] ? $::xmpp::client::omemo::MAX_OWN_LIST_DEVICES
             : $::xmpp::client::omemo::MAX_LIST_DEVICES}]
+        set whole [expr {[llength $devices] <= $max && ![llength $skipped]}]
         if {[llength $devices] > $max} {
             jlog warn "OMEMO $p device list from [xsearch $stanza -get @from]:\
                 [llength $devices] device ids, the first $max taken"
@@ -442,8 +449,9 @@ tacky::type tacky_omemo_lists {
     # Record a list and react: republish ours when this device is missing from
     # it, tell the senders a peer's list is known, and fetch the bundles of
     # devices without a session that we have not seen yet (WarmBundles). A device off the list keeps its row and
-    # trust, and comes back as it was.
-    method ApplyDevicelist {jid p devices} {
+    # trust, and comes back as it was. $whole: the list as its owner's server
+    # gave it, whole (ListWhole); not an answer that stands for an empty one.
+    method ApplyDevicelist {jid p devices {whole 0}} {
         set accountJid [$omemo AccountJid]
         if {![$omemo IdentityLoaded]} return
         # The chat's state before, to tell the host when the list changed it.
@@ -454,6 +462,7 @@ tacky::type tacky_omemo_lists {
         dict set Lists $key $devices
         $omemo Changed
         dict incr ListReads $key
+        dict set Whole $key $whole
         dict set ListAt $key [tacky::clock seconds]
         dict unset ListRefused $key
         dict unset ListAbsent $key
@@ -585,6 +594,12 @@ tacky::type tacky_omemo_lists {
     # The devices on it. Empty for one not known too: where the two decide
     # differently ListKnown is asked first.
     method ListOf {jid p} { dict getdef $Lists [list $jid $p] {} }
+
+    # Whether what is held was read as a list, every id of it: only then does
+    # a device's absence say that its owner does not list it (strays.tcl).
+    method ListWhole {jid p} {
+        expr {[$self ListKnown $jid $p] && [dict getdef $Whole [list $jid $p] 0]}
+    }
 
     # Our own $p list as the server holds it now, by the word of an answer
     # to a change or a reading of it that is not FetchDevicelist's.

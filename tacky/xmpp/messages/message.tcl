@@ -457,6 +457,7 @@ tacky::type tacky_message {
     typevariable KEY_WAITS omemo_wait
     typevariable KeyWaitMax 200
     typevariable KeyWaitPerJid 20
+    typevariable KeyWaitPerUnlisted 100
     typevariable KeyWaitS 86400
     # Tried again this long after a connect or the last new one, then on.
     typevariable KeyWaitTriesMs {15000 60000 300000 900000 3600000}
@@ -2141,13 +2142,19 @@ tacky::type tacky_message {
     # Whether an OMEMO row's sender device is not trusted now, for
     # messagestore's RowToDict (-sendertrustcmd): omemo's word, the bare JID
     # of a 1:1 sender (a room's row names an occupant, which omemo looks
-    # past). OCCUPANT the row's occupant id, for a carrier whose rooms' rows
+    # past): 0, 1, or 2 for a device that is on no list. OCCUPANT the row's occupant id, for a carrier whose rooms' rows
     # name their author there.
     method SenderUntrusted {fromJid fp {occupant ""}} {
         # A Matrix row opened with a session restored from the key backup
         # (eventsin.tcl FpOf): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
+        # An OMEMO key (hex): of a device its owner's list did not name when
+        # the message was read (omemo strays.tcl). 2 says so.
+        if {[regexp {^claimed:([0-9a-f]{64})$} $fp -> key]} {
+            if {![$client has omemo] || [catch {$client omemo unlistedSender [jid norm [jid bare $fromJid]] $key} r]} { return 2 }
+            return $r
+        }
         # One that stands under two occupants (eventsin.tcl RowFp).
         if {[string match claimed:* $fp]} { return 1 }
         # An OpenPGP row's signer, pgp:<fingerprint>: a carrier's ("Carriers")
@@ -2174,6 +2181,16 @@ tacky::type tacky_message {
             return 1
         }
         return $r
+    }
+
+    # The rows $jid (bare) wrote under the key $fp say from now on that a
+    # device its list does not name wrote them (omemo strays.tcl settle: they
+    # came before the list did).
+    method MarkUnlisted {jid fp} {
+        foreach {chatJid ts} [$messagestore markUnlisted $jid $fp \
+                [expr {$jid eq [jid norm [jid bare [$client cget -jid]]]}]] {
+            $self EmitMessagePatch $chatJid $ts
+        }
     }
 
     # A row's content, for messagestore's RowToDict (-invitecmd). An invitation
@@ -2285,6 +2302,8 @@ tacky::type tacky_message {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         if {$dbMsg eq "" || ![dict get $dbMsg is_outgoing]} return
+        # (Not on the word of a device our own list does not name.)
+        if {[dict getdef $dbMsg untrusted_reason ""] eq "unlisted"} return
         $client bus publish message:<Elsewhere> -jid $chatJid \
             -at [dict get $dbMsg timestamp]
     }
@@ -5951,12 +5970,15 @@ tacky::type tacky_message {
 
     # Whether one more message of $jid's may wait, and could be found again.
     # An entry's `by` is who it is counted for where that is not its `jid`.
-    method KeyWaitRoom {jid stanza} {
+    # More of them for $why `unlisted`: what a device wrote before it left its
+    # owner's list comes as one run of an archive, and all of it waits for the
+    # one reading of that list.
+    method KeyWaitRoom {jid stanza {why ""}} {
         if {[xsearch $stanza -get @id] eq "" && [dict getdef $stanza archive_id ""] eq ""
                 && ![llength [xsearch $stanza stanza-id -ns urn:xmpp:sid:0]]} { return 0 }
         set n 0
         dict for {- w} [$self KeyWaitTable] { if {[dict getdef $w by [dict get $w jid]] eq $jid} { incr n } }
-        expr {$n < $KeyWaitPerJid && [dict size $KeyWaits] < $KeyWaitMax}
+        expr {$n < ($why eq "unlisted" ? $KeyWaitPerUnlisted : $KeyWaitPerJid) && [dict size $KeyWaits] < $KeyWaitMax}
     }
 
     # What opens the live message STANZA failed ($err, its options $opts): not
@@ -6777,7 +6799,7 @@ tacky::type tacky_message {
             || [$self CarrierSeals $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
-            $client ephemeral Observe $chatJid $msgNode $ts
+            if {![dict exists $msgNode omemo_unlisted]} { $client ephemeral Observe $chatJid $msgNode $ts }
             # The negotiation is the notice Observe wrote, not a message:
             # a bodiless one, or one whose body is only the fallback of
             # the change (a gateway's words for it), never stored itself.
@@ -6975,7 +6997,7 @@ tacky::type tacky_message {
             set named [expr {$opened ne "" ? $msgNode : $wireNode}]
             if {$opened ne ""} { set eph $opened }
             if {$eph ne "" && [$client has ephemeral]} {
-                $client ephemeral Observe $chatJid $named $ts
+                if {![dict exists $msgNode omemo_unlisted]} { $client ephemeral Observe $chatJid $named $ts }
                 if {[ephemeral::negotiation $named]} {
                     return [dict create verdict drop timestamp $ts]
                 }

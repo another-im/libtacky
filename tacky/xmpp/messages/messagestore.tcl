@@ -205,7 +205,8 @@ tacky::type tacky_messagestore {
             bodyAsOf HasRevisions
         }
         rowmarks {
-            setAttach setLinkMetadata setRawXml setEncryption setSenderFp setOmemoProfiles
+            setAttach setLinkMetadata setRawXml setEncryption setSenderFp markUnlisted
+            setOmemoProfiles
             setOmemoLeftOut
         }
         runs {

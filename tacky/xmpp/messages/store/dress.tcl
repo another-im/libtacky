@@ -321,8 +321,13 @@ tacky::type tacky_messagestore_dress {
         upvar 1 d d
         if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
                 && [dict get $d sender_fp] ne ""
-                && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
+                && [set why [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]]} {
             dict set d untrusted_sender 1
+            if {$why == 2} { dict set d untrusted_reason unlisted }
+        }
+        # (`claimed:` is how the row says so, not part of the key.)
+        if {[dict get $d encryption] eq "omemo" && [string match claimed:* [dict get $d sender_fp]]} {
+            dict set d sender_fp [string range [dict get $d sender_fp] 8 end]
         }
         # A row of ours that waits for its room to say what it is (since
         # 1.5.0-rc1): stamped `omemo` so that nothing of it leaves in the

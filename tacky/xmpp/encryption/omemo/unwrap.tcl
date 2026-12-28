@@ -68,6 +68,9 @@ tacky::type tacky_omemo_unwrap {
             if {$dev in $devices || [$omemo trustOf $jid $dev] ni {"" undecided}} continue
             jlog inform "OMEMO $jid/$dev: its $p key exchange came before a $p device list\
                 that does not name it; forgotten"
+            # Known from here on as unlisted, and what it wrote marked
+            # (strays.tcl); not on a list that could not be read.
+            if {[$omemo ListWhole $jid $p]} { $omemo UnlistedSettle $jid $dev $p }
             $omemo ForgetDevice $jid $dev
             set gone 1
         }
@@ -134,7 +137,8 @@ tacky::type tacky_omemo_unwrap {
     #                       payload (the key opened, the payload did
     #                       not: altered on the way, the session is fine);
     #                       unlisted (a key exchange from a device its
-    #                       sender does not list); no_key ($relayed: a key
+    #                       sender does not list, and not to be read as one,
+    #                       below); no_key ($relayed: a key
     #                       exchange from a device we hold no row for);
     #                       elsewhere (a room's, written for another place)
     #   sender_device sender_fingerprint sender_trust
@@ -151,6 +155,9 @@ tacky::type tacky_omemo_unwrap {
     #   session_new         where there was none under the profile
     #   bundle_changed      a one-time pre-key was spent and refilled
     #   heartbeat_due       53 read since we last sent the device a key
+    #   unlisted            1 for a message read from a device its sender does
+    #                       not list (strays.tcl), which nothing may take
+    #                       for a device's: only words, marked
     #   ack_due             a key exchange nothing sent since has answered (the
     #                       sender repeats it until it reads something of ours)
     # $relayed: a room named $jid as the sender (a room message, a room's
@@ -158,7 +165,10 @@ tacky::type tacky_omemo_unwrap {
     # (invariant 6): no key is pinned, taken or made a key change from it.
     # $live: read as it came, not from an archive (KexBudget).
     # $room: the room a room message came in, "" for any other.
-    method Unwrap {jid enc when {relayed 0} {peek 0} {live 0} {room ""}} {
+    # $may: what a one-to-one message may be read as from a device its
+    # sender does not list (strays.tcl open): known, new, or "" not at all,
+    # as for what is no message.
+    method Unwrap {jid enc when {relayed 0} {peek 0} {live 0} {room ""} {may ""}} {
         set accountJid [$omemo AccountJid]
         set Device [$omemo DeviceId]
         set dev [dict get $enc sender_device]
@@ -169,7 +179,7 @@ tacky::type tacky_omemo_unwrap {
         }
         set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
             refused "" trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
-            session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0]
+            session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0 unlisted 0]
         set mine [$omemo OurKey $enc]
         if {$mine eq "" || ($jid eq $accountJid && $dev == $Device)} {
             return [dict set d status not_for_us]
@@ -188,6 +198,11 @@ tacky::type tacky_omemo_unwrap {
         set kex [expr {![catch {tacky::omemo::ratchet session prekey_identity \
             [dict get $mine data] {*}$popt}]}]
         set sess [$omemo Session $jid $dev $p]
+        # A device kept as unlisted has neither row nor session, and gets
+        # none here.
+        if {$row eq "" && $sess eq "" && !$relayed && [$omemo UnlistedOf $jid $dev] ne ""} {
+            return [$omemo UnlistedOpen $jid $enc [dict get $mine data] $kex $d $when $peek $live $may]
+        }
         if {$sess eq "" && !$kex} {
             return [dict replace $d status [expr {$peek ? "sealed" : "no_session"}] refused no_session]
         }
@@ -211,7 +226,9 @@ tacky::type tacky_omemo_unwrap {
                 return [dict set d status no_key]
             }
             if {[$omemo ListKnown {*}$listKey]} {
-                if {$dev ni [$omemo ListOf {*}$listKey]} { return [dict set d status unlisted] }
+                if {$dev ni [$omemo ListOf {*}$listKey]} {
+                    return [$omemo UnlistedOpen $jid $enc [dict get $mine data] $kex $d $when $peek $live $may]
+                }
             } elseif {[dict size [dict getdef $Provisional $jid {}]] >= $::xmpp::client::omemo::PROVISIONAL_MAX} {
                 return [dict set d status unlisted]
             } else {

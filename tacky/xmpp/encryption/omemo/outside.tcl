@@ -238,6 +238,70 @@ namespace eval ::xmpp::client::omemo {
         dict set node children [list $in]
         return $node
     }
+
+    # What of a message from a device its owner's list does not name
+    # (strays.tcl) is taken, from inside the envelope or beside it: the
+    # words, how they are shown, the message or thread they answer, a file,
+    # and the server's side. Everything else goes, known or not: a message
+    # that is only marked may not correct, sign off, pin, invite or ask for a
+    # receipt. (A correction is then a line of its own.) A <reference/> is
+    # taken as a share alone, a <fallback/> as a quote's or a share's.
+    variable UNLISTED_KEPT {
+        jabber:client                         {body thread}
+        {}                                    {body thread}
+        urn:xmpp:eme:0                        encryption
+        urn:xmpp:hints                        {store no-store no-permanent-store no-copy no-notify}
+        https://ns.another.im/hints/0         silent
+        https://ns.another.im/silent/0        silent
+        urn:xmpp:sid:0                        {stanza-id origin-id}
+        urn:xmpp:delay                        delay
+        urn:xmpp:carbons:2                    private
+        urn:xmpp:ephemeral:0                  ephemeral
+        urn:xmpp:reply:0                      reply
+        urn:xmpp:fallback:0                   fallback
+        urn:xmpp:sfs:0                        file-sharing
+        urn:xmpp:reference:0                  reference
+        jabber:x:oob                          x
+        urn:xmpp:spoiler:0                    spoiler
+        urn:xmpp:styling:0                    unstyled
+    }
+    variable UNLISTED_FALLBACKS {urn:xmpp:reply:0 urn:xmpp:sfs:0 jabber:x:oob urn:xmpp:sims:1}
+    # What makes a message no line of the chat: its body, if any, is words
+    # for a client that does not know the element.
+    variable UNLISTED_ACTS {
+        urn:xmpp:reactions:0 urn:xmpp:message-retract:0 urn:xmpp:message-retract:1
+        urn:xmpp:message-moderate:0 urn:xmpp:message-moderate:1 urn:xmpp:fasten:0
+        urn:xmpp:jingle-message:0 urn:xmpp:call-invites:0 urn:xmpp:tm:1
+        https://ns.another.im/pin/0
+    }
+    # Those of $children that are taken.
+    proc unlistedChildren {children} {
+        variable UNLISTED_KEPT; variable UNLISTED_FALLBACKS
+        lmap c $children {
+            if {![inTable $UNLISTED_KEPT $c]} continue
+            switch -- [dict get $c tag] {
+                fallback {
+                    if {[dict getdef [dict get $c attrs] for ""] ni $UNLISTED_FALLBACKS} continue
+                }
+                reference { if {[childOf $c media-sharing] eq ""} continue }
+            }
+            set c
+        }
+    }
+    # Whether one of $children says that the message is no line of the chat:
+    # an element of UNLISTED_ACTS, or a fallback that covers the whole body
+    # for an element that is not taken.
+    proc unlistedActs {children} {
+        variable UNLISTED_ACTS; variable UNLISTED_FALLBACKS
+        foreach c $children {
+            if {[dict get $c ns] in $UNLISTED_ACTS} { return 1 }
+            if {[dict get $c tag] ne "fallback" || [dict get $c ns] ne "urn:xmpp:fallback:0"
+                    || [dict getdef [dict get $c attrs] for ""] in $UNLISTED_FALLBACKS} continue
+            set body [childOf $c body]
+            if {$body eq "" || [dict getdef [dict get $body attrs] start ""] eq ""} { return 1 }
+        }
+        return 0
+    }
     # NODE's first child of that tag, or "".
     proc childOf {node tag} {
         foreach ch [dict get $node children] {

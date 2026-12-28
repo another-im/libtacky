@@ -136,6 +136,12 @@
 #   resource/<jid>/<dev>     the same for a peer's device <dev> (since
 #                            1.3.10): its resource in a 1:1 message that
 #                            opened under it
+#   unlisted/<jid>/<dev>     {key K key_v2 K2 profile P first_seen S
+#                            last_active S}: a device its owner's list does
+#                            not name, read from under P and marked
+#                            (strays.tcl), no device of any other kind;
+#                            unlisted_session/<jid>/<dev> its session
+#                            (since 1.5-rc7, unknown to a version before)
 #   pending/<jid>/<dev>      untrusted: the user's refusal of a device whose
 #                            key is not in yet, made the device row's trust
 #                            when its key first arrives, by whatever path
@@ -183,6 +189,10 @@
 #   4. A device id is the sender's to choose: a key exchange makes a device
 #      known only when the sender's list names it (or, read before the list,
 #      provisionally, until it comes), and only a listed device is healed.
+#      What a device the list does not name wrote one-to-one is read all the
+#      same once the list was read again, and marked, and that device is
+#      kept apart: never trusted, encrypted to, answered or healed, nothing
+#      it says acts, and it is no sign of OMEMO (strays.tcl).
 #      Kept by unwrap.tcl, incoming.tcl and heal.tcl; whose list counts, by
 #      lists.tcl (DevicelistFrom).
 #   5. Trust decides what is sent, not what is read, as in Conversations: a
@@ -510,6 +520,9 @@ namespace eval ::xmpp::client::omemo {
     # How many devices of one JID a key exchange may make known before that
     # JID's list is (Unwrap's provisional devices).
     variable PROVISIONAL_MAX 8
+    # How many devices of one JID that its list does not name are read from
+    # (strays.tcl), live and archived together, one of our pre-keys each.
+    variable UNLISTED_MAX 8
     # How long a live message from a device its sender's list does not name
     # waits for that list read again (DispatchDecrypt HoldUnlisted) before
     # it is read against the list as held: a read nobody answers does not
@@ -951,6 +964,7 @@ tacky::type tacky_omemo {
     delegate method mayBeOwn to listing
     delegate method AwaitingDevice to listing
     delegate method ListReadsOf to listing
+    delegate method ListWhole to listing
     delegate method ListsComing to listing
     tackymethod device_label {args} { $listing device_label {*}$args }
 
@@ -1095,6 +1109,18 @@ tacky::type tacky_omemo {
     component unwrapper
     delegate method SettleProvisional to unwrapper
     delegate method Unwrap to unwrapper
+    delegate method PeekRefuses to unwrapper
+    delegate method Active to unwrapper
+
+    # What a device wrote that its owner's list does not name (strays.tcl).
+    # The names others call stay here.
+    component strays
+    delegate method UnlistedOf to strays as of
+    delegate method UnlistedOpen to strays as open
+    delegate method UnlistedSettle to strays as settle
+    delegate method UnlistedForget to strays as forget
+    delegate method UnlistedWords to strays as onlyWords
+    delegate method unlistedSender to strays as untrusted
 
     # Broken sessions healed, and heartbeats (heal.tcl). The names others
     # call stay here.
@@ -1127,6 +1153,7 @@ tacky::type tacky_omemo {
     delegate method ReplayAllUnlisted to incoming
     delegate method LoadHeldUnlisted to incoming
     delegate method ReplayingHeld to incoming
+    delegate method UnlistedMay to incoming
     delegate method holdsUnlisted to incoming
 
     # From an <encrypted/> to what is shown (read.tcl). The names others call
@@ -1156,6 +1183,7 @@ tacky::type tacky_omemo {
         install incoming using tacky_omemo_incoming $self.incoming -client $client -omemo $self
         install finder using tacky_omemo_find $self.finder -client $client -omemo $self
         install healing using tacky_omemo_heal $self.healing -client $client -omemo $self
+        install strays using tacky_omemo_strays $self.strays -client $client -omemo $self
         install unwrapper using tacky_omemo_unwrap $self.unwrapper -client $client -omemo $self
         install sealer using tacky_omemo_sealer $self.sealer -client $client -omemo $self
         install planner using tacky_omemo_plan $self.planner -client $client -omemo $self
@@ -1266,6 +1294,7 @@ tacky::type tacky_omemo {
         catch {$finder destroy}
         catch {$healing destroy}
         catch {$unwrapper destroy}
+        catch {$strays destroy}
         catch {$sealer destroy}
         catch {$planner destroy}
         catch {$roomrule destroy}
@@ -1292,6 +1321,7 @@ tacky::type tacky_omemo {
         $telling forget
         $identity closed
         $self SpentClosed
+        $strays closed
         $publishing closed
     }
 
@@ -1389,6 +1419,7 @@ tacky::type tacky_omemo {
     # rollback.
     method LoadDevices {} {
         $self ReadDevices
+        $strays read
         $self LoadRefusals
     }
 
@@ -1578,6 +1609,8 @@ tacky::type tacky_omemo {
         # The devices a key exchange made known are settled before any is
         # told: a forgotten one is not asked about.
         $self SettleProvisional $jid $p $devices
+        # One kept as unlisted that the list names now is a new device.
+        $strays listed $jid $devices
         $self PromptListed $jid $devices
         if {$changed} {
             # What was kept about devices off the list now.
@@ -1955,6 +1988,7 @@ source [file join [file dirname [info script]] room.tcl]
 source [file join [file dirname [info script]] plan.tcl]
 source [file join [file dirname [info script]] sealer.tcl]
 source [file join [file dirname [info script]] unwrap.tcl]
+source [file join [file dirname [info script]] strays.tcl]
 source [file join [file dirname [info script]] heal.tcl]
 source [file join [file dirname [info script]] find.tcl]
 source [file join [file dirname [info script]] incoming.tcl]

@@ -11,10 +11,13 @@ tacky::type tacky_messagestore_handover {
     # does every row of a secret chat, which the callers leave out by its
     # chat), not a run or a placeholder (this device could not read those
     # either), a notice, a call, a send still on its way or failed, nor
-    # an ephemeral row whose end has passed ($now the caller's variable).
+    # an ephemeral row whose end has passed ($now the caller's variable), nor
+    # one a device off its owner's list wrote (omemo strays.tcl), whose
+    # mark would not go with it.
     proc TransferWhere {} {
         return "kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
             AND notice='' AND call='' AND server_status=''
+            AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*')
             AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)"
     }
 
@@ -249,6 +252,7 @@ tacky::type tacky_messagestore_handover {
                 WHERE account_id=\$account AND chat_jid=\$chatJid AND $by
                   AND kind='message' AND unreadable='' AND encryption IN ('omemo', 'mls')
                   AND notice='' AND call='' AND server_status=''
+                  AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*')
                   AND (eph_expires=0 OR eph_expires > \$now OR retracted != 0)
                 ORDER BY +timestamp LIMIT 1" r {
                 set out [dict create]

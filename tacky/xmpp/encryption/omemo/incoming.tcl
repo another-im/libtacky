@@ -11,8 +11,8 @@ if 0 {
 
     The checks it keeps: a stranger the user shuts out is dropped before
     anything of the message is read or asked for (StrangerBlocked); a held
-    message is read again once, and refused if the list still does not name
-    the device.
+    message is read again once, and opened as an unlisted device's, or
+    refused, if the list still does not name the device (strays.tcl).
 
     At the connection's end what is held is read against the list as it was
     (ReplayAllUnlisted); what waits for a key lives on.
@@ -167,10 +167,14 @@ tacky::type tacky_omemo_incoming {
     }
 
     # A live 1:1 message's <encrypted/> opened (DoDecrypt), and what it said
-    # handed to tacky_message; a failure is told as <DecryptFailed> too.
+    # handed to tacky_message; a failure is told as <DecryptFailed> too. One
+    # that was held is read against the list as read since it came.
     method DispatchDecrypt {stanza encNode peerJid {relayed 0}} {
+        set p [profileOf $encNode]
         if {[catch {$omemo DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
-                [$omemo ExpectedTo $stanza $peerJid] 0 [$omemo NoticeChatOf $stanza $peerJid] $relayed} r opts]} {
+                [$omemo ExpectedTo $stanza $peerJid] 0 [$omemo NoticeChatOf $stanza $peerJid] $relayed \
+                [if {!$relayed} { $self UnlistedMay $peerJid $p [if {$ReplayingUnlisted} {
+                    dict getdef $HeldUnlistedReads [list $peerJid $p] ""}] }]} r opts]} {
             $client message OnMessage [$client message Unopened $stanza $r $opts $peerJid]
             return
         }
@@ -216,12 +220,23 @@ tacky::type tacky_omemo_incoming {
         if {$bodiless} { $omemo NoteSignal $stanza $peerJid }
     }
 
+    # What a one-to-one message of $jid's may be read as should its device
+    # not be on $jid's $p list (strays.tcl open): `new` where that list was
+    # read since the message came, $reads being ListReadsOf then ("" for one
+    # not asked about yet), and is a list; else `known`, a device kept
+    # already.
+    method UnlistedMay {jid p reads} {
+        if {$reads ne "" && [$omemo ListReadsOf $jid $p] > $reads && [$omemo ListWhole $jid $p]} { return new }
+        return known
+    }
+
     # A live 1:1 key exchange from a device its sender's list does not name
     # (XEP-0384 §6: the list is read again, DoDecrypt) is not refused yet:
     # the list we hold may be older than the device -- read before its
     # account ever signed in, or before the device was added. The message
     # waits for that read, and is read again once it is in: opened when the
-    # list names the device now, refused as unlisted otherwise
+    # list names the device now, opened and marked when it does not
+    # (strays.tcl), refused when no list could be read
     # (ReplayUnlisted). Not a room's message (its sender's list is read
     # only for a member of a room of ours), nor one read again already.
     # Answers 1 when held.
@@ -376,7 +391,7 @@ tacky::type tacky_omemo_incoming {
             # Read since, and it does not name the device either.
             if {[$omemo ListReadsOf {*}$key] > $reads} { return 0 }
         }
-        if {$how ne "wait" && ([catch {$client message KeyWaitRoom $jid $stanza} ok] || !$ok)} { return 0 }
+        if {$how ne "wait" && ([catch {$client message KeyWaitRoom $jid $stanza [dict get $r reason]} ok] || !$ok)} { return 0 }
         dict set KeyWaits [list $jid [dict get $r dev]] 1
         return 1
     }
