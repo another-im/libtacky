@@ -76,7 +76,7 @@ proc wx_example_realtime {} {
 }
 
 test webxdc-the-xeps-updates-are-filed-in-serial-order-and-told \
-    {the info, document-and-summary and payload examples from a contact are three updates of the thread's instance, serials 1 to 3, each an <Update>; the info alone is a row of the chat} \
+    {the info, document-and-summary and payload examples from a contact are three updates of the thread's instance, serials 1 to 3, each an <Update>; none is a row of the chat, which has no such app} \
     {*}$wx_common -body {
         wx_from_juliet u1 chat [wx_example_info]
         wx_from_juliet u2 chat [wx_example_doc]
@@ -87,7 +87,7 @@ test webxdc-the-xeps-updates-are-filed-in-serial-order-and-told \
         {1 juliet@capulet.lit 0 {Juliet has added an event.} {} {} {}} \
         {2 juliet@capulet.lit 0 {} {Our Calendar} {12 events} {}} \
         {3 juliet@capulet.lit 0 {} {} {} {{}}}] \
-        {{Our Calendar} {12 events} 3} 1 \
+        {{Our Calendar} {12 events} 3} 0 \
         [list [list update juliet@capulet.lit $APP 1] [list update juliet@capulet.lit $APP 2] \
             [list update juliet@capulet.lit $APP 3]]]
 
@@ -1076,6 +1076,8 @@ test webxdc-an-updates-info-is-a-row-of-the-history \
         wx_notes
         $::_client conn feed [j message -type chat -id m1 -from juliet@capulet.lit/phone { j body -body "a word" }]
         update
+        wx_widget_from_juliet $APP https://up.example.com/a.xdc
+        set ::wx_notes {}
         set unread [$::_client message messagestore unreadCount juliet@capulet.lit]
         wx_from_juliet u1 chat [wx_full "" index.html#e7 "Juliet added\n an event."]
         wx_from_juliet u1 chat [wx_full "" index.html#e7 "Juliet added\n an event."]
@@ -1083,13 +1085,48 @@ test webxdc-an-updates-info-is-a-row-of-the-history \
         set e [lindex [tacky chatlist get -acc $::acc] 0]
         list [wx_infos juliet@capulet.lit] [llength [wx_rows juliet@capulet.lit]] \
             [expr {[$::_client message messagestore unreadCount juliet@capulet.lit] == $unread}] \
-            [string match "*a word*" $e] [string match "*an event*" $e] [llength $::wx_notes] \
+            [string match "*a.xdc*" $e] [string match "*an event*" $e] [llength $::wx_notes] \
             [lmap u [tacky webxdc updates -acc $::acc -jid juliet@capulet.lit -app_id $::APP] { dict get $u href }]
-    } -result [list [list [list $APP {Juliet added an event.} index.html#e7 {}]] 2 1 1 0 1 {index.html#e7 {}}]
+    } -result [list [list [list $APP {Juliet added an event.} index.html#e7 {}]] 3 1 1 0 0 {index.html#e7 {}}]
+
+# Who the info rows of CHAT are from: {body own jid nick occupant_id} each.
+proc wx_whose {chat} {
+    lmap m [wx_rows $chat] {
+        if {[dict getdef $m content type ""] ne "webxdc_info"} continue
+        list [dict get $m content body] {*}[lmap k {own jid nick occupant_id} { dict getdef $m content $k missing }]
+    }
+}
+# An update of the app with an info, from NICK of the room.
+proc wx_room_info {nick occ id info {app ""}} {
+    $::_client conn feed [j message -type groupchat -id $id -from room@muc.example.com/$nick {
+        j thread -body [expr {$app eq "" ? $::APP : $app}]
+        j x -ns $::NS_WX
+        j body -body $info
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by room@muc.example.com
+    }]
+    update
+}
+
+test webxdc-an-infos-row-says-whose-words-it-has \
+    {the info of an update is nobody's words no more: its row names the contact by the bare JID in a 1:1 and ourselves by ours, a room's member and us there by nick and occupant id} \
+    {*}$wx_common -body {
+        wx_widget_from_juliet $APP https://up.example.com/a.xdc
+        wx_from_juliet u1 chat [wx_full "" "" "Juliet added one."]
+        tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -info "Romeo added one."
+        wx_join_room
+        wx_room_widget bob occ-bob $APP https://up.example.com/b.xdc w1
+        wx_room_info bob occ-bob g1 "Admin made bob an owner"
+        wx_room_info me occ-me g2 "We too."
+        tacky webxdc send_update -acc $acc -jid room@muc.example.com?join -app_id $APP -info "And here."
+        list [wx_whose juliet@capulet.lit] [wx_whose room@muc.example.com?join]
+    } -result {{{{Juliet added one.} 0 juliet@capulet.lit {} {}} {{Romeo added one.} 1 user@test.example.com {} {}}} {{{Admin made bob an owner} 0 {} bob occ-bob} {{We too.} 1 {} me occ-me} {{And here.} 1 {} me occ-me}}}
 
 test webxdc-our-own-info-is-a-row-too \
     {send_update writes the href and the notify inside <x/>, files our info as a row once, its carbon adding none, and alerts nobody here} \
     {*}$wx_common -body {
+        wx_widget_from_juliet $APP https://up.example.com/a.xdc
+        $::_client conn clear
         wx_notes
         set id [tacky webxdc send_update -acc $acc -jid juliet@capulet.lit -app_id $APP -payload {{}} \
             -info "Romeo added one." -href "#e8" -notify {{"*":"look"}}]
@@ -1346,6 +1383,24 @@ test webxdc-a-notify-naming-us-goes-by-the-contacts-mute \
         update
         list $muted [lmap ev $::wx_notes { list [dict get $ev -id] [dict get $ev -mention] [dict getdef $ev -quiet 0] }] [wx_waiting]
     } -result {0 {{n3 0 1} {n4 0 1}} 0}
+
+test webxdc-an-info-of-no-app-is-no-row \
+    {an update of a thread with no app in the chat adds nothing to the history, a thread of plain words neither, and stays the instance's; the app coming later, on the same page of the archive or after, brings what it said once, at its own time} \
+    {*}$wx_common -body {
+        wx_floor [wx_ago 3600]
+        set out {}
+        wx_from_juliet t1 chat [list [j body -body "just words"]]
+        wx_from_juliet u1 chat [wx_full "" "" "Admin made bob an owner"]
+        lappend out [wx_infos juliet@capulet.lit] [llength [wx_updates juliet@capulet.lit]]
+        # The archive's newest page has the update, an older one the app.
+        set app [list [j body -body https://up.example.com/a.xdc] [j x -ns jabber:x:oob { j url -body https://up.example.com/a.xdc }]]
+        wx_away [list [wx_archived u2 [wx_ago 50] [wx_full "" "" "Juliet moved."]]]
+        lappend out [wx_infos juliet@capulet.lit]
+        wx_away [list [wx_archived w1 [wx_ago 90] $app] [wx_archived u3 [wx_ago 70] [wx_full "" "" "Juliet began."]] \
+            [wx_archived u2 [wx_ago 50] [wx_full "" "" "Juliet moved."]]]
+        wx_away {}
+        lappend out [lmap r [wx_whose juliet@capulet.lit] { lrange $r 0 2 }]
+    } -result {{} 1 {} {{{Juliet began.} 0 juliet@capulet.lit} {{Juliet moved.} 0 juliet@capulet.lit} {{Admin made bob an owner} 0 juliet@capulet.lit}}}
 
 test webxdc-href-and-address-forms {clean_href keeps what stays in the app; jid_addr writes Android's Uri.encode with @/+ left alone; notify_text one line, bounded} -body {
     list [lmap h {index.html#about #a page.html?x=1:2 sub/p.html a%2fb

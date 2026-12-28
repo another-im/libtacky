@@ -10,6 +10,7 @@ For the host application
 Fixes
 - webxdc, notify: what an app's update says to somebody (`notify`) is told once after the catch-up when the update came while they were not connected, by the rules for a missed message: the chat's mute and mentions, read elsewhere, nothing from before the account was set up here. It was told only when the update came live, so whoever was away never heard of it
 - webxdc, notify: in a one-to-one chat an app's `notify` that names our address alerts as a message of that contact does, by the chat's mute and quiet; it counted as a mention, which both let through
+- webxdc: a `webxdc_info` row names who sent the update: `own`, `jid` in a one-to-one chat, `nick` and `occupant_id` in a room. Show the sender with the words; the row said nobody's name. A thread with no app in the chat gets no row, it did for anybody's words; the info of an app that is read after its updates comes with the app
 - message: an album sent into a room that has not said yet whether it is encrypted, new here or its settings just changed, waits for the room and then goes as one album; it went as separate messages. A room that does not say fails it with a word, as a file
 - message: where an album goes into a room file by file, the files keep their order; the one that was up first went first
 - groupcall: joining from an invitation whose `<invite/>` has no id of its own tells the caller so (`<accept/>`), and leaving does too (`<left/>`). They name the invitation's message, as `<reject/>` did already (#171)

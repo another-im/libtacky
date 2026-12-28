@@ -555,6 +555,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         summary    TEXT    NOT NULL DEFAULT '',
         href       TEXT    NOT NULL DEFAULT '',
         notify     TEXT    NOT NULL DEFAULT '',
+        notice     TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, instance, serial)
     ) STRICT;
     @WEBXDC_NOTIFY_INDEX@
@@ -2214,6 +2215,9 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             if {![HasColumn $db webxdc_update notify]} {
                 $db eval {ALTER TABLE webxdc_update ADD COLUMN notify TEXT NOT NULL DEFAULT ''}
+            }
+            if {![HasColumn $db webxdc_update notice]} {
+                $db eval {ALTER TABLE webxdc_update ADD COLUMN notice TEXT NOT NULL DEFAULT ''}
             }
             $db eval $WEBXDC_NOTIFY_INDEX
             # The rows a build through 1.3.0-rc10 filed under the empty chat

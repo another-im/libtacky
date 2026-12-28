@@ -25,8 +25,13 @@ if 0 {
     whether it was here already, so a carbon, a reflection or the
     archive's copy adds nothing):
       - its info is a notice in the chat's history, content type
-        `webxdc_info` {app_id body href}: nobody's (from_jid ''), never
-        unread, notified or the chat's preview (InfoRow).
+        `webxdc_info` {app_id body href own jid nick occupant_id}: from
+        nobody (from_jid ''), never unread, notified or the chat's preview
+        (InfoRow), its content naming who sent the update (Who, since
+        1.5-rc7). Anyone may write an update for any thread, so there is a
+        row only where the chat has the thread's app; the info of an update
+        read before its app (an archive is read newest page first) waits in
+        webxdc_update.notice and is filed as the app's row is (OnInserted).
       - its <notify/> (Monocles' form: a JSON object of address -> text,
         `*` for everybody, in the <x/>) alerts through the notify module,
         notify <Notify> with app_id, when it is not ours and names us
@@ -715,7 +720,7 @@ tacky::type tacky_webxdc {
         $self Deliver $chat $how $to $type $id [webxdc::update_children $update] \
             [list [j origin-id -ns urn:xmpp:sid:0 -id $id] [j store -ns $::webxdc::NS_HINTS]]
         $self StoreUpdate $chat $appId [jid bare [$client cget -jid]] 1 $id \
-            [tacky::clock microseconds] $update
+            [tacky::clock microseconds] $update [$self Who $chat 1 ""]
         return $id
     }
 
@@ -960,7 +965,8 @@ tacky::type tacky_webxdc {
     }
 
     # Rows stored (messagestore:<Inserted>): a widget of an instance whose
-    # origin is pinned has Origin look again, an older one taking it over.
+    # origin is pinned has Origin look again, an older one taking it over;
+    # what updates read before it had to say is filed (FileWaiting).
     method OnInserted {args} {
         set chat [dict getdef $args -jid ""]
         set stamps [dict getdef $args -timestamps {}]
@@ -977,6 +983,7 @@ tacky::type tacky_webxdc {
         }
         set store [$client store]
         foreach appId [dict keys $threads] {
+            $self FileWaiting $chat $appId
             if {[$store module_get_text $acc webxdc "origin:$chat\n$appId"] eq ""} continue
             catch {$self Origin $chat $appId [$self WidgetRows $chat $appId]}
         }
@@ -1395,11 +1402,12 @@ tacky::type tacky_webxdc {
         set thread [dict get $update thread]
         if {$thread eq ""} { return 1 }
         lassign $ids serverId ownId originId
+        set who [$self Who $chatJid [dict get $sender is_own] [xsearch $msgNode -get @from] $msgNode]
         set key [if {$originId ne ""} {string cat $originId} else {string cat $serverId}]
         set note [if {![dict get $sender is_own]} {
             $self NoteFor $chatJid [xsearch $msgNode -get @from] $originId $serverId [dict get $update notify]
         }]
-        set serial [$self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update $note]
+        set serial [$self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update $who $note]
         if {$serial && $note ne "" && ($live || $arriving)} {
             $client notify AppNote -jid $chatJid -app_id $thread -serial $serial -timestamp $ts \
                 -late [dict exists $msgNode room_archived] {*}$note
@@ -1428,8 +1436,8 @@ tacky::type tacky_webxdc {
     # Write one update row and move webxdc_instance's document, summary and
     # max_serial; <Update> for a new one. One already filed (the same
     # message id from the same sender), one over the payload bound or past
-    # the instance's MAX_UPDATES is dropped. $note: NoteFor's.
-    method StoreUpdate {chat appId from isOwn msgId ts update {note ""}} {
+    # the instance's MAX_UPDATES is dropped. $who: Who's; $note: NoteFor's.
+    method StoreUpdate {chat appId from isOwn msgId ts update who {note ""}} {
         set payload [dict get $update payload]
         if {[string length [encoding convertto utf-8 $payload]] > $::webxdc::MAX_PAYLOAD} {
             jlog debug "webxdc: an update of $appId in $chat over the payload bound dropped"
@@ -1442,6 +1450,15 @@ tacky::type tacky_webxdc {
         set summary [dict get $update summary]
         set href [dict getdef $update href ""]
         set isOwn [expr {$isOwn ? 1 : 0}]
+        set notice ""
+        set waits ""
+        if {[set text [webxdc::one_line $info]] ne ""} {
+            set notice [dict create type webxdc_info app_id $appId body $text href $href {*}$who]
+            if {![llength [$self WidgetRows $chat $appId]]} {
+                set waits $notice
+                set notice ""
+            }
+        }
         set serial 0
         $db transaction {
             if {$msgId ne "" && [$db exists {SELECT 1 FROM webxdc_update
@@ -1462,26 +1479,26 @@ tacky::type tacky_webxdc {
             }
             set serial [expr {$max + 1}]
             $db eval {INSERT INTO webxdc_update (account_id, chat_jid, instance, serial,
-                    timestamp, msg_id, sender, is_own, payload, info, document, summary, href, notify)
+                    timestamp, msg_id, sender, is_own, payload, info, document, summary, href, notify, notice)
                 VALUES ($acc, $chat, $appId, $serial, $ts, $msgId, $from, $isOwn,
-                    $payload, $info, $document, $summary, $href, $note)}
+                    $payload, $info, $document, $summary, $href, $note, $waits)}
             $db eval {UPDATE webxdc_instance SET max_serial = $serial,
                     document = CASE WHEN $document != '' THEN $document ELSE document END,
                     summary = CASE WHEN $summary != '' THEN $summary ELSE summary END
                 WHERE account_id = $acc AND chat_jid = $chat AND instance = $appId}
         }
         $client emit webxdc <Update> -jid $chat -app_id $appId -serial $serial
-        $self InfoRow $chat $appId $ts [webxdc::one_line $info] $href
+        if {$notice ne ""} { $self InfoRow $chat $ts $notice }
         return $serial
     }
 
     # An update's info as a notice of the chat's history (messagestore's
     # `notice`, as message/callrows.tcl's), told as message <New>: one an
     # update, for it is written with the update alone.
-    method InfoRow {chat appId ts text href} {
-        if {$text eq "" || ![$client has message]} return
+    method InfoRow {chat ts notice} {
+        if {![$client has message]} return
         set row [dict create timestamp $ts chat_jid $chat from_jid "" body "" server_status "" \
-            notice [dict create type webxdc_info app_id $appId body $text href $href]]
+            notice $notice]
         if {[catch {dict get [$client message messagestore store [list $row]] inserted} inserted]} {
             jlog warn "webxdc: an update's info in $chat could not be filed: $inserted"
             return
@@ -1489,6 +1506,39 @@ tacky::type tacky_webxdc {
         if {![llength $inserted]} return
         $client emit message <New> -jid $chat \
             -message [lindex [$client message messagestore get ids $chat $inserted] 0]
+    }
+
+    # The instance has its app: the infos that waited for it (StoreUpdate)
+    # are rows now, each at its update's stamp.
+    method FileWaiting {chat appId} {
+        set acc [$client account_id]
+        set db [$self Db]
+        set waiting [$db eval {SELECT serial, timestamp, notice FROM webxdc_update
+            WHERE account_id = $acc AND chat_jid = $chat AND instance = $appId AND notice != ''
+            ORDER BY serial}]
+        if {![llength $waiting] || ![llength [$self WidgetRows $chat $appId]]} return
+        $db eval {UPDATE webxdc_update SET notice = ''
+            WHERE account_id = $acc AND chat_jid = $chat AND instance = $appId AND notice != ''}
+        foreach {serial ts notice} $waiting { $self InfoRow $chat $ts $notice }
+    }
+
+    # Who sent an update, for its info's row, by the names a message's row
+    # has them: `own`; a contact's (or our) bare JID as `jid`, "" in a room
+    # and its private chats, where it is `nick` and `occupant_id`.
+    method Who {chat own from {msgNode ""}} {
+        set own [expr {$own ? 1 : 0}]
+        if {![IsMucChatJid $chat]} {
+            if {$own} { set from [$client cget -jid] }
+            return [dict create own $own jid [jid norm [jid bare $from]] nick "" occupant_id ""]
+        }
+        if {$own} {
+            set me [$client message OwnAddressIn $chat]
+            set occ ""
+            catch {set occ [$client message MyOccupantIdFor [jid bare $me]]}
+            return [dict create own 1 jid "" nick [jid resource $me] occupant_id $occ]
+        }
+        dict create own 0 jid "" nick [jid resource $from] \
+            occupant_id [$client message OccupantIdOf $msgNode]
     }
 
     # What the notify $json of an update FROM somebody else says to us, as

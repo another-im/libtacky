@@ -99,7 +99,7 @@ namespace eval ::test::apps_int {
     }
 
     test webxdc-int-an-update-reaches-the-peer-and-our-other-device \
-        {A's send_update is juliet's update of the instance, from romeo, and B's, ours, through its carbon; what it says is one row of juliet's chat, nobody's} \
+        {A's send_update is juliet's update of the instance, from romeo, and B's, ours, through its carbon; the chat has no app of that id, so what it says is no row} \
         {*}$common -constraints withServer -body {
             variable ROMEO
             variable JULIET
@@ -119,7 +119,7 @@ namespace eval ::test::apps_int {
                     list [dict get $m content type] [dict get $m content body] [dict get $m from_jid]
                 }] \
                 [seen Update $JULIET]
-        } -result {{{1 romeo@example.local 0 {{"move":"e4"}}}} {{1 romeo@example.local 1 {{"move":"e4"}}}} {{1 romeo@example.local 1 {{"move":"e4"}}}} {{webxdc_info {Romeo moved.} {}}} 1}
+        } -result {{{1 romeo@example.local 0 {{"move":"e4"}}}} {{1 romeo@example.local 1 {{"move":"e4"}}}} {{1 romeo@example.local 1 {{"move":"e4"}}}} {} 1}
 
     test webxdc-int-realtime-data-reaches-the-online-peer \
         {juliet's send_realtime reaches A live as <Realtime> and leaves no update anywhere} \

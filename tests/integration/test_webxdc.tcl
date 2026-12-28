@@ -98,7 +98,7 @@ namespace eval ::test::webxdc_int {
         variable Notes
         list [lmap m [dict get [[tacky client $B] message messagestore get latest $A] messages] {
             if {[dict getdef $m content type ""] ne "webxdc_info" || [dict get $m content app_id] ne $app} continue
-            list [dict get $m content body] [dict get $m content href]
+            list [dict get $m content body] [dict get $m content href] [dict get $m content jid]
         }] [lmap n $Notes { if {[lindex $n 0] ne $app} continue; lrange $n 1 2 }]
     }
 
@@ -175,7 +175,7 @@ namespace eval ::test::webxdc_int {
                 }]] \
                 [lsort [lmap m $sealed { xsearch $m -get @type }]] \
                 [updatesAtB $app] [saidAtB $app] [lindex $::test::webxdc_int::Realtime 0]
-        } -result {2 0 {chat chat} {{wxa@example.local {A moved again.} {{"n":2}}}} {{{{A moved again.} #move-2}} {{{Your move} 1}}} {wxb@example.local sealed}}
+        } -result {2 0 {chat chat} {{wxa@example.local {A moved again.} {{"n":2}}}} {{} {{{Your move} 0}}} {wxb@example.local sealed}}
 
     test webxdc-int-an-app-is-downloaded-described-and-run-in-the-clear \
         {A sends a .xdc built here; B gets its row, downloads it, describe gives the manifest's name and the files, file gives index.html from memory; an update goes A to B and B's answer back, and realtime data goes as Cheogram's <x><data/></x> chat message and is told} \
@@ -236,7 +236,7 @@ namespace eval ::test::webxdc_int {
                 [xsearch $rt -get @type] [xsearch $rt x -ns $NS_WX data -ns $NS_WX -get body] \
                 [lindex $::test::webxdc_int::Realtime 0]
         } -result [list 1 NOT_DOWNLOADED ok Counter {index.html manifest.toml} xmpp:wxb@example.local \
-            <html>int</html> {{wxa@example.local {A counted.} {{"n":1}}} {wxb@example.local {} {{"n":2}}}} {{{{A counted.} index.html}} {{Counted 0}}} {1 0} chat dGljaw== {wxb@example.local tick}]
+            <html>int</html> {{wxa@example.local {A counted.} {{"n":1}}} {wxb@example.local {} {{"n":2}}}} {{{{A counted.} index.html wxa@example.local}} {{Counted 0}}} {1 0} chat dGljaw== {wxb@example.local tick}]
 
     # A .xdc as the web toolchains pack one (ArcaneCircle's chess): its
     # entries deflated, directories listed as entries of their own, files
