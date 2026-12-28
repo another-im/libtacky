@@ -112,7 +112,7 @@ tacky::type tacky_mds {
     # What a lookup found of an item no row here is: chat -> {stanza-id how},
     # `here` when the archive has the message and it made no row of ours (a
     # receipt, a reaction, one of another's), `gone` when the archive has
-    # none under that id. Kept in the store (module_state mds_missed): asked
+    # none under that id, with the session it said so on (`walked`). Kept in the store (module_state mds_missed): asked
     # anew by each client, at each start and unlock, the same LOOKUP_MAX
     # were asked every time and the chats past them never.
     variable Missed {}
@@ -466,7 +466,11 @@ tacky::type tacky_mds {
         set last {}
         dict for {chatJid sid} $Pending {
             if {[IsMucChatJid $chatJid]} continue
-            if {[dict getdef $Missed $chatJid ""] eq [list $sid gone]} {
+            lassign [dict getdef $Missed $chatJid ""] was how since
+            if {$was eq $sid && $how eq "gone"} {
+                # Nor again on the session it was said on, after a lock: what
+                # comes to the archive on it comes to us as well.
+                if {[$client readyAdopted] && $since eq [$client sessionSince]} continue
                 lappend last $chatJid $sid
                 continue
             }
@@ -483,9 +487,11 @@ tacky::type tacky_mds {
             tacky::kept::drop $client mds_missed $chatJid
             return
         }
-        if {[dict getdef $Missed $chatJid ""] eq [list $sid $how]} return
-        dict set Missed $chatJid [list $sid $how]
-        tacky::kept::put $client mds_missed $chatJid [list $sid $how]
+        set said [list $sid $how]
+        if {$how eq "gone"} { lappend said [$client sessionSince] }
+        if {[dict getdef $Missed $chatJid ""] eq $said} return
+        dict set Missed $chatJid $said
+        tacky::kept::put $client mds_missed $chatJid $said
     }
 
     # An item of a 1:1 chat naming stanza-id $sid, which no row here holds
