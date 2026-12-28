@@ -763,7 +763,7 @@ tacky::type tacky_message_accountwalk {
         # write would anchor its next walk above the archive still to
         # read, with no hole to say so.
         $store transaction {
-            lassign [$archivepage fileAhead $mamResult "" "" [expr {$page == 1}]] \
+            lassign [$archivepage fileAhead $mamResult "" "" [expr {$page == 1}] [dict getdef $acc peekFloor ""]] \
                 counts floor mins top peers
             # The anchor's id on the page closes the gap. The server's
             # `complete` alone does not: under the page's start
@@ -958,7 +958,7 @@ tacky::type tacky_message_accountwalk {
         $store transaction {
             set acc [$self MergeCatchupPage $acc \
                 [$archivepage filePage $mamResult "" $sweepFloor 0 \
-                    [expr {$mode eq "forward" ? [dict getdef $acc peekFloor ""] : ""}]]]
+                    [dict getdef $acc [expr {$mode eq "forward" ? "peekFloor" : "floor"}] ""]]]
             if {$mode eq "forward" && [dict getdef $acc anchorTs ""] ne "" && $last ne ""
                     && [dict get $acc top] ne ""} {
                 $self WalkFrontier set "" $last [dict get $acc top] [dict getdef $acc provenFrom ""]

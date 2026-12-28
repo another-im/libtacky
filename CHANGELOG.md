@@ -6,6 +6,7 @@ Changes since 1.5-rc6.
 
 Fixes
 - groupcall: joining from an invitation whose `<invite/>` has no id of its own tells the caller so (`<accept/>`), and leaving does too (`<left/>`). They name the invitation's message, as `<reject/>` did already (#171)
+- message: after a catch-up, lines with one stamp stand in the archive's order when the edge of a page falls between them, also on the first sync of a new device. The later ones could stand above the earlier, seen on servers whose archive stamps milliseconds (Openfire)
 
 ## 1.5-rc6 — 2026-12-28
 

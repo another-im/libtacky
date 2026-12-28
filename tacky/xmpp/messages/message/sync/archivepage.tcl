@@ -121,9 +121,9 @@ tacky::type tacky_message_archivepage {
     # newer was archived when it answered, so the page speaks for
     # everything above its newest message too, up to now.
     #
-    # $peekFloor, a forward walk's after a peek: the stamp from which the
-    # peek stored the archive's newest rows before this page's older ones
-    # (Take, `new`).
+    # $peekFloor, a forward walk's after a peek, and a page's of a walk back:
+    # the stamp from which pages read before this one stored newer rows than
+    # its own (NewerAt).
     #
     # $replay is 1 for results held back earlier and filed now (the
     # stranger rule's, HoldStranger; an invite muc has asked about): they
@@ -422,7 +422,6 @@ tacky::type tacky_message_archivepage {
         switch [dict get $r verdict] {
             confirmed { dict set page last $chatJid [dict get $r reconciled newtimestamp] }
             duplicate { dict set page last $chatJid [dict getdef $r stored_ts ""] }
-            new { dict set page last $chatJid [dict get $r timestamp] }
         }
         if {[dict exists $r timestamp]} { Bound page [dict get $r timestamp] }
         if {[$message ApplyPatchVerdict $chatJid $r 1]} return
@@ -514,24 +513,27 @@ tacky::type tacky_message_archivepage {
         # the row its session made, as live.
         set msg [dict get $r msg]
         if {[$message MergeP2pAnnouncement $chatJid msg]} return
-        # The peek stored the archive's newest rows before this page's older
-        # ones: a row whose stamp a stored row already has, one this page has
-        # not brought (so the peek's), is older than that row and goes below
-        # it. Within a page the archive's order is the results' own; this is
-        # the one place a newer row is stored before an older one of the same
-        # stamp.
-        set peekFloor [dict get $how peekFloor]
-        if {$peekFloor ne "" && $ts >= $peekFloor} {
-            set at [$store rowAt $chatJid $ts]
-            if {$at ne "" && [dict getdef $at server_id ""] ne ""
-                    && ![dict exists $sids [dict get $at server_id]]} { dict set msg before_stored 1 }
-        }
+        if {[$self NewerAt $how $sids $chatJid $ts]} { dict set msg before_stored 1 }
         set stored [$store store [list $msg]]
+        # Where it stands, not where its stamp would have it: what follows it
+        # on the page follows it here (ParseResultNode, `behind`).
+        if {[llength [dict get $stored inserted]]} { dict set page last $chatJid [lindex [dict get $stored inserted] 0] }
         # A row kept sealed for the walk to open in order is no arrival yet.
         if {[llength [dict get $stored inserted]] && ![dict getdef $r sealed 0]} {
             Count page $chatJid 1
             if {!$own} { dict incr page peers }
         }
+    }
+
+    # Whether the row of $chatJid at $ts is newer than one of that stamp this
+    # page brings now: stored from a page above this one (the peek's, or a walk
+    # back's), whose floor is `peekFloor`, and not brought by this page so far.
+    # Within a page the archive's order is the results' own.
+    method NewerAt {how sids chatJid ts} {
+        set floor [dict get $how peekFloor]
+        if {$floor eq "" || $ts < $floor} { return 0 }
+        set at [$store rowAt $chatJid $ts]
+        expr {$at ne "" && [dict getdef $at server_id ""] ne "" && ![dict exists $sids [dict get $at server_id]]}
     }
 
     # What the filing could not file leaves a row in its place in $chatJid

@@ -223,7 +223,6 @@ tacky/xmpp/messages/message/markers.tcl
     [dict get $SyncStatus $chatJid $ts]
 tacky/xmpp/messages/message/sync/accountwalk.tcl
     $::tacky_message::ForwardPageMax
-    [dict getdef $acc peekFloor ""]
 tacky/xmpp/messages/message/sync/walkstarts.tcl
     $heard
 tacky/xmpp/messages/message/sync/archivepage.tcl

@@ -3622,6 +3622,33 @@ test message-room-walk-keeps-the-archives-order-beside-live-lines \
         lmap m [msg_store_latest $room?join] { list [dict get $m content body] [expr {[dict get $m timestamp] - $us}] }
     } -result {{one 300000} {two 350000} {three 400000} {four 400001} {bobs 400002} {five 400003} {next 1000000} {newest 300000000}}
 
+# An archive stamping milliseconds (Openfire's) gives a burst one stamp, and the
+# edge of a page falls inside it: the row below the peek's was kept for the next
+# line at the stamp the archive gave it, not at the one it was stored at.
+test message-room-walk-puts-a-burst-below-the-peeks-line-of-its-stamp \
+    {lines of one millisecond, the last of them on the newest page and the others on the walk's, stand in the archive's order} \
+    {*}$msg_common -body {
+        set room room@conf.example.com
+        set at {type groupchat stamp 2024-06-01T12:00:00.500Z}
+        msg_store [list [msg_msg chat_jid $room?join from_jid $room/bob server_id r0 body zero timestamp 1717243140000000]]
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        msg_room_peek $room [list [mam_result id r4 from $room/bob body four {*}$at] [mam_result id r5 from $room/bob body five {*}$at]]
+        msg_mam_finish [msg_room_walk_iq $room] [lmap {id body} {r1 one r2 two r3 three} { mam_result id $id from $room/bob body $body {*}$at }]
+        lmap m [msg_store_latest $room?join] { dict get $m content body }
+    } -result {zero one two three four five}
+
+test message-first-walk-puts-a-burst-below-the-later-pages-line-of-its-stamp \
+    {the first walk reads the newest page first: the lines of one millisecond on the page before it stand below that page's, in the archive's order} \
+    {*}$msg_common -body {
+        set at [list from alice@example.com/phone to $::acc stamp [regsub {Z$} [msg_recent_stamp 300] .500Z]]
+        msg_ready
+        msg_mam_finish [msg_last_mam_iq] [list [mam_result id s4 body four {*}$at] [mam_result id s5 body five {*}$at]] false
+        msg_mam_finish [msg_last_mam_iq] [lmap {id body} {s1 one s2 two s3 three} { mam_result id $id body $body {*}$at }] true
+        lmap m [msg_store_latest alice@example.com] { dict get $m content body }
+    } -result {one two three four five}
+
 # PA1 #12 of the r14 audit: an origin-id is its sender's to choose.
 test message-room-walk-leaves-a-pending-send-another-occupants-copy-names \
     {another occupant's archived message carrying the origin-id of a send of ours pending at close does not confirm it: the row stays pending, keeps no stanza-id of theirs, and theirs is a row of its own} \
