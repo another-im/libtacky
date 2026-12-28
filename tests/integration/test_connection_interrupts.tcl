@@ -530,6 +530,10 @@ namespace eval ::test::DeadLink {
             conn c {*}[server_args] -host $HOST -port [proxy port] \
                 -username $USER -password $PASS -autoreconnect 1 \
                 -onready [namespace code onReady]
+            # MongooseIM resumes on a FAST token it does not prove to know
+            # (unprovenFast): that answer is refused, and the session it had
+            # given up already may be gone by the dial with the password.
+            if {![::tcltest::testConstraint notMongoose]} { c configure -sasl2 off }
         }
         -cleanup {
             catch {c close}
