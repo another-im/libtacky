@@ -234,6 +234,8 @@ screen turned on meanwhile is added when the path is back, unless it is
 turned off again first. A page or an app that holds the connection should
 do the same: a line libwebrtc is given while the connection state is
 `disconnected` or `failed` may never send, for as long as the line is there.
+The peer's own camera is answered after three seconds at most, the path back
+or not. Ours then goes on a second video content of the call.
 Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
 

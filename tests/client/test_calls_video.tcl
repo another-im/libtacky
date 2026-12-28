@@ -2005,6 +2005,47 @@ test video-native-peer-adds-while-the-path-is-broken {the peer's content-add whi
         set out
     } -result {{0 1 {}} {0 1 {}} {0 0 {}} {0 1 {}}}
 
+test video-native-camera-after-the-peer-added-on-a-broken-path {the peer's camera taken while our media path was still broken: its line only brings (a line made then never sends in libwebrtc), and our camera, turned on before the path is back or after, goes out on a line of its own, whatever the peer takes; asked again once it is offered, nothing more is added} \
+    {*}$native_env -body {
+        v2_caps
+        set ms $::tacky_calls::HELD_PATH_MS
+        set out {}
+        try {
+            set ::tacky_calls::HELD_PATH_MS 10
+            foreach {how when} {two after one after two before one before} {
+                set sid [v2_call $how 0]
+                mockrtc::fire [vn_pc $sid] connectionState state disconnected
+                c.conn feed [v_action $sid content-add [list [v_content responder v1]] ca1]
+                after 60 {set ::v2_t 1}; vwait ::v2_t
+                set row [list [v_lines [vn_remote_sdp offer] {^a=(sendrecv|sendonly|recvonly)}]]
+                mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {v1 "" recvonly 9}]
+                lappend row [xsearch [v_last_jingle content-accept] content -get @senders] \
+                    [llength [vn_infos]] [lrange [lindex [v_events $sid <Renegotiated>] end] 3 6]
+                if {$when eq "before"} { c.calls set_video -sid $sid -on 1 }
+                lappend row [llength [vn_calls add-track]]
+                mockrtc::fire [vn_pc $sid] connectionState state connected
+                v2_settle
+                lappend row [llength [vn_calls add-track]]
+                if {$when eq "after"} { c.calls set_video -sid $sid -on 1 }
+                lappend row {*}[lmap c [vn_calls add-track] { media_opt $c -own-line }]
+                set track [lindex [vn_calls add-track] 0 1]
+                mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+                    sdp [v2_offer [list v1 "" recvonly 9 2 $track sendrecv 9] 6]
+                lappend row [lindex [v_sent] end]
+                v2_taken $sid 2 initiator both
+                v2_settle
+                c.calls set_video -sid $sid -on 0
+                c.calls set_video -sid $sid -on 1
+                lappend row [llength [vn_calls add-track]] [llength [vn_calls attach-video-sender]] \
+                    [lrange [lindex [v_events $sid <Renegotiated>] end] 3 6]
+                lappend out $row
+                c.calls hangup -sid $sid
+            }
+        } finally { set ::tacky_calls::HELD_PATH_MS $ms }
+        lassign $out a b c d
+        list $a [expr {$a eq $b}] $c [expr {$c eq $d}]
+    } -result {{{a=sendonly a=sendrecv} responder 0 {-video_local 0 -video_remote 1} 0 0 1 {content-add 2} 1 1 {-video_local 1 -video_remote 1}} 1 {{a=sendonly a=sendrecv} responder 0 {-video_local 0 -video_remote 1} 0 1 1 {content-add 2} 1 1 {-video_local 1 -video_remote 1}} 1}
+
 test video-two-stopped-before-it-is-offered {the share ended while its offer is being made: the capture is let go at once and nothing of it reaches the peer} \
     {*}$native_env -body {
         v2_caps

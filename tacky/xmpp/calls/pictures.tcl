@@ -160,12 +160,21 @@ tacky::type tacky_calls_pictures {
         return $camId
     }
 
-    # set_video -on 1 on a native backend's call with no video content: one
-    # is added (1), or the call cannot take one and <Renegotiated> says so
+    # Whether the call has a video content our camera may go on: any but one
+    # that only brings the peer's picture (renegotiation OnlyBrings).
+    method CameraContent {sid} {
+        foreach {name -} [$calls ContentsOf $sid video] {
+            if {![$record getdef $sid contents $name brings 0]} { return 1 }
+        }
+        return 0
+    }
+
+    # set_video -on 1 on a native backend's call with no video content for our
+    # camera: one is added (1), or the call cannot take one and <Renegotiated> says so
     # (1); 0 for a call that has video already, or another backend.
     method NativeVideoOn {sid {source ""}} {
         if {![$calls can ownsPc] || ![$record get $sid jingle]} { return 0 }
-        if {[llength [$calls ContentsOf $sid video]]} { return 0 }
+        if {[$self CameraContent $sid]} { return 0 }
         # Our offer is on its way already (its localDescription to come): the
         # camera is turned as on a video there is, off since it was asked for.
         if {[$record get $sid vsend]} { return 0 }
@@ -186,10 +195,11 @@ tacky::type tacky_calls_pictures {
         set track $::tacky_calls::VIDEO_MID-[incr VideoSeq]
         $record set $sid video_muted 0
         $record set $sid vsource [if {$source eq ""} {string cat camera} else {string cat $source}]
-        # Never on the line of the peer's screen; said only for a host of two
-        # videos, any other has libwebrtc's way as before.
+        # Never on the line of the peer's screen, nor on one that only brings
+        # its camera; said only for a host of two videos or a call with such a
+        # line, any other has libwebrtc's way as before.
         $calls media $sid addTrack $track -kind video -direction sendrecv \
-            {*}[if {[$calls can twoVideos]} { list -own-line 1 }]
+            {*}[if {[$calls can twoVideos] || [llength [$calls ContentsOf $sid video]]} { list -own-line 1 }]
         if {![$record has $sid]} { return 1 }
         $calls AttachVideoSender $sid $track
         if {![$record has $sid]} { return 1 }
@@ -204,7 +214,7 @@ tacky::type tacky_calls_pictures {
         if {![$calls can ownsPc] || ![$calls can renegotiate]} return
         set call [$record get $sid]
         if {[dict get $call pc] eq -1} return
-        if {[dict get $call vsend] || ![llength [$calls ContentsOf $sid video]]} return
+        if {[dict get $call vsend] || ![$self CameraContent $sid]} return
         if {![$calls MaySend $sid video]} return
         set track [dict get $call vtrack]
         if {$track eq -1} { set track $::tacky_calls::VIDEO_MID }

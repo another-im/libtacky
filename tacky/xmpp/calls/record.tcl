@@ -44,7 +44,7 @@ tacky::type tacky_calls_record {
         {track            -1     peerconnection pc "the audio track in it, -1 for none"}
         {jingle           0      calls  -    "1 once there is a session: an initiate of ours made, or theirs come"}
         {accepted         0      calls  -    "1 once the peer accepted the session we started"}
-        {contents         {}     {calls renegotiation} -    "name -> creator, media, senders, negotiated, removed, screen: the session's contents"}
+        {contents         {}     {calls renegotiation} -    "name -> creator, media, senders, negotiated, removed, screen, brings (renegotiation OnlyBrings): the session's contents"}
         {local_ice        {}     calls  -    "name -> our ICE credentials now"}
         {remote_ice       {}     calls  -    "name -> theirs"}
         {remote_jingle    ""     {calls renegotiation} -    "the peer's description as the session stands, a Jingle node"}

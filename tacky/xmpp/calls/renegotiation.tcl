@@ -604,6 +604,13 @@ tacky::type tacky_calls_renegotiation {
             $calls SendContentAction $sid content-reject $refs failed-application
             return
         }
+        # Taken with the path still down, a native pc's line would never send
+        # (PathDown): it only brings the peer's picture, and our camera gets a
+        # line of its own once the path is back (NativeVideoOn).
+        set brings {}
+        if {[$calls peerconnection can ownsPc] && [$self PathDown $sid]} {
+            lassign [$self OnlyBrings $sid $contents] contents brings
+        }
         set call [$record get $sid]
         set contents [calls_on_session_transport $contents \
             [calls_session_transport [dict get $call remote_jingle]]]
@@ -618,6 +625,7 @@ tacky::type tacky_calls_renegotiation {
         set added [calls_jingle_only $merged $names]
         foreach name $names { $record unset $sid contents $name }
         $calls NoteContents $sid $added
+        foreach name $brings { $record set $sid contents $name brings 1 }
         foreach c $contents {
             if {[$calls IsScreenContent $sid $c]} {
                 $record set $sid contents [xsearch $c -get @name] screen peer
@@ -628,6 +636,23 @@ tacky::type tacky_calls_renegotiation {
         $record set $sid reneg [dict create by peer kind add names $names \
             merged $merged added $added from $from]
         $self OfferToHost $sid $offer
+    }
+
+    # {CONTENTS NAMES}: the video the peer sends in a content-add, but for its
+    # screen, with the peer its only sender, and which those are.
+    method OnlyBrings {sid contents} {
+        set theirs [$self TheirCreator $sid]
+        set names {}
+        set out [lmap c $contents {
+            if {[xsearch $c description -ns $::tacky_jingle::NS_RTP -get @media] eq "video"
+                    && ![$calls IsScreenContent $sid $c]
+                    && [xsearch $c -get @senders] in [list "" both $theirs]} {
+                dict set c attrs senders $theirs
+                lappend names [xsearch $c -get @name]
+            }
+            set c
+        }]
+        list $out $names
     }
 
     # The peer's content-remove, applied: an offer for the host with those
@@ -867,7 +892,8 @@ tacky::type tacky_calls_renegotiation {
 
     # The peer's content-add waits for the path, HELD_PATH_MS at most: a peer
     # whose own path broke later may wait for the answer with its ICE restart.
-    # Then it is taken as it is: its picture comes, ours on that line does not.
+    # Then it is taken as it is: its picture comes, and ours goes on a line of
+    # its own (OnlyBrings).
     method HoldForPath {sid} {
         if {[$record timed $sid held]} return
         $record timer $sid held $::tacky_calls::HELD_PATH_MS [mymethod HeldLong $sid]
