@@ -902,11 +902,17 @@ tacky::type tacky_muc_joins {
         $muc ForgetHidden $roomJid
     }
 
-    # 1 when STANZA, a join's refusal, is a MUX channel's <requires/>.
+    # 1 when STANZA, a join's refusal, is a MUX channel's <requires/>. Not
+    # where all it asks is OMEMO: that refuses the account, an anonymous
+    # login, and not this client, and the service's words say so (MUX 0.4).
     method RequiresRefusal {stanza} {
         set err [lindex [xsearch $stanza error] 0]
         if {$err eq ""} { return 0 }
-        return [expr {[llength [xsearch $err requires -ns https://ns.another.im/mux/0]] > 0}]
+        foreach r [xsearch $err requires -ns https://ns.another.im/mux/0] {
+            set asked [xsearch $r feature -gather @var]
+            if {![llength $asked] || [lsearch -exact -not $asked urn:xmpp:omemo:2] >= 0} { return 1 }
+        }
+        return 0
     }
 
     method OnSelfPresence {roomJid nick stanza mucX codes} {

@@ -188,6 +188,26 @@ test muc-corners-channel-with-requirements-refuses-the-join \
             [c bookmarks RoomState $::ms::ROOM]
     } -result {{{Error feature-not-implemented}} 0 {} idle}
 
+test muc-corners-channel-for-accounts-alone-refuses-with-its-words \
+    {a channel's refusal whose <requires/> names OMEMO alone, an anonymous login's (MUX 0.4), is told as the service's not-acceptable with its words; one that asks anything more is a channel this client cannot join} \
+    {*}$::ms::env -body {
+        set out {}
+        foreach asked {urn:xmpp:omemo:2 {urn:xmpp:omemo:2 urn:x:feeds}} {
+            set ::ms::events {}
+            set ::ms::refused {}
+            c muc join -jid $::ms::ROOM -nick me -onerror {apply {args { lappend ::ms::refused {*}$args }}}
+            c.conn feed [j presence -from $::ms::ROOM/me -type error {
+                j error -type cancel {
+                    j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "join it with an account"
+                    j requires -ns https://ns.another.im/mux/0 { foreach v $asked { j feature -var $v } }
+                }
+            }]
+            lappend out [::ms::told Error -error] [string match "*join it with an account*" $::ms::refused]
+        }
+        set out
+    } -result {{{Error not-acceptable}} 1 {{Error feature-not-implemented}} 0}
+
 test muc-corners-a-room-somebody-else-asked \
     {the disco#info of a room asked by another module is kept as the room's word; an account's and an error's are not} \
     {*}$::ms::env -body {
