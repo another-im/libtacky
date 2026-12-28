@@ -1037,7 +1037,7 @@ test omemo-inbound-decrypts-and-reinjects {a live message is decrypted into a pl
         set eme [lindex [xsearch $s encryption] 0]
         set rows [[c store] module_prefix [c account_id] omemo session/]
         list n [llength [c delivered]] body [xsearch $s body -get body] \
-            decrypted [dict get $s decrypted] fp [expr {[dict get $s sender_fp] eq [$::R fingerprint]}] \
+            decrypted [dict get $s decrypted] fp [expr {[dict get $s sender_fp] eq "claimed:[$::R fingerprint]"}] \
             sid [xsearch $s stanza-id -get @id] eme [dict get $eme attrs namespace] \
             bodies [llength [xsearch $s body]] from [xsearch $s -get @from] \
             session [dict keys $rows] \
@@ -1826,7 +1826,7 @@ test omemo-walk-holds-a-prekey-two-senders-drew {two devices' key exchanges on o
         c emit message <CatchupDone> -jid "" -count 2
         set c3 [c omemo decryptForwarded $third]
         list [xsearch $a body -get body] [xsearch $b body -get body] [dict getdef $b omemo_unreadable ""] \
-            [expr {[dict get $b sender_fp] eq [$::R2 fingerprint]}] [dict getdef $c3 omemo_unreadable ""]
+            [string match *[$::R2 fingerprint] [dict get $b sender_fp]] [dict getdef $c3 omemo_unreadable ""]
     } -result {{from the garden} {from the orchard} {} 1 crypto}
 
 test omemo-walk-a-prekey-spent-live-is-held-past-its-settle {a pre-key a live key exchange spends while the account's catch-up walk runs is still on our bundle as the walk settles: another sender's exchange on it opens then; one the walk's own pages spent goes, as before} \
@@ -1875,7 +1875,7 @@ test omemo-no-walk-a-prekey-two-senders-drew-opens-in-the-grace {since 1.3.0-rc9
         set c3 [c omemo decryptForwarded $third]
         set ::xmpp::client::omemo::SPENT_GRACE_MS $keep
         list [xsearch $a body -get body] [xsearch $b body -get body] [dict getdef $b omemo_unreadable ""] \
-            [expr {[dict get $b sender_fp] eq [$::R2 fingerprint]}] [dict getdef $c3 omemo_unreadable ""]
+            [string match *[$::R2 fingerprint] [dict get $b sender_fp]] [dict getdef $c3 omemo_unreadable ""]
     } -result {{from the garden} {from the orchard} {} 1 crypto}
 
 test omemo-each-held-prekey-has-its-own-deadline {since 1.3.0 (FR13 C5): a later key exchange holds no earlier spent pre-key longer: the first pre-key's hold ends SPENT_GRACE_MS after its own exchange (a third device's exchange on it is then unreadable), while the second's, spent later, still opens a fourth's} \
@@ -2025,7 +2025,7 @@ test omemo-mam-decrypts-forwarded {decryptForwarded yields a plaintext stanza th
         ::test::omemo::romeoLearnsJuliet
         set plain [c omemo decryptForwarded [::test::omemo::romeoSends "from the archive"]]
         list [xsearch $plain body -get body] [dict get $plain decrypted] [xsearch $plain stanza-id -get @id] \
-            [expr {[dict get $plain sender_fp] eq [$::R fingerprint]}]
+            [string match *[$::R fingerprint] [dict get $plain sender_fp]]
     } -match glob -result {{from the archive} 1 sid-* 1}
 
 test omemo-mam-plaintext-passes-through {a plaintext archived message comes back unchanged} \
@@ -4109,6 +4109,18 @@ proc ::test::omemo::childTags {s} {
 }
 
 
+# Romeo's lists, naming his device, read by juliet: what does something to
+# the chat is not taken before they are (Unwrap, unlistedWaits).
+proc ::test::omemo::romeoListed {{profiles ""}} {
+    if {$profiles eq ""} { set profiles $::xmpp::client::omemo::PROFILES }
+    foreach p $profiles {
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode $p] current \
+            [::xmpp::client::omemo::deviceListToNode $p 4242]
+        c omemo FetchDevicelist $::test::omemo::ROMEO $p [list apply {args {}}]
+    }
+    settle
+}
+
 test omemo-outer-content-dropped {OOB, SIMS and BOB beside the ciphertext are dropped under both profiles, reactions and retractions under :2; the legacy profile keeps a reaction and a retraction, which it has nowhere else for (issue 75), and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps none of them} \
     {*}$common -body {
         ::test::omemo::up
@@ -4116,6 +4128,7 @@ test omemo-outer-content-dropped {OOB, SIMS and BOB beside the ciphertext are dr
         foreach p $::xmpp::client::omemo::PROFILES {
             ::test::omemo::settle
             ::test::omemo::romeoLearnsJuliet $p
+            ::test::omemo::romeoListed
             c clear
             c feed [::test::omemo::romeoSends "authentic text" $p "" [list \
                 [j x -ns jabber:x:oob { j url -body https://attacker.example/x.png }] \
@@ -4179,6 +4192,7 @@ test omemo-legacy-outer-pointers-kept {under legacy an outer <replace/> and <rep
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::romeoListed
         c clear
         c feed [::test::omemo::romeoSends "fixed text" legacy "" [list \
             [j replace -ns urn:xmpp:message-correct:0 -id earlier] \
@@ -4191,6 +4205,7 @@ test omemo-legacy-outer-reaction-and-retraction-kept {under legacy an outer <rea
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet
+        ::test::omemo::romeoListed
         c clear
         c feed [::test::omemo::romeoSends "👍" legacy "" [list \
             [j reactions -ns urn:xmpp:reactions:0 -id earlier { j reaction -body 👍 }]]]
@@ -5011,6 +5026,7 @@ test omemo-v2-inbound {a :2 message is read out of its envelope, under the :2 ma
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet v2
+        ::test::omemo::romeoListed v2
         set envb [$::R envelope "fixed text" $::test::omemo::JBARE [list \
             [j replace -ns urn:xmpp:message-correct:0 -id earlier] \
             [j occupant-id -ns urn:xmpp:occupant-id:0 -id forged]]]

@@ -494,6 +494,18 @@ tacky::type tacky_ephemeral {
         } else {
             set by [if {$own} {jid bare [$client cget -jid]} else {jid norm [jid bare $from]}]
         }
+        $self Applied $chatJid $chat $seconds $ts $by $own
+    }
+
+    # A 1:1 message with words named the timer SECONDS at TS, OWN one of ours,
+    # and is let set the chat's only now (message.tcl UnlistedLines).
+    method named {chatJid seconds ts own} {
+        set chat [Chat $chatJid]
+        if {[dict exists $Chats $chat] && $ts <= [dict get $Chats $chat stamp]} return
+        $self Applied $chatJid $chat $seconds $ts [if {$own} {jid bare [$client cget -jid]} else {string cat $chat}] $own
+    }
+
+    method Applied {chatJid chat seconds ts by own} {
         $self Apply $chat $seconds $ts $by $own
         if {![catch {$client message HoldsForArchived $chatJid} hold] && $hold} {
             dict set HeldGateway $chat 1

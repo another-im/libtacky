@@ -171,6 +171,17 @@ set ::test::omemoclient::common [tacky_env \
         catch {srv destroy}
     }]
 
+# Romeo's lists, naming his device, read by juliet: what does something to
+# the chat is not taken before they are (Unwrap, unlistedWaits).
+proc ::test::omemoclient::romeoListed {} {
+    foreach p $::xmpp::client::omemo::PROFILES {
+        srv put $::test::omemoclient::ROMEO [::xmpp::client::omemo::devicesNode $p] current \
+            [::xmpp::client::omemo::deviceListToNode $p 4242]
+        c omemo FetchDevicelist $::test::omemoclient::ROMEO $p [list apply {args {}}]
+    }
+    settleClient
+}
+
 test omemo-client-installs-the-module {tacky_client gives tacky_omemo a working store} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
@@ -2148,6 +2159,7 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             ::test::omemoclient::up
             ::test::omemoclient::romeoOffers $::p
             ::test::omemoclient::romeoLearnsJuliet $::p
+            ::test::omemoclient::romeoListed
             c conn feed [::test::omemoclient::romeoSends "gone soon" $::p \
                 [list [::test::omemoclient::eph 600]]]
             ::test::omemoclient::settleClient
@@ -2160,6 +2172,7 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
             ::test::omemoclient::up
             ::test::omemoclient::romeoOffers $::p
             ::test::omemoclient::romeoLearnsJuliet $::p
+            ::test::omemoclient::romeoListed
             set inner [::test::omemoclient::romeoSends "to your phone too" $::p \
                 [list [::test::omemoclient::eph 300]]]
             dict set inner attrs to $::test::omemoclient::JBARE/phone
@@ -2176,6 +2189,7 @@ test omemo-client-ephemeral-inside-the-envelope-wins \
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::romeoLearnsJuliet v2
+        ::test::omemoclient::romeoListed
         c conn feed [::test::omemoclient::romeoSends "inside" v2 {} \
             [list [::test::omemoclient::eph 120]]]
         ::test::omemoclient::settleClient
@@ -2192,6 +2206,7 @@ test omemo-client-ephemeral-beside-is-dropped-when-one-is-inside \
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::romeoLearnsJuliet v2
+        ::test::omemoclient::romeoListed
         set n [c omemo decryptForwarded [::test::omemoclient::romeoSends "both" v2 \
             [list [::test::omemoclient::eph 0]] [list [::test::omemoclient::eph 240]]]]
         list [xsearch $n body -get body] [lmap e [xsearch $n ephemeral] { xsearch $e -get @timer }]
@@ -2206,6 +2221,7 @@ test omemo-client-ephemeral-envelope-only-on-the-archive-path \
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::romeoLearnsJuliet v2
+        ::test::omemoclient::romeoListed
         set s1 [::test::omemoclient::romeoSends "archived" v2 {} \
             [list [::test::omemoclient::eph 180]]]
         set v1 [c message Classify $::test::omemoclient::ROMEO $s1 \
@@ -2508,6 +2524,7 @@ test omemo-client-ephemeral-a-sealed-negotiation-is-applied \
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::romeoLearnsJuliet v2
+        ::test::omemoclient::romeoListed
         c conn feed [::test::omemoclient::romeoNegotiates 900]
         ::test::omemoclient::settleClient
         list [c ephemeral get_timer -jid $::test::omemoclient::ROMEO] \
@@ -2522,6 +2539,7 @@ test omemo-client-ephemeral-a-sealed-negotiation-from-the-archive-is-applied \
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::romeoLearnsJuliet v2
+        ::test::omemoclient::romeoListed
         set v [c message Classify $::test::omemoclient::ROMEO [::test::omemoclient::romeoNegotiates 450] \
             [expr {[clock microseconds] - 1000000}] {mam-e1 "" ""}]
         list [dict get $v verdict] [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
@@ -3395,6 +3413,7 @@ test omemo-client-a-clear-unpin-before-its-message-leaves-the-sealed-pin-of-a-v2
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::romeoLearnsJuliet v2
+        ::test::omemoclient::romeoListed
         set next m[expr {$::test::omemoclient::seq + 3}]
         set out [list [llength [::test::omemoclient::pinnedAfter [::test::omemoclient::sealedPin $next]]]]
         lappend out [llength [::test::omemoclient::pinnedAfter [::test::omemoclient::clearPin $next unpin]]]

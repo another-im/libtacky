@@ -956,6 +956,8 @@ test groupcall-omemo-off-goes-in-the-clear {with the chat's OMEMO switched off, 
 test groupcall-omemo-enveloped-invite-is-read {a call invite inside a :2 envelope is stored as a call invite and rings (<Invited>), as a clear one does} \
     {*}$::test::gcomemo::env -body {
         ::test::gcomemo::up
+        srv put $::test::gcomemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 $::test::gcomemo::RDEV]
         variable ::test::gcomemo::JBARE
         set dev [c omemo device_id]
         $::R set_device_list $::test::gcomemo::JBARE v2 [list $dev]
@@ -1015,6 +1017,8 @@ test groupcall-omemo-sealed-answers-stay-bodiless {a sealed answer (here the <re
 test groupcall-omemo-enveloped-invite-with-the-fallback-body-is-read {a sealed invite with XEP-0384's fallback body beside it is stored as a call invite and rings, and the fallback text makes no row} \
     {*}$::test::gcomemo::env -body {
         ::test::gcomemo::up
+        srv put $::test::gcomemo::ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+            [::xmpp::client::omemo::deviceListToNode v2 $::test::gcomemo::RDEV]
         set dev [c omemo device_id]
         $::R set_device_list $::test::gcomemo::JBARE v2 [list $dev]
         set bundle [srv item $::test::gcomemo::JBARE [::xmpp::client::omemo::bundlesNode v2 $dev] $dev]

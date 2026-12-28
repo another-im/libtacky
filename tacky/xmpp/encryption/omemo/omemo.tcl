@@ -123,7 +123,9 @@
 #                            gave it (labels are checked under it); blind 1
 #                            when trusted blind; kept 1 when that was this
 #                            device keeping it in use (KeepBlindTrusted),
-#                            not the user's word
+#                            not the user's word; early P (since 1.5-rc7)
+#                            while no list has named the device, made known
+#                            by a key exchange under P (strays.tcl)
 #   refused/<p>/<jid>/<dev>  {reason R at SECS}: the device's bundle under
 #                            p was refused (it does not verify, a :2 bundle
 #                            with a 0.3 key, an empty one), so a connect
@@ -518,7 +520,7 @@ namespace eval ::xmpp::client::omemo {
     variable KEY_WAIT_REASONS {no_key unlisted}
     variable KEY_WAIT_TEXT {[OMEMO] Waiting for the key of the sender's device}
     # How many devices of one JID a key exchange may make known before that
-    # JID's list is (Unwrap's provisional devices).
+    # JID's list is (rows with `early`, Unwrap).
     variable PROVISIONAL_MAX 8
     # How many devices of one JID that its list does not name are read from
     # (strays.tcl), live and archived together, one of our pre-keys each.
@@ -964,6 +966,7 @@ tacky::type tacky_omemo {
     delegate method mayBeOwn to listing
     delegate method AwaitingDevice to listing
     delegate method ListReadsOf to listing
+    delegate method ListComing to listing
     delegate method ListWhole to listing
     delegate method ListsComing to listing
     tackymethod device_label {args} { $listing device_label {*}$args }
@@ -1107,7 +1110,6 @@ tacky::type tacky_omemo {
     # One key read through the ratchet (unwrap.tcl). The names others call
     # stay here.
     component unwrapper
-    delegate method SettleProvisional to unwrapper
     delegate method Unwrap to unwrapper
     delegate method PeekRefuses to unwrapper
     delegate method Active to unwrapper
@@ -1117,7 +1119,11 @@ tacky::type tacky_omemo {
     component strays
     delegate method UnlistedOf to strays as of
     delegate method UnlistedOpen to strays as open
-    delegate method UnlistedSettle to strays as settle
+    delegate method UnlistedSays to strays as says
+    delegate method UnlistedEarly to strays as early
+    delegate method UnlistedFresh to strays as fresh
+    delegate method UnlistedLeft to strays as left
+    delegate method UnlistedSeen to strays as seen
     delegate method UnlistedForget to strays as forget
     delegate method UnlistedWords to strays as onlyWords
     delegate method unlistedSender to strays as untrusted
@@ -1517,7 +1523,7 @@ tacky::type tacky_omemo {
     }
 
     # What the server said this connection, dropped. HealAt and HealResends,
-    # Provisional, KexSpent and KexTold, InboundListAt, Answered,
+    # KexSpent and KexTold, InboundListAt, Answered,
     # LegacyPending, Unannounced, KeyWaits, ListReads (which rows of
     # message.tcl are compared with) and the postponed heals and beats live
     # on.
@@ -1585,7 +1591,7 @@ tacky::type tacky_omemo {
     # =====================================================================
 
     # The bare JID a stanza is from, prepared (jid norm): our account's when
-    # it has no `from`. Devs, Lists, Provisional, Sessions and the device/
+    # it has no `from`. Devs, Lists, Sessions and the device/
     # rows are keyed by that form, so a sender spelled otherwise on the wire
     # (JULIET@example.org from a server that keeps the case written) finds
     # the rows pinned for juliet; keyed by the wire spelling, a key
@@ -1606,11 +1612,9 @@ tacky::type tacky_omemo {
     method ListApplied {jid p devices changed before} {
         # What waits for a key of the JID's may be read again, at idle.
         $self KeyWaitsOver $jid
-        # The devices a key exchange made known are settled before any is
-        # told: a forgotten one is not asked about.
-        $self SettleProvisional $jid $p $devices
-        # One kept as unlisted that the list names now is a new device.
-        $strays listed $jid $devices
+        # The devices no list had named are settled before any is told: one
+        # it leaves out is not asked about.
+        $strays listIn $jid
         $self PromptListed $jid $devices
         if {$changed} {
             # What was kept about devices off the list now.

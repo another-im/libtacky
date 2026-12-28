@@ -253,10 +253,12 @@ tacky::type tacky_omemo_read {
     # would otherwise store our other devices' sealed receipts, not yet
     # keyed for it, as our own "[OMEMO] Message not encrypted for this
     # device". `untrusted` stays: it tells a changed identity key once
-    # (Outcome), whatever carried it. The session repair a failure asks for
+    # (Outcome), whatever carried it; and so does one that is not refused but
+    # waits for its sender's list (Unwrap). The session repair a failure asks for
     # was queued by DoDecrypt already.
     method Unshown {stanza r {jid ""}} {
-        if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] eq "untrusted"} { return $r }
+        if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] eq "untrusted"
+                || [dict exists $r waits]} { return $r }
         # Nor is an element with no <payload/> (a key transport, a heartbeat),
         # a body beside it or not: opened, it is no message either.
         if {[llength [xsearch $stanza body]] && ([dict get $r reason] ni {not_for_us crypto}
@@ -290,7 +292,7 @@ tacky::type tacky_omemo_read {
                     [dict get $r content]
             }]
             dict set node children [unlistedChildren [dict get $node children]]
-            return [dict replace $node omemo_unlisted 1]
+            return [dict replace $node omemo_no_timer 1]
         }
         # A room's message that opened: the room was encrypted here
         # (WasEncrypted).
@@ -306,9 +308,14 @@ tacky::type tacky_omemo_read {
         if {$kind in {keytransport duplicate dropped own}} {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
-        set out [$self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
+        set fp [dict get $r fp]
+        if {$fp ne "" && [dict exists $r marked]} { set fp claimed:$fp }
+        set out [$self SynthesisePlain $stanza [dict get $r body] $fp [dict get $r p] \
             [dict get $r content] [if {$kind in {decrypt_error sealed}} {dict get $r reason}] \
             [expr {$kind eq "sealed"}]]
+        # The timer of one whose device no list has named yet is the line's own
+        # until one does (strays.tcl Lift).
+        if {[dict exists $r early]} { dict set out omemo_no_timer 1 }
         # Whose device sealed a room's message (RoomDecrypt), on the node
         # dict alone as omemo_profile is (message.tcl SealedBy).
         if {[dict exists $out omemo_profile] && [dict getdef $r sender ""] ne ""} {
@@ -462,6 +469,9 @@ tacky::type tacky_omemo_read {
         set r [$self Outcome $d $p $hasPayload $peerJid $sceTo $sceGroup $when]
         if {$r eq ""} { return {} }
         if {[dict get $d unlisted]} { set r [$omemo UnlistedWords $r] }
+        # (Asked for by their being there: PlainOf, Unshown, KeyWait.)
+        foreach k {early marked waits} { if {[dict get $d $k]} { dict set r $k 1 } }
+        if {$status eq "unlisted" && $may ne ""} { dict set r pool unlisted }
         return [dict replace $r status $status]
     }
 
@@ -784,7 +794,8 @@ tacky::type tacky_omemo_read {
         }
         set r [$self DoDecrypt $encNode $peerJid $mam $when [$self ExpectedTo $msgNode $peerJid] \
             0 [$self NoticeChatOf $msgNode $peerJid] [expr {$room ne ""}] [if {$room eq ""} {
-                $omemo UnlistedMay $peerJid $p [if {$how ne ""} {dict getdef $msgNode omemo_reads 0}]
+                $omemo UnlistedMay $msgNode $peerJid $p [if {$how ne ""} {dict getdef $msgNode omemo_reads 0}] \
+                    [switch -- $how { end {string cat 0} wait {string cat 1} default {string cat room} }]
             }]]
         if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
         if {$room eq "" && [dict getdef $r status ""] eq "ok" && [$omemo SenderOf $from] eq $peerJid} {

@@ -174,6 +174,74 @@ namespace eval ::test::two_devices_int {
             list [expr {$a in $res}] [expr {$b in $res}]
         } -result {1 1}
 
+    # The rows of $chat on $c among $texts: {text untrusted_reason ours}.
+    proc marked {c chat texts} {
+        set out {}
+        foreach m [dict get [$c message messagestore get latest $chat] messages] {
+            if {[::test::helpers::msgText $m] ni $texts} continue
+            lappend out [list [lsearch $texts [::test::helpers::msgText $m]] \
+                [dict getdef $m untrusted_sender 0][dict getdef $m untrusted_reason -] [dict get $m is_outgoing]]
+        }
+        return $out
+    }
+
+    # The account's first device and the contact are offline when a second
+    # device (the phone) signs in, writes and signs out for good, off the
+    # account's device lists. Both read what it wrote, marked, and keep no
+    # such device; what the phone says of its own message then does not act.
+    foreach mode {legacy modern} {
+        test two-devices-int-a-device-signed-out-since-is-read-and-marked-$mode \
+            "what a device wrote before it left the account's OMEMO device lists is read, and marked, on the account's other device and by the contact, both offline meanwhile (omemo mode $mode)" \
+            {*}$common \
+            -body {
+                variable ME
+                variable PEER
+                foreach {c chat} [list [tacky client $ME] $PEER [tacky client $PEER] $ME] {
+                    $c omemo set_enabled -jid $chat -value 1
+                    waitUntil {[$c omemo listed_device_id] != 0}
+                }
+                # Heard before they go: each other's lists, as in a chat in use.
+                [tacky client $ME] omemo encrypt_message $PEER warm
+                settle 2000
+                set devs [list [[tacky client $ME] omemo device_id] [[tacky client $PEER] omemo device_id]]
+                foreach acc [list $ME $PEER] { tacky account disable -acc $acc }
+                settle 500
+                set phone [twin phone[clock microseconds] phone-[clock microseconds]]
+                waitUntil {[$phone omemo listed_device_id] != 0}
+                set dev [$phone omemo device_id]
+                $phone omemo set_enabled -jid $PEER -value 1
+                $phone omemo set_mode -jid $PEER -mode $mode
+                set texts [list [body first] [body second] [body corrected]]
+                foreach t [lrange $texts 0 1] { $phone message send -chat $PEER -body $t }
+                waitUntil {[llength [lmap t [lrange $texts 0 1] {
+                    if {[dict getdef [row $phone $PEER $t] server_status pending] in {pending failed}} continue
+                    set t
+                }]] == 2}
+                $phone message edit -chat $PEER -id [row_id_of $phone $PEER [dict get [row $phone $PEER [lindex $texts 1]] timestamp]] -body [lindex $texts 2]
+                waitUntil {[row $phone $PEER [lindex $texts 2]] ne ""}
+                settle 1500
+                $phone omemo retireDevice
+                settle 2000
+                $phone destroy
+                foreach acc [list $ME $PEER] { tacky account enable -acc $acc }
+                set out {}
+                foreach {acc chat} [list $ME $PEER $PEER $ME] {
+                    set c [tacky client $acc]
+                    if {[catch {waitUntil {[llength [marked $c $chat $texts]] == 3} 40000} err opts]} {
+                        # What stands there instead, for the log.
+                        puts stderr "two-devices $acc: phone $dev, list [$c omemo ListOf $ME v2] /\
+                            [$c omemo ListOf $ME legacy], rows [lmap r [$c message messagestore rows $chat] {
+                                list [string range [dict get $r body] 0 40] [dict getdef $r unreadable {}] [dict getdef $r sender_fp {}]
+                            }]"
+                        return -options $opts $err
+                    }
+                    lappend out [marked $c $chat $texts] [expr {$dev in [$c omemo ListOf $ME v2]}] [$c omemo Row $ME $dev]
+                }
+                # The others' devices are the ones they were.
+                lappend out [expr {$devs eq [list [[tacky client $ME] omemo device_id] [[tacky client $PEER] omemo device_id]]}]
+            } -result {{{0 1unlisted 1} {1 1unlisted 1} {2 1unlisted 1}} 0 {} {{0 1unlisted 0} {1 1unlisted 0} {2 1unlisted 0}} 0 {} 1}
+    }
+
     # What the server answers a disco#items of the account's own (on $node
     # when given): the $attr of each item.
     proc named {c attr {node ""}} {

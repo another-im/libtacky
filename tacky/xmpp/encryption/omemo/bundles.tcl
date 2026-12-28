@@ -597,6 +597,13 @@ tacky::type tacky_omemo_bundles {
         set k [list $jid $dev $p]
         set before [$omemo Fingerprint $jid $dev]
         set rowBefore [$omemo Row $jid $dev]
+        # A device kept as unlisted (strays.tcl) gets no row by its bundle,
+        # which a Megolm device's binding asks for (VoiceVouch): with one it
+        # would be a device like any other.
+        if {$rowBefore eq "" && [$omemo UnlistedOf $jid $dev] ne "" && ![llength [$omemo ListedProfiles $jid $dev]]} {
+            jlog debug "OMEMO bundle fetch $jid/$dev ($p): on no device list, not taken"
+            return 0
+        }
         if {[catch {
             set parsed [bundleFromNode $bnode $p skipped]
             if {[llength $skipped]} {

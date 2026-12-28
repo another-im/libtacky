@@ -302,6 +302,34 @@ namespace eval ::xmpp::client::omemo {
         }
         return 0
     }
+    # What else of a message does something beside being a line of the chat.
+    variable UNLISTED_DOES {
+        urn:xmpp:message-correct:0            replace
+        urn:xmpp:message-attaching:1          attach-to
+        urn:xmpp:receipts                     received
+        urn:xmpp:chat-markers:0               {received displayed acknowledged}
+        urn:fluux:poll:0                      poll-closed
+        urn:xmpp:webxdc:0                     x
+        jabber:x:conference                   x
+    }
+    # Whether one of $children does something a device its owner's list does
+    # not name may not do: while no list has named the device the message
+    # waits for one (Unwrap). What only shows (markup, mentions, a name, a
+    # preview) does not, nor a timer beside words, which is the line's own
+    # until a list names the device (omemo_no_timer); a timer with no words
+    # changes the chat's.
+    proc unlistedWaits {children} {
+        variable UNLISTED_DOES
+        if {[unlistedActs $children]} { return 1 }
+        set words 0
+        set timer 0
+        foreach c $children {
+            if {[dict get $c tag] eq "body" && [dict get $c ns] in {jabber:client ""}} { set words 1 }
+            if {[dict get $c ns] eq "urn:xmpp:ephemeral:0"} { set timer 1 }
+            if {[inTable $UNLISTED_DOES $c]} { return 1 }
+        }
+        return [expr {$timer && !$words}]
+    }
     # NODE's first child of that tag, or "".
     proc childOf {node tag} {
         foreach ch [dict get $node children] {

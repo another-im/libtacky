@@ -33,11 +33,6 @@ tacky::type tacky_omemo_unwrap {
         set omemo $options(-omemo)
     }
 
-    # jid -> device -> profile: the devices a key exchange under that profile
-    # made known before the JID's list under it was (Unwrap), until the list
-    # comes (SettleProvisional). Kept across reconnects, as rows are.
-    variable Provisional {}
-
     # Unwrap's one commit, each item `ratchet`, `session JID DEV P` or
     # `device JID DEV`.
     method Save {args} {
@@ -55,27 +50,14 @@ tacky::type tacky_omemo_unwrap {
         $omemo Commit $ops $rows
     }
 
-    # The list of $jid is in: the devices a key exchange made known before it
-    # (Unwrap's provisional ones) that it does not name are forgotten, as
-    # long as the user has not decided about them; those it names are
-    # devices like any other now.
-    method SettleProvisional {jid p devices} {
-        if {![dict exists $Provisional $jid]} return
-        set gone 0
-        dict for {dev q} [dict get $Provisional $jid] {
-            if {$q ne $p} continue
-            dict unset Provisional $jid $dev
-            if {$dev in $devices || [$omemo trustOf $jid $dev] ni {"" undecided}} continue
-            jlog inform "OMEMO $jid/$dev: its $p key exchange came before a $p device list\
-                that does not name it; forgotten"
-            # Known from here on as unlisted, and what it wrote marked
-            # (strays.tcl); not on a list that could not be read.
-            if {[$omemo ListWhole $jid $p]} { $omemo UnlistedSettle $jid $dev $p }
-            $omemo ForgetDevice $jid $dev
-            set gone 1
+    # Whether what the SCE envelope $bytes holds waits for the sender's list
+    # (unlistedWaits); not what does not parse, which is refused.
+    proc EnvelopeWaits {bytes} {
+        if {[catch {::tacky::xmpp::sce::parse $bytes} env]} { return 0 }
+        foreach c [dict get $env children] {
+            if {[dict get $c tag] eq "content" && [::xmpp::client::omemo::unlistedWaits [dict get $c children]]} { return 1 }
         }
-        if {![dict size [dict get $Provisional $jid]]} { dict unset Provisional $jid }
-        if {$gone} { $omemo EmitTrustList $jid 1 }
+        return 0
     }
 
     # Whether the SCE envelope $bytes carries a <from/> affix; 1 when it
@@ -158,6 +140,13 @@ tacky::type tacky_omemo_unwrap {
     #   unlisted            1 for a message read from a device its sender does
     #                       not list (strays.tcl), which nothing may take
     #                       for a device's: only words, marked
+    #   early               1 where no list has named the device yet (its row's
+    #                       `early`): a list may leave it out
+    #   marked              1 where the row is to say that no list names the
+    #                       device: an early one's, or one seen before that
+    #                       has left its owner's list
+    #   waits               1 for an `unlisted` that is no refusal: what such a
+    #                       message does waits for the list
     #   ack_due             a key exchange nothing sent since has answered (the
     #                       sender repeats it until it reads something of ours)
     # $relayed: a room named $jid as the sender (a room message, a room's
@@ -165,9 +154,9 @@ tacky::type tacky_omemo_unwrap {
     # (invariant 6): no key is pinned, taken or made a key change from it.
     # $live: read as it came, not from an archive (KexBudget).
     # $room: the room a room message came in, "" for any other.
-    # $may: what a one-to-one message may be read as from a device its
-    # sender does not list (strays.tcl open): known, new, or "" not at all,
-    # as for what is no message.
+    # $may: how a one-to-one message is read of a device its sender may not
+    # list, {STRAY WAITS ACTS} (incoming.tcl UnlistedMay); "" for what is no
+    # message.
     method Unwrap {jid enc when {relayed 0} {peek 0} {live 0} {room ""} {may ""}} {
         set accountJid [$omemo AccountJid]
         set Device [$omemo DeviceId]
@@ -179,12 +168,13 @@ tacky::type tacky_omemo_unwrap {
         }
         set d [dict create status ok sender_device $dev sender_fingerprint "" sender_trust "" \
             refused "" trust_changed 0 key_changed 0 is_key_transport 0 plaintext "" key "" \
-            session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0 unlisted 0]
+            session_established 0 session_new 0 bundle_changed 0 heartbeat_due 0 ack_due 0 unlisted 0 early 0 marked 0 waits 0]
         set mine [$omemo OurKey $enc]
         if {$mine eq "" || ($jid eq $accountJid && $dev == $Device)} {
             return [dict set d status not_for_us]
         }
         if {[dict get $mine data] eq ""} { error "an empty <key/>" }
+        lassign $may stray waits acts
         set row [$omemo Row $jid $dev]
         set rowBefore $row
         set pending ""
@@ -201,7 +191,7 @@ tacky::type tacky_omemo_unwrap {
         # A device kept as unlisted has neither row nor session, and gets
         # none here.
         if {$row eq "" && $sess eq "" && !$relayed && [$omemo UnlistedOf $jid $dev] ne ""} {
-            return [$omemo UnlistedOpen $jid $enc [dict get $mine data] $kex $d $when $peek $live $may]
+            return [$omemo UnlistedOpen $jid $enc [dict get $mine data] $kex $d $when $peek $live $stray]
         }
         if {$sess eq "" && !$kex} {
             return [dict replace $d status [expr {$peek ? "sealed" : "no_session"}] refused no_session]
@@ -227,12 +217,28 @@ tacky::type tacky_omemo_unwrap {
             }
             if {[$omemo ListKnown {*}$listKey]} {
                 if {$dev ni [$omemo ListOf {*}$listKey]} {
-                    return [$omemo UnlistedOpen $jid $enc [dict get $mine data] $kex $d $when $peek $live $may]
+                    return [$omemo UnlistedOpen $jid $enc [dict get $mine data] $kex $d $when $peek $live $stray]
                 }
-            } elseif {[dict size [dict getdef $Provisional $jid {}]] >= $::xmpp::client::omemo::PROVISIONAL_MAX} {
+            } elseif {[$omemo UnlistedEarly $jid] >= $::xmpp::client::omemo::PROVISIONAL_MAX} {
                 return [dict set d status unlisted]
             } else {
                 set provisional 1
+            }
+        }
+        # Of a device no list has named yet, what would act waits for the list
+        # (`unlisted`: held, or a row that waits); its words are read and
+        # marked, which the list takes back where it names the device
+        # (strays.tcl). Where the list of $p is in, whole, and leaves it out,
+        # it is read as such a device from here on.
+        set left 0
+        if {$may ne "" && ($provisional || [dict getdef $row early ""] ne "")} {
+            set says [if {!$provisional} { $omemo UnlistedSays $jid $dev $p }]
+            set left [expr {$says eq "left"}]
+            if {$says eq ""} {
+                set d [dict replace $d early 1 marked 1]
+                if {$waits && $acts && [dict getdef $enc has_payload [expr {[dict get $enc payload] ne ""}]]} {
+                    return [dict replace $d status unlisted waits 1]
+                }
             }
         }
         if {$peek} {
@@ -377,6 +383,12 @@ tacky::type tacky_omemo_unwrap {
         } else {
             dict set d plaintext $pt
         }
+        if {[dict get $d early] && $waits && $p eq "v2" && [dict get $d status] eq "ok" && ![dict get $d is_key_transport]
+                && [EnvelopeWaits [dict get $d plaintext]]} {
+            $self UndoMove $jid $dev $p $kept $sessBefore
+            if {$kex && $live && [dict getdef $r used_prekey 0]} { $omemo KexUncounted $jid }
+            return [dict replace $d status unlisted waits 1 plaintext ""]
+        }
         # Whose it is, before anything of it is kept or a pin moves. XEP-0384's
         # <from/> affix is a SHOULD, and an envelope without it opens (sce
         # unwrap); but then nothing the ratchet vouches for names the sender,
@@ -435,6 +447,7 @@ tacky::type tacky_omemo_unwrap {
             set pending [$omemo NewRowTrust $jid $dev]
             set row [dict create key $key trust [expr {$pending eq "" ? "undecided" : $pending}] \
                 new_key "" proven [list $p] first_seen 0 last_active 0]
+            if {$provisional} { dict set row early $p }
             dict set d trust_changed 1
         } elseif {$p ni [dict get $row proven]} {
             # On the trust list only where no list says so already.
@@ -483,8 +496,15 @@ tacky::type tacky_omemo_unwrap {
             if {!$relayed} { $omemo AskIfUnlisted $jid $dev $p $when }
         }
         if {$provisional} {
-            dict set Provisional $jid $dev $p
+            $omemo UnlistedFresh $jid $dev
             $omemo FetchDevicelist $jid $p
+        } elseif {$left} {
+            $omemo UnlistedLeft $jid $dev
+            # Nothing goes back to it.
+            set d [dict replace $d unlisted 1 heartbeat_due 0 ack_due 0]
+        } elseif {$may ne "" && ![dict get $d early] && [dict get $d status] eq "ok"
+                && ![dict get $d is_key_transport]} {
+            dict set d marked [$omemo UnlistedSeen $jid $dev $p $key]
         }
         return $d
     }

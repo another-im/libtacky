@@ -883,6 +883,9 @@ tacky::type tacky_omemo_lists {
     # How often $jid's $p list was read this process.
     method ListReadsOf {jid p} { dict getdef $ListReads [list $jid $p] 0 }
 
+    # Whether $jid's $p list is being read.
+    method ListComing {jid p} { dict exists $ListWaiters [list $jid $p] }
+
     # Whether a list of one of JIDS (a dict by JID) is on its way.
     method ListsComing {jids} {
         dict for {key cbs} $ListWaiters {

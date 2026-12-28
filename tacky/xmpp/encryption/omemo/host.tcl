@@ -178,9 +178,10 @@ tacky::type tacky_omemo_host {
         set accountJid [$omemo AccountJid]
         if {![$omemo IdentityLoaded]} { return unknown }
         if {$peerJid eq $accountJid} { return yes }
-        if {[string first @ $peerJid] < 0 && [jid resource $peerJid] eq ""
-                && ![dict size [$omemo RowsOf $peerJid]]} { return no }
-        if {[dict size [$omemo RowsOf $peerJid]]} { return yes }
+        # (A device no list has named yet is no sign of it, strays.tcl.)
+        set has [expr {[dict size [$omemo RowsOf $peerJid]] > [$omemo UnlistedEarly $peerJid]}]
+        if {[string first @ $peerJid] < 0 && [jid resource $peerJid] eq "" && !$has} { return no }
+        if {$has} { return yes }
         set unknown 0
         foreach p $::xmpp::client::omemo::PROFILES {
             if {![$omemo ListKnown $peerJid $p]} {

@@ -34,7 +34,7 @@ tacky::type tacky_omemo_trust {
     }
 
     # jid -> device -> 1: a device whose key came before any list named it,
-    # told as <NewDevice> once one does (PromptListed): SettleProvisional may
+    # told as <NewDevice> once one does (PromptListed): strays.tcl listIn may
     # forget it first. By JID, as a list is.
     variable Unannounced {}
     # The pulls of <NewDevice> held for the trust list's read (PullNewDevice):

@@ -173,8 +173,8 @@ tacky::type tacky_omemo_incoming {
         set p [profileOf $encNode]
         if {[catch {$omemo DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
                 [$omemo ExpectedTo $stanza $peerJid] 0 [$omemo NoticeChatOf $stanza $peerJid] $relayed \
-                [if {!$relayed} { $self UnlistedMay $peerJid $p [if {$ReplayingUnlisted} {
-                    dict getdef $HeldUnlistedReads [list $peerJid $p] ""}] }]} r opts]} {
+                [if {!$relayed} { $self UnlistedMay $stanza $peerJid $p [if {$ReplayingUnlisted} {
+                    dict getdef $HeldUnlistedReads [list $peerJid $p] ""}] [if {$ReplayingUnlisted} {string cat room} else {string cat 1}] }]} r opts]} {
             $client message OnMessage [$client message Unopened $stanza $r $opts $peerJid]
             return
         }
@@ -220,14 +220,25 @@ tacky::type tacky_omemo_incoming {
         if {$bodiless} { $omemo NoteSignal $stanza $peerJid }
     }
 
-    # What a one-to-one message of $jid's may be read as should its device
-    # not be on $jid's $p list (strays.tcl open): `new` where that list was
-    # read since the message came, $reads being ListReadsOf then ("" for one
-    # not asked about yet), and is a list; else `known`, a device kept
-    # already.
-    method UnlistedMay {jid p reads} {
-        if {$reads ne "" && [$omemo ListReadsOf $jid $p] > $reads && [$omemo ListWhole $jid $p]} { return new }
-        return known
+    # How Unwrap may read a one-to-one message of $jid's whose device $jid's
+    # $p list may not name: {STRAY WAITS ACTS}. STRAY is strays.tcl open's:
+    # `new` where that list was read since the message came, $reads being
+    # ListReadsOf then ("" for one not asked about yet), and is a list; else
+    # `known`, a device kept already. ACTS 1 where something beside the
+    # ciphertext of $stanza is not for such a device to do (unlistedWaits),
+    # and WAITS 1 where the message may wait until a list names the device:
+    # $waits, or `room` for as long as there is room for it (message.tcl
+    # KeyWaitRoom). What may not is read as any device's.
+    method UnlistedMay {stanza jid p reads waits} {
+        if {$waits eq "room"} {
+            set waits [expr {![catch {$client message KeyWaitRoom $jid $stanza unlisted} room] && $room}]
+        }
+        set stray [if {$reads ne "" && [$omemo ListReadsOf $jid $p] > $reads
+                && [$omemo ListWhole $jid $p]} {string cat new} else {string cat known}]
+        list $stray $waits [unlistedWaits [lmap c [dict get $stanza children] {
+            if {![outsideOk $c $p] && [dict get $c tag] ne "body"} continue
+            set c
+        }]]
     }
 
     # A live 1:1 key exchange from a device its sender's list does not name
@@ -384,14 +395,14 @@ tacky::type tacky_omemo_incoming {
     method KeyWait {stanza r jid {how ""}} {
         if {[dict get $r kind] ne "decrypt_error" || $how eq "end" || $jid eq ""
                 || [dict get $r reason] ni $::xmpp::client::omemo::KEY_WAIT_REASONS} { return 0 }
-        if {[dict get $r reason] eq "unlisted" && $how ne ""} {
+        if {[dict get $r reason] eq "unlisted" && $how ne "" && ![dict exists $r waits]} {
             set key [list $jid [dict get $r p]]
             set reads [dict getdef $stanza omemo_reads 0]
             if {$how eq "held"} { set reads [dict getdef $HeldUnlistedReads $key 0] }
             # Read since, and it does not name the device either.
             if {[$omemo ListReadsOf {*}$key] > $reads} { return 0 }
         }
-        if {$how ne "wait" && ([catch {$client message KeyWaitRoom $jid $stanza [dict get $r reason]} ok] || !$ok)} { return 0 }
+        if {$how ne "wait" && ([catch {$client message KeyWaitRoom $jid $stanza [dict getdef $r pool ""]} ok] || !$ok)} { return 0 }
         dict set KeyWaits [list $jid [dict get $r dev]] 1
         return 1
     }
@@ -401,7 +412,9 @@ tacky::type tacky_omemo_incoming {
     method Waiting {stanza r jid {said ""}} {
         set out [$omemo SynthesisePlain $stanza $::xmpp::client::omemo::KEY_WAIT_TEXT "" [dict get $r p]]
         dict set out omemo_waiting [dict create jid $jid \
-            reads [$omemo ListReadsOf $jid [dict get $r p]]]
+            reads [$omemo ListReadsOf $jid [dict get $r p]] pool [dict getdef $r pool ""]]
+        # A sealed signal, which is no line of the chat while it waits either.
+        if {![llength [xsearch $stanza body]]} { dict set out omemo_unshown 1 }
         # Whom its own item names (roomsender AskSender).
         if {$said ne ""} { dict set out omemo_waiting said $said }
         dict set out omemo_wire [::tacky::core::xml::write $stanza]

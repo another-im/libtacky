@@ -457,6 +457,10 @@ tacky::type tacky_message {
     typevariable KEY_WAITS omemo_wait
     typevariable KeyWaitMax 200
     typevariable KeyWaitPerJid 20
+    # Those that wait for the list to name their device, or to be read again
+    # (`pool` unlisted), in places of their own: one of an account's phones
+    # may have written a long run before it signed out.
+    typevariable KeyWaitUnlisted 500
     typevariable KeyWaitPerUnlisted 100
     typevariable KeyWaitS 86400
     # Tried again this long after a connect or the last new one, then on.
@@ -1888,6 +1892,8 @@ tacky::type tacky_message {
             }
             new {
                 set msg [dict get $verdict msg]
+                # A sealed signal that waits for its device's list: no line.
+                if {[dict getdef $msg attached_ts 0] == -1} { $messagestore store [list $msg]; return }
                 if {[$self MergeP2pAnnouncement $chatJid msg]} return
                 set result [$messagestore store [list $msg]]
                 # An id-less 1:1 row stands for this copy alone (LiveCopyOf).
@@ -2183,14 +2189,22 @@ tacky::type tacky_message {
         return $r
     }
 
-    # The rows $jid (bare) wrote under the key $fp say from now on that a
-    # device its list does not name wrote them (omemo strays.tcl settle: they
-    # came before the list did).
-    method MarkUnlisted {jid fp} {
-        foreach {chatJid ts} [$messagestore markUnlisted $jid $fp \
-                [expr {$jid eq [jid norm [jid bare [$client cget -jid]]]}]] {
-            $self EmitMessagePatch $chatJid $ts
+    # The lines $jid (bare) wrote one-to-one under the OMEMO key $fp: marked as
+    # by a device its list does not name, the marks taken back (`lift`), or
+    # left as they are (`show`); told to the host where $tell (omemo
+    # strays.tcl Lines). The timer of the newest whose mark goes is the
+    # chat's now, as it would have been.
+    method UnlistedLines {how jid fp tell from} {
+        set own [expr {$jid eq [jid norm [jid bare [$client cget -jid]]]}]
+        set timed [dict create]
+        foreach {chatJid ts ttl} [$messagestore unlistedLines $how $jid $fp $own $from] {
+            if {$tell} { $self EmitMessagePatch $chatJid $ts }
+            if {$how eq "lift" && $ttl > 0 && $ts > [lindex [dict getdef $timed $chatJid 0] 0]} {
+                dict set timed $chatJid [list $ts $ttl]
+            }
         }
+        if {![$client has ephemeral]} return
+        dict for {chatJid at} $timed { $client ephemeral named $chatJid [lindex $at 1] [lindex $at 0] $own }
     }
 
     # A row's content, for messagestore's RowToDict (-invitecmd). An invitation
@@ -2302,8 +2316,8 @@ tacky::type tacky_message {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         if {$dbMsg eq "" || ![dict get $dbMsg is_outgoing]} return
-        # (Not on the word of a device our own list does not name.)
-        if {[dict getdef $dbMsg untrusted_reason ""] eq "unlisted"} return
+        # (Not on the word of a device our own list does not name, or not yet.)
+        if {[string match claimed:* [dict getdef [$messagestore rowAt $chatJid [dict get $dbMsg timestamp]] sender_fp ""]]} return
         $client bus publish message:<Elsewhere> -jid $chatJid \
             -at [dict get $dbMsg timestamp]
     }
@@ -5925,12 +5939,14 @@ tacky::type tacky_message {
         }
         set hide 1
         set opened 0
+        # One that waited unshown (Open) is told of as it comes to be a line.
+        set unshown [expr {[dict getdef [$messagestore rowAt $chatJid $ts] attached_ts 0] == -1}]
         switch [dict get $inner verdict] {
             new {
                 if {[dict getdef $inner sealed 0]} { return 0 }
                 set msg [dict get $inner msg]
                 if {[$messagestore sealedOpened $chatJid $ts $msg] ne ""} {
-                    $self EmitMessagePatch $chatJid $ts
+                    if {$unshown} { $self HandleInsertion $chatJid [list $ts] } else { $self EmitMessagePatch $chatJid $ts }
                     set opened 1
                 }
                 set hide 0
@@ -5941,7 +5957,8 @@ tacky::type tacky_message {
             duplicate - confirmed {}
             default { $self ApplyPatchVerdict $chatJid $inner 1 }
         }
-        if {$hide && [$messagestore sealedHide $chatJid $ts [expr {[dict get $inner verdict] eq "sources"}]] ne ""} {
+        if {$hide && [$messagestore sealedHide $chatJid $ts [expr {[dict get $inner verdict] eq "sources"}]] ne ""
+                && !$unshown} {
             $client emit message <Removed> -jid $chatJid -timestamp $ts
         }
         return $opened
@@ -5970,15 +5987,19 @@ tacky::type tacky_message {
 
     # Whether one more message of $jid's may wait, and could be found again.
     # An entry's `by` is who it is counted for where that is not its `jid`.
-    # More of them for $why `unlisted`: what a device wrote before it left its
-    # owner's list comes as one run of an archive, and all of it waits for the
-    # one reading of that list.
-    method KeyWaitRoom {jid stanza {why ""}} {
+    # $pool: `unlisted` for one counted among those (KeyWaitUnlisted).
+    method KeyWaitRoom {jid stanza {pool ""}} {
         if {[xsearch $stanza -get @id] eq "" && [dict getdef $stanza archive_id ""] eq ""
                 && ![llength [xsearch $stanza stanza-id -ns urn:xmpp:sid:0]]} { return 0 }
         set n 0
-        dict for {- w} [$self KeyWaitTable] { if {[dict getdef $w by [dict get $w jid]] eq $jid} { incr n } }
-        expr {$n < ($why eq "unlisted" ? $KeyWaitPerUnlisted : $KeyWaitPerJid) && [dict size $KeyWaits] < $KeyWaitMax}
+        set all 0
+        dict for {- w} [$self KeyWaitTable] {
+            if {[dict getdef $w pool ""] ne $pool} continue
+            incr all
+            if {[dict getdef $w by [dict get $w jid]] eq $jid} { incr n }
+        }
+        if {$pool eq "unlisted"} { return [expr {$n < $KeyWaitPerUnlisted && $all < $KeyWaitUnlisted}] }
+        expr {$n < $KeyWaitPerJid && $all < $KeyWaitMax}
     }
 
     # What opens the live message STANZA failed ($err, its options $opts): not
@@ -6799,7 +6820,7 @@ tacky::type tacky_message {
             || [$self CarrierSeals $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
-            if {![dict exists $msgNode omemo_unlisted]} { $client ephemeral Observe $chatJid $msgNode $ts }
+            if {![dict exists $msgNode omemo_no_timer]} { $client ephemeral Observe $chatJid $msgNode $ts }
             # The negotiation is the notice Observe wrote, not a message:
             # a bodiless one, or one whose body is only the fallback of
             # the change (a gateway's words for it), never stored itself.
@@ -6984,6 +7005,8 @@ tacky::type tacky_message {
             dict set msg unreadable sealed
             dict set msg raw_xml [dict get $msgNode omemo_wire]
             if {$silent} { dict set msg silent 1 }
+            # (Folded away, as sealedHide leaves one.)
+            if {[dict exists $msgNode omemo_unshown]} { dict set msg attached_ts -1 }
             dict set msg eph_ttl 0
             if {$KeyWaitHow eq ""} {
                 $self KeepKeyWait $chatJid [if {$serverId ne ""} {string cat $serverId} else {string cat $originId}] \
@@ -6997,7 +7020,7 @@ tacky::type tacky_message {
             set named [expr {$opened ne "" ? $msgNode : $wireNode}]
             if {$opened ne ""} { set eph $opened }
             if {$eph ne "" && [$client has ephemeral]} {
-                if {![dict exists $msgNode omemo_unlisted]} { $client ephemeral Observe $chatJid $named $ts }
+                if {![dict exists $msgNode omemo_no_timer]} { $client ephemeral Observe $chatJid $named $ts }
                 if {[ephemeral::negotiation $named]} {
                     return [dict create verdict drop timestamp $ts]
                 }
@@ -7060,6 +7083,11 @@ tacky::type tacky_message {
             if {$silent} { dict set msg silent 1 }
             dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
             return [dict create verdict unreadable timestamp $ts seen $seen reason $why msg $msg]
+        }
+        # A sealed receipt or marker that came live, and waited.
+        if {$KeyWaitHow ne ""} {
+            set marker [$self ParseMarker $chatJid $msgNode $ts]
+            if {$marker ne ""} { return $marker }
         }
         if {$sealed} {
             # A sealed call answer, the archive's or a room's (issue #96):
@@ -7530,8 +7558,10 @@ tacky::type tacky_message {
 
     # Whether what came under the sender_fp FP is by the key of a row that
     # reads ROWFP. A row marked `claimed:` (eventsin.tcl RowFp) takes that key's
-    # too; the other way round not.
+    # too; the other way round not, but for an OMEMO key, which has the mark
+    # for a device no list names (omemo strays.tcl) and is the same key.
     proc KeyOfRow {fp rowFp} {
+        regexp {^claimed:([0-9a-f]{64})$} $fp -> fp
         expr {$fp eq $rowFp || "claimed:$fp" eq $rowFp}
     }
 
