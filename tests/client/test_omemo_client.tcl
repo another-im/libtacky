@@ -5727,19 +5727,29 @@ test omemo-client-a-second-connection-holds-a-prekey-two-senders-drew-in-its-cat
         ::test::omemoclient::samePrekeyTwoSenders
     } -result {hello hi}
 
-test omemo-client-the-first-catch-up-held-prekey-is-wiped-when-it-settles {issue #97: the pre-key held in a new identity's first walk is wiped once the walk settles: a third sender's first message on it, after that, is unreadable} \
+test omemo-client-the-first-catch-up-held-prekey-is-wiped-after-its-grace {issue #97: the pre-key live key exchanges spent in a new identity's first walk still opens a third sender's first message right after the walk settles, for our bundle on the server offered it until then; once the bundles are up without it and SPENT_GRACE_MS is over it is wiped, and a fourth's on it is unreadable} \
     {*}$::test::omemoclient::common -body {
-        ::test::omemoclient::up
-        set r [::test::omemoclient::samePrekeyTwoSenders]
-        tacky_mam_answer [tacky_mam_last c] {} true c
-        ::test::omemoclient::settleClient
-        set tyb tybalt@capulet.lit
-        set ::test::omemoclient::RH(tyb) [omemo_peer $tyb 6161]
-        ::test::omemoclient::samePrekeySender $::test::omemoclient::RH(tyb) $tyb 6161 \
-            $::test::omemoclient::samePrekeyBundle
-        ::test::omemoclient::samePrekeyFirstMessage $::test::omemoclient::RH(tyb) $tyb boo
-        lappend r [::test::omemoclient::samePrekeyTexts $tyb]
-    } -result {hello hi {{[OMEMO] Could not decrypt message}}}
+        set grace $::xmpp::client::omemo::SPENT_GRACE_MS
+        set ::xmpp::client::omemo::SPENT_GRACE_MS 300
+        try {
+            ::test::omemoclient::up
+            set r [::test::omemoclient::samePrekeyTwoSenders]
+            tacky_mam_answer [tacky_mam_last c] {} true c
+            foreach {jid dev text wait} {tybalt@capulet.lit 6161 boo 0 paris@verona.lit 7171 alas 900} {
+                ::test::omemoclient::settleClient
+                if {$wait} {
+                    after $wait {set ::test::omemoclient::graced 1}
+                    vwait ::test::omemoclient::graced
+                }
+                set ::test::omemoclient::RH($jid) [omemo_peer $jid $dev]
+                ::test::omemoclient::samePrekeySender $::test::omemoclient::RH($jid) $jid $dev \
+                    $::test::omemoclient::samePrekeyBundle
+                ::test::omemoclient::samePrekeyFirstMessage $::test::omemoclient::RH($jid) $jid $text
+                lappend r [::test::omemoclient::samePrekeyTexts $jid]
+            }
+        } finally { set ::xmpp::client::omemo::SPENT_GRACE_MS $grace }
+        set r
+    } -result {hello hi boo {{[OMEMO] Could not decrypt message}}}
 
 # What opens a live message fails (message.tcl Unopened): an error in the opener,
 # not a missing key.

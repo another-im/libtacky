@@ -54,6 +54,9 @@ tacky::type tacky_omemo_spent {
     variable SpentGraceToken ""
     variable SpentDue {}
     variable SpentNoteToken ""
+    # The pre-keys held for the account walk as a live key exchange was read
+    # in it, until NoteSpent.
+    variable WalkHeld {}
     variable PostponedRepublish 0
     variable PostponedHeals {}
     variable PostponedBeats {}
@@ -66,6 +69,7 @@ tacky::type tacky_omemo_spent {
     # The spent pre-keys were of the keys that are gone.
     method SpentClosed {} {
         set Unpub {}
+        set WalkHeld {}
         set SpentDue {}
     }
 
@@ -93,9 +97,22 @@ tacky::type tacky_omemo_spent {
     # read PREKEY, unreadable, until 1.3.0-rc9. A held pre-key opens only
     # for a new base key (the store notes each one: a replay is STATE), and
     # the store holds MAX_SPENT_PREKEYS (100) at most, the oldest wiped first.
-    method SpentGrace {} {
-        if {![$omemo IdentityLoaded] || [$omemo Walking]} return
-        $self HoldSpentPrekeys 1
+    #
+    # Inside the walk the walk holds it. A live one's ($live) gets its
+    # deadline there too: our bundle on the server still offers the
+    # pre-key when the walk settles, and what another sender draws from it
+    # then must open (a new device's bundle has FIRST_PREKEYS of them, and
+    # its first messages come during its first walk).
+    method SpentGrace {{live 0}} {
+        if {![$omemo IdentityLoaded]} return
+        if {[$omemo Walking]} {
+            if {!$live} return
+            if {$SpentNoteToken eq ""} {
+                catch {set WalkHeld [tacky::omemo::ratchet store spent_prekeys [$omemo RatchetStore]]}
+            }
+        } else {
+            $self HoldSpentPrekeys 1
+        }
         if {$SpentNoteToken eq ""} {
             set SpentNoteToken [tacky::clock after idle [mymethod NoteSpent]]
         }
@@ -104,13 +121,18 @@ tacky::type tacky_omemo_spent {
     # The pre-keys held that have no deadline yet (the one an exchange just
     # spent; one held from before a restart) get theirs; none moves. Each
     # is on our published bundles until they are put up again (Unpub), and
-    # held until then whatever its deadline (SpentPublished).
+    # held until then whatever its deadline (SpentPublished). Not those an
+    # account walk held before a live one was read in it (WalkHeld): they go
+    # as it settles.
     method NoteSpent {} {
         set SpentNoteToken ""
+        set before $WalkHeld
+        set WalkHeld {}
         if {![$omemo IdentityLoaded] || [catch {tacky::omemo::ratchet store spent_prekeys [$omemo RatchetStore]} ids]} return
         set due [expr {[tacky::clock milliseconds] + $::xmpp::client::omemo::SPENT_GRACE_MS}]
         set keep [dict create]
         foreach id $ids {
+            if {![dict exists $SpentDue $id] && $id in $before} continue
             if {![dict exists $SpentDue $id]} { dict set Unpub $id $::xmpp::client::omemo::PROFILES }
             dict set keep $id [dict getdef $SpentDue $id $due]
         }
@@ -202,6 +224,11 @@ tacky::type tacky_omemo_spent {
     # still offer it (Unpub); the hold ends with the last of them.
     method ExpireSpent {} {
         if {![$omemo IdentityLoaded]} return
+        # One spent this moment gets its deadline first.
+        if {$SpentNoteToken ne ""} {
+            tacky::clock after cancel $SpentNoteToken
+            $self NoteSpent
+        }
         if {[catch {tacky::omemo::ratchet store spent_prekeys [$omemo RatchetStore]} ids]} {
             set SpentDue {}
             set Unpub {}

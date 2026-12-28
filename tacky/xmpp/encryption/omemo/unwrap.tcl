@@ -229,7 +229,7 @@ tacky::type tacky_omemo_unwrap {
         set kept ""
         set mustStay {}
         if {$kex} {
-            $omemo SpentGrace
+            $omemo SpentGrace $live
             if {$live && ![$omemo Walking]} { set mustStay [$omemo SpentRoom] }
             set kept [list [tacky::omemo::ratchet store to_bytes [$omemo RatchetStore]] \
                 [expr {$sess eq "" ? "" : [tacky::omemo::ratchet session to_bytes $sess]}]]

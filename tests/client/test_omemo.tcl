@@ -1829,6 +1829,33 @@ test omemo-walk-holds-a-prekey-two-senders-drew {two devices' key exchanges on o
             [expr {[dict get $b sender_fp] eq [$::R2 fingerprint]}] [dict getdef $c3 omemo_unreadable ""]
     } -result {{from the garden} {from the orchard} {} 1 crypto}
 
+test omemo-walk-a-prekey-spent-live-is-held-past-its-settle {a pre-key a live key exchange spends while the account's catch-up walk runs is still on our bundle as the walk settles: another sender's exchange on it opens then; one the walk's own pages spent goes, as before} \
+    {*}$common -body {
+        ::test::omemo::up
+        lassign [::test::omemo::twoOnOnePrekey] first second
+        ::test::omemo::romeoOffers legacy
+        srv put $::test::omemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy {4242 5151 6161}]
+        c omemo FetchDevicelist $::test::omemo::ROMEO legacy
+        ::test::omemo::settle
+        set old [omemo_peer $::test::omemo::ROMEO 6161]
+        $old set_device_list $::test::omemo::JBARE legacy [list [c omemo device_id]]
+        $old set_device_list $::test::omemo::ROMEO legacy [list 6161]
+        $old set_bundle $::test::omemo::JBARE [c omemo device_id] [c omemo OwnBundle legacy]
+        set ::omemo_test_peer_prekey [dict get [lindex [dict get [c omemo OwnBundle legacy] prekeys] 5] id]
+        set archived $::omemo_test_peer_prekey
+        set page [::test::omemo::romeoSends "from the page" legacy $old]
+        unset ::omemo_test_peer_prekey
+        c clear
+        c emit message <CatchupStarted> -jid ""
+        c omemo decryptForwarded $page
+        c feed $first
+        set in [llength [::test::omemo::heldIds]]
+        c emit message <CatchupDone> -jid "" -count 1
+        c feed $second
+        list $in [expr {$archived in [::test::omemo::heldIds]}] [::test::omemo::bodies]
+    } -result {2 0 {{from the garden} {from the orchard}}}
+
 test omemo-no-walk-a-prekey-two-senders-drew-opens-in-the-grace {since 1.3.0-rc9, outside a catch-up walk too: the first key exchange on a pre-key leaves it held for SPENT_GRACE_MS, so the second device's opens (two members' first words into a room at once); once that time has passed with no key exchange read, a third device's on it is unreadable (crypto)} \
     {*}$common -body {
         ::test::omemo::up

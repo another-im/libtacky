@@ -1527,7 +1527,7 @@ tacky::type tacky_omemo {
         set AccountWalk 0
         $self ReleaseWarm
         # The walk's held pre-keys go; one a live key exchange spent before
-        # keeps its own deadline (SpentGrace).
+        # or during it keeps its own deadline (SpentGrace).
         $self ExpireSpent
         $self FlushPostponed
     }
