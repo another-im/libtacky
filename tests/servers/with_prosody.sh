@@ -54,7 +54,8 @@
 #
 # What the suites skip here (notProsody, or a constraint the rig leaves
 # unset), and why:
-#   - MUC/Sub (test_mucsub.tcl): ejabberd's own protocol; Prosody has none.
+#   - MUC/Sub (test_mucsub.tcl): ejabberd's own protocol; Prosody has none,
+#     anotherim-server's Prosody does (XMPP_APUSH=1, push-wakes-room-followed-out).
 #   - XEP-0317 hat commands (test_muc_hats.tcl): Prosody 13 shows hats in
 #     presence but has no XEP-0317 commands; the community
 #     mod_muc_hats_adhoc offers admin-only commands of its own node.
@@ -104,12 +105,14 @@ IMAGE="${PROSODY_IMAGE:-docker.io/prosodyim/prosody:13.0}"
 # rig's configuration in place of its own, and its mod_apush.
 START=()
 APUSH_MODULE=""
+APUSH_ROOMS=""
 APUSH_CONFIG=""
 APUSH_PATH=""
 if [ "${XMPP_APUSH-}" = 1 ]; then
   IMAGE="${PROSODY_IMAGE:-dev.another.im/another-im/anotherim-server-prosody:202612.1}"
   START=(--entrypoint /usr/bin/prosody)
   APUSH_MODULE='"apush";'
+  APUSH_ROOMS='"muc_sub";'
   APUSH_PATH='"/usr/local/lib/prosody/modules"; '
   APUSH_CONFIG='push_max_hibernation_timeout = 86400'
 fi
@@ -394,7 +397,7 @@ Component "conference.${DOMAIN}" "muc"
     -- (the community mod_muc_moderation). The archive answers 50 a page
     -- (max_archive_query_results, Prosody's default, kept: ejabberd's
     -- rig walks pages of 250, this one the small ones).
-    modules_enabled = { "muc_mention_notifications"; "muc_mam"; "muc_moderation"; ${XMPP_MUC_RATE:+\"muc_limits\";} }
+    modules_enabled = { "muc_mention_notifications"; "muc_mam"; "muc_moderation"; ${APUSH_ROOMS} ${XMPP_MUC_RATE:+\"muc_limits\";} }
     ${XMPP_MUC_RATE:-}
     muc_mmn_notify_unaffiliated_users = true
     muc_log_by_default = true
