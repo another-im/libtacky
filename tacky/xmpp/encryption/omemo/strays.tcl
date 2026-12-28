@@ -405,7 +405,7 @@ tacky::type tacky_omemo_strays {
                 $omemo SetSession $jid $dev [tacky::omemo::ratchet session from_bytes [$store module_get $accountId \
                     $::xmpp::client::omemo::MODULE unlisted_session/$jid/$dev]] $p
                 $omemo SetRow $jid $dev $row
-                $omemo Commit [concat [$omemo RowOps $jid $dev] [$omemo SessionOps [list $jid $dev $p]] \
+                $omemo Commit [concat [$omemo RowOps $jid $dev] [$omemo SessionOps $jid $dev $p] \
                     [$self DropOps $jid $dev]] [list $jid $dev]
             } err]} {
                 $omemo SetRow $jid $dev ""

@@ -75,6 +75,7 @@ tacky::type tacky_omemo_devices {
     # Sessions, each JID DEV P, or their rows deleted when they are gone. A
     # send to a room hands hundreds at once.
     method SessionOps {args} {
+        if {[llength $args] % 3} { error "sessions to store are JID DEV P each, not: $args" }
         set m $::xmpp::client::omemo::MODULE
         lmap {jid dev p} $args {
             set sess [dict getdef $Sessions [list $jid $dev $p] ""]

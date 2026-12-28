@@ -242,6 +242,61 @@ namespace eval ::test::two_devices_int {
             } -result {{{0 1unlisted 1} {1 1unlisted 1} {2 1unlisted 1}} 0 {} {{0 1unlisted 0} {1 1unlisted 0} {2 1unlisted 0}} 0 {} 1}
     }
 
+    # The phone comes back: on the lists again its lines lose the mark, and
+    # what it writes next to both, offline again, is read by the session its
+    # marked lines made (which each has in its store alone by then).
+    foreach mode {legacy modern} {
+        test two-devices-int-a-device-back-on-its-list-is-read-on-$mode \
+            "a device off its account's OMEMO lists wrote, and is listed again: its lines lose the mark, and the next one, read after a restart, opens (omemo mode $mode)" \
+            {*}$common \
+            -body {
+                variable ME
+                variable PEER
+                foreach {c chat} [list [tacky client $ME] $PEER [tacky client $PEER] $ME] {
+                    $c omemo set_enabled -jid $chat -value 1
+                    waitUntil {[$c omemo listed_device_id] != 0}
+                }
+                [tacky client $ME] omemo encrypt_message $PEER warm
+                settle 2000
+                foreach acc [list $ME $PEER] { tacky account disable -acc $acc }
+                settle 500
+                set phone [twin phone[clock microseconds] phone-[clock microseconds]]
+                waitUntil {[$phone omemo listed_device_id] != 0}
+                $phone omemo set_enabled -jid $PEER -value 1
+                $phone omemo set_mode -jid $PEER -mode $mode
+                set texts [list [body away] [body back]]
+                foreach t $texts state {1unlisted 0-} {
+                    $phone message send -chat $PEER -body $t
+                    waitUntil {[dict getdef [row $phone $PEER $t] server_status pending] ni {pending failed}}
+                    settle 1500
+                    if {$state eq "1unlisted"} { $phone omemo retireDevice; settle 2000 }
+                    $phone disconnect
+                    foreach acc [list $ME $PEER] { tacky account enable -acc $acc }
+                    foreach {acc chat} [list $ME $PEER $PEER $ME] {
+                        if {[catch {waitUntil {[lindex [marked [tacky client $acc] $chat $texts] end 1] eq $state
+                                && [llength [marked [tacky client $acc] $chat [list $t]]] == 1} 40000} err opts]} {
+                            puts stderr "two-devices $acc: rows [lmap r [[tacky client $acc] message messagestore rows $chat] {
+                                list [string range [dict get $r body] 0 60] [dict getdef $r unreadable {}] [dict getdef $r sender_fp {}]}]"
+                            return -options $opts $err
+                        }
+                    }
+                    if {$state eq "0-"} break
+                    $phone connect
+                    waitUntil {[$phone conn isReady] && [$phone omemo listed_device_id] != 0}
+                    foreach {acc chat} [list $ME $PEER $PEER $ME] {
+                        waitUntil {[lindex [marked [tacky client $acc] $chat $texts] end 1] eq "0-"} 40000
+                    }
+                    settle 1500
+                    foreach acc [list $ME $PEER] { tacky account disable -acc $acc }
+                    settle 500
+                    # As a restart has it: what is not in the store is gone.
+                    foreach acc [list $ME $PEER] { [tacky client $acc] omemo OnRolledBack }
+                }
+                $phone destroy
+                list [marked [tacky client $ME] $PEER $texts] [marked [tacky client $PEER] $ME $texts]
+            } -result {{{0 0- 1} {1 0- 1}} {{0 0- 0} {1 0- 0}}}
+    }
+
     # What the server answers a disco#items of the account's own (on $node
     # when given): the $attr of each item.
     proc named {c attr {node ""}} {

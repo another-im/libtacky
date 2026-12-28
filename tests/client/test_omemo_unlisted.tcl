@@ -1396,4 +1396,86 @@ foreach p {legacy v2} { foreach named {0 1} {
         } -result [list 2 [lmap t {one two} { list $t [if {$named} {string cat 0-} else {string cat 1unlisted}] 0 }] 0]
 }}
 
+# The one message we wrote last that is sealed, as $h reads it.
+proc ::ul::answer {h p} {
+    c conn clear
+    c message send -chat $::ul::ROMEO -body reply
+    pause
+    foreach s [sent $::ul::ROMEO] {
+        foreach e [dict get $s children] {
+            if {[dict get $e tag] ne "encrypted" || [dict get $e ns] ne [::xmpp::client::omemo::ns $p]} continue
+            return [dict get [$h decrypt $::ul::JBARE [::xmpp::client::omemo::encFromNode $e]] status]
+        }
+    }
+    return none
+}
+foreach p {legacy v2} { foreach restart {0 1} { foreach answered {0 1} { foreach road {live archived} {
+    test omemo-unlisted-$p-back-on-the-list-$road-restart-$restart-answered-$answered "OMEMO $p, $road: a device read while off its owner's list and named again is read on, by the session it had (a restart before each step: $restart, answered by us: $answered)" \
+        {*}$::ul::common -body {
+            ::ul::up
+            # Another device the list names all along, and one version alone.
+            set other [::ul::device $::ul::ROMEO 4242 $p]
+            set h [::ul::device $::ul::ROMEO 5151 $p]
+            foreach x [list $other $h] {
+                srv put $::ul::ROMEO [::xmpp::client::omemo::bundlesNode $p [$x device_id]] \
+                    [expr {$p eq "v2" ? [$x device_id] : "current"}] [::xmpp::client::omemo::bundleToNode [$x bundle $p]]
+            }
+            ::ul::known $::ul::ROMEO [expr {$p eq "v2" ? "legacy" : "v2"}] {}
+            ::ul::known $::ul::ROMEO $p 4242
+            c omemo set_enabled -jid $::ul::ROMEO -value 1
+            if {$restart} { ::ul::restart }
+            foreach t {one two} { ::ul::$road [::ul::says $h $p $t] }
+            ::ul::settle
+            ::ul::pause
+            set out [list [lmap r [::ul::rows] { lindex $r 1 }]]
+            ::ul::push $::ul::ROMEO $p {4242 5151}
+            ::ul::pause
+            if {$answered} { lappend out [::ul::answer $h $p] }
+            foreach t {three four} {
+                if {$restart} { ::ul::restart }
+                ::ul::$road [::ul::says $h $p $t]
+                ::ul::settle
+            }
+            ::ul::pause
+            lappend out [lmap r [::ul::rows] { if {[lindex $r 0] eq "reply"} continue; lrange $r 0 1 }]
+        } -result [list {1unlisted 1unlisted} {*}[if {$answered} {list ok}] {{one 0-} {two 0-} {three 0-} {four 0-}}]
+}}}}
+
+foreach p {legacy v2} { foreach who {contact own} {
+    test omemo-unlisted-$p-$who-the-store-has-its-session "OMEMO $p, $who: as a device goes from those before the list to those off it, and from there to the listed, the store has its row and its one session each time, and what it writes next is read after a restart" \
+        {*}$::ul::common -body {
+            ::ul::up
+            set jid [::ul::own $who]
+            set rest [if {$who eq "own"} {c omemo device_id} else {string cat 4242}]
+            if {$who eq "own"} { c omemo OwnListUnknown $p }
+            ::ul::unknown $jid $p
+            set node [::xmpp::client::omemo::devicesNode $p]
+            srv mute $node
+            set h [::ul::device $jid 5151 $p]
+            set out {}
+            foreach step {early left listed} {
+                switch -- $step {
+                    left   { ::ul::arrives $jid $p $rest }
+                    listed { ::ul::arrives $jid $p [list $rest 5151] }
+                }
+                lappend out [lmap k [concat [::ul::keys device/] [::ul::keys session/] [::ul::keys unlisted]] {
+                    if {![string match */5151 $k]} continue
+                    if {[[c store] module_get [c account_id] omemo $k] eq ""} { error "$k is empty" }
+                    lindex [split $k /] 0
+                }]
+                ::ul::restart
+                ::ul::live [::ul::says $h $p $step]
+                ::ul::pause
+            }
+            lappend out {*}[::ul::rows]
+        } -result [list {} {unlisted unlisted_session} {device session} \
+            {*}[lmap t {early left listed} { list $t 0- [expr {$who eq "own"}] }]]
+}}
+
+test omemo-session-ops-take-three-a-session {a call for the rows of sessions that does not name JID, device and version of each is an error, not a row of another name} \
+    {*}$::ul::common -body {
+        ::ul::up
+        list [catch {c omemo SessionOps [list $::ul::ROMEO 5151 v2]} err] $err [llength [c omemo SessionOps $::ul::ROMEO 5151 v2]]
+    } -result {1 {sessions to store are JID DEV P each, not: {romeo@montague.lit 5151 v2}} 1}
+
 cleanupTests
