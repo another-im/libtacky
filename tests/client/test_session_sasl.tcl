@@ -703,16 +703,17 @@ test ssdp-matching-hash-is-answered {a server-first whose h= is the hash of the 
     cut
 } -result 1
 
-test ssdp-hash-of-another-offer-ends-the-authentication {an h= over another list (somebody took -PLUS out) ends the authentication, naming XEP-0474, and no proof goes out (spec_stream.rs a_server_first_whose_downgrade_hash_names_another_offer_ends_the_authentication)} -body {
+test ssdp-hash-of-another-offer-ends-the-authentication {an h= over another list (somebody took -PLUS out) ends the authentication, naming XEP-0474, as a downgrade, and no proof goes out (spec_stream.rs a_server_first_whose_downgrade_hash_names_another_offer_ends_the_authentication)} -body {
     arig::new
     set p [peer -ssdp 1 -password-mechanisms {SCRAM-SHA-256 SCRAM-SHA-1 PLAIN} -tls 1 \
         -ssdp-offer {SCRAM-SHA-256-PLUS SCRAM-SHA-256 SCRAM-SHA-1 PLAIN}]
     linked $p
     set e [wait auth_error]
-    list [string match *XEP-0474* [dict get $e reason]] [llength [lsearch -all -index 0 [$p events] scram]] [st ready]
+    list [string match *XEP-0474* [dict get $e reason]] [dict getdef $e condition ""] \
+        [llength [lsearch -all -index 0 [$p events] scram]] [st ready]
 } -cleanup {
     cut
-} -result {1 0 0}
+} -result {1 downgrade 0 0}
 
 test ssdp-no-hash-is-answered-as-before {a server-first without h= is answered as before (spec_stream.rs a_server_first_without_a_downgrade_hash_is_answered_as_before)} -body {
     arig::new
@@ -767,7 +768,7 @@ test tdp-own-version-is-answered {a server-first whose t= is this stream's TLS v
     cut
 } -result {1 1 1 1 1 tls-exporter}
 
-test tdp-other-version-ends-the-authentication {the spec's attack: TLS 1.3 to this client and TLS 1.2 to the server, which names tls-unique and the end point and says t=0303 -- XEP-0474's hash matches, the end point would be taken, but the version is not this stream's: the authentication ends naming XEP-0515 and both versions, no proof goes out, on RFC 6120 and SASL2; and the other way round, TLS 1.2 here and t=0304} -body {
+test tdp-other-version-ends-the-authentication {the spec's attack: TLS 1.3 to this client and TLS 1.2 to the server, which names tls-unique and the end point and says t=0303 -- XEP-0474's hash matches, the end point would be taken, but the version is not this stream's: the authentication ends naming XEP-0515 and both versions, as a downgrade, no proof goes out, on RFC 6120 and SASL2; and the other way round, TLS 1.2 here and t=0304} -body {
     set out {}
     foreach sasl2 {0 1} {
         foreach {version t types own} [list TLSv1.3 0303 {tls-unique tls-server-end-point} exporter \
@@ -778,14 +779,14 @@ test tdp-other-version-ends-the-authentication {the spec's attack: TLS 1.3 to th
             set e [wait auth_error]
             set ours [::tacky::xmpp::session::sasl::TlsVersionHex [list tls_version $version]]
             lappend out [string match "*XEP-0515*server's end of the connection runs TLS version $t, this one TLS version $ours*" [dict get $e reason]] \
-                [llength [lsearch -all -index 0 [$p events] scram]] [st ready]
+                [dict getdef $e condition ""] [llength [lsearch -all -index 0 [$p events] scram]] [st ready]
             cut
         }
     }
     set out
 } -cleanup {
     cut
-} -result {1 0 0 1 0 0 1 0 0 1 0 0}
+} -result [lrepeat 4 1 downgrade 0 0]
 
 test tdp-malformed-version-ends-the-authentication {a t= that is not four lowercase hex digits (empty, upper case, a name, five digits) is not this stream's version: refused, and the server's text is not repeated in the reason} -body {
     set out {}

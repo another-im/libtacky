@@ -1535,7 +1535,9 @@ tacky::type conn {
                 # nothing sent; SASL2_ONLY for one with `sasl2` off on a
                 # server that offers SASL2 alone. Since 1.3.8
                 # DOWNGRADE_REFUSED for an offer below what the account
-                # signed in with before (its pin), nothing sent.
+                # signed in with before (its pin), nothing sent; since
+                # 1.5-rc7 also for a SCRAM challenge that names another offer
+                # or TLS version than ours (XEP-0474, XEP-0515), no proof sent.
                 # CERT_PINNED_ONLY when the certificate only a pin let
                 # through and the offer has nothing the pin allows (sasl.tcl's
                 # certificate-pin rule: SCRAM, or PLAIN with `sasl2` 0), nothing sent.

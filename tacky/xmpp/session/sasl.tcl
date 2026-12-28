@@ -1681,7 +1681,7 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
         if {[string match h=* $part]} {
             set want [B64 [SsdpHash [Take $S mech] [Take $S offered] [Take $S cbtypes absent]]]
             if {[string range $part 2 end] ne $want} {
-                Fail $S "authentication failed: SCRAM downgrade protection (XEP-0474): the server saw another mechanism list than this client did"
+                Fail $S "authentication failed: SCRAM downgrade protection (XEP-0474): the server saw another mechanism list than this client did" downgrade
                 return 0
             }
             set ssdp 1
@@ -1705,7 +1705,7 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
             if {$theirs ne $ours} {
                 set said [expr {[regexp {^[0-9a-f]{4}$} $theirs] ? "TLS version $theirs" : "a TLS version that is not four lowercase hex digits"}]
                 set own [expr {$ours eq "" ? "no TLS" : "TLS version $ours"}]
-                Fail $S "authentication failed: TLS channel-binding downgrade protection (XEP-0515): the server's end of the connection runs $said, this one $own; something between them terminates TLS"
+                Fail $S "authentication failed: TLS channel-binding downgrade protection (XEP-0515): the server's end of the connection runs $said, this one $own; something between them terminates TLS" downgrade
                 return 0
             }
             break
