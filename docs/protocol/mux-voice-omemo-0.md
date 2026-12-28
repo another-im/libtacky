@@ -14,8 +14,8 @@ A pairwise MUX voice call seals each participant's frame keys to every
 other participant under an X25519 key pair made for the call, its public
 half published in the participant's occupancy item by the service. The
 service could publish a key of its own instead and sit in the middle; the
-call's code (seven SAS emoji over every public key) finds that when read
-aloud. In a MUX channel (members only, non-anonymous, OMEMO: the OM ruling
+call's code (seven SAS emoji over every public key) is an aid against that,
+not a proof. In a MUX channel (members only, non-anonymous, OMEMO: the OM ruling
 of 2026-11-28) every member already has an OMEMO identity the others may
 have verified. This binding lets such an identity vouch for the call key,
 so a call between members whose OMEMO devices are trusted is authenticated
