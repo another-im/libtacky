@@ -614,6 +614,11 @@ tacky::type tacky_omemo_bundles {
                     ([join $skipped {, }]); [llength [dict get $parsed prekeys]] left"
             }
             $self SetBundle $jid $dev $parsed
+            # No list names it: no device like any other until one does
+            # (strays.tcl).
+            if {$rowBefore eq "" && ![llength [$omemo ListedProfiles $jid $dev]]} {
+                $omemo PutRow $jid $dev [dict replace [$omemo Row $jid $dev] early $p]
+            }
         } err opts]} {
             set ec [dict get $opts -errorcode]
             if {$ec eq {TACKY_OMEMO UNTRUSTED}} {

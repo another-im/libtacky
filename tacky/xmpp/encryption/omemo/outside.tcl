@@ -317,9 +317,19 @@ namespace eval ::xmpp::client::omemo {
     # waits for one (Unwrap). What only shows (markup, mentions, a name, a
     # preview) does not, nor a timer beside words, which is the line's own
     # until a list names the device (omemo_no_timer); a timer with no words
-    # changes the chat's.
+    # changes the chat's. Nor does a call: a phone that does not ring is
+    # worse, and a ring trusts nobody.
+    variable UNLISTED_CALLS {urn:xmpp:jingle-message:0 urn:xmpp:call-invites:0}
     proc unlistedWaits {children} {
-        variable UNLISTED_DOES
+        variable UNLISTED_DOES; variable UNLISTED_CALLS
+        set rest [lmap c $children { if {[dict get $c ns] in $UNLISTED_CALLS} continue; set c }]
+        if {[llength $rest] < [llength $children]} {
+            # (The words for a client that knows no calls.)
+            set children [lmap c $rest {
+                if {[dict get $c tag] eq "fallback" && [dict getdef [dict get $c attrs] for ""] in $UNLISTED_CALLS} continue
+                set c
+            }]
+        }
         if {[unlistedActs $children]} { return 1 }
         set words 0
         set timer 0

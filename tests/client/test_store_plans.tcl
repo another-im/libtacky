@@ -84,7 +84,7 @@ namespace eval ::plans {
         invitesById             {1 "slow: a call invite answered; one to a direct session names no room"}
         hasEncryption           {1 "slow: a chat with a resource, no secret one"}
         wasEncrypted            {2 "slow: a room never encrypted, once a session; ours off our rows" 1}
-        unlistedLines           {2 "slow: the chat of a device a list has just named, or left out, for the first time"}
+        unlistedLines           {1 "from a stamp on: what a device wrote that a list has just named, or left out"}
         newestInvite            {1 "slow: a group call" 0}
         unstampedIdTs           {1 "slow: a room marker for an id not held" 0}
     }

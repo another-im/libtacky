@@ -679,7 +679,7 @@ test omemo-unlisted-is-never-encrypted-to {a send to the contact and to our devi
         list [llength [::ul::rows]] [lsort [xsearch $s encrypted header keys key -gather @rid]] [::ul::written 5151] [::ul::written 6161]
     } -result {3 4242 0 0}
 
-test omemo-unlisted-our-line-is-no-word-of-ours {a line in our name from a device our list does not name admits no stranger, silences no alert, and is not handed to another device} \
+test omemo-unlisted-our-line-is-no-word-of-ours {a line in our name from a device our list does not name admits no stranger, silences no alert, reads nothing, and is not handed to another device} \
     {*}$::ul::common -body {
         ::ul::up
         ::ul::known $::ul::JBARE v2 [c omemo device_id]
@@ -689,14 +689,15 @@ test omemo-unlisted-our-line-is-no-word-of-ours {a line in our name from a devic
         ::ul::live [::ul::says $h v2 hello]
         ::ul::settle
         set st [list c message messagestore]
+        set read [dict get [{*}$st ownRead $::ul::ROMEO] read_ts]
         set out [list [llength [::ul::rows]] [{*}$st hasOwn $::ul::ROMEO] [{*}$st wentOut $::ul::ROMEO] [{*}$st ownChats] \
             $::ul::else [{*}$st transferLookup $::ul::ROMEO sid-1 "" ""]]
         # The same once our list names the device.
         ::ul::push $::ul::JBARE v2 [list [c omemo device_id] 5151]
         ::ul::live [::ul::says $h v2 again]
         ::ul::settle
-        lappend out [{*}$st hasOwn $::ul::ROMEO] $::ul::else
-    } -result {1 0 0 {} 0 {} 1 1}
+        lappend out [{*}$st hasOwn $::ul::ROMEO] $::ul::else $read [expr {[dict get [{*}$st ownRead $::ul::ROMEO] read_ts] > 0}]
+    } -result {1 0 0 {} 0 {} 1 1 0 1}
 
 test omemo-unlisted-the-alert-says-so {the message a notification is made of has the mark} \
     {*}$::ul::common -body {
@@ -769,7 +770,7 @@ proc ::ul::pause {{ms 30}} { after $ms {set ::ul::go 1}; vwait ::ul::go; ::ul::s
 # The process ended and began again: only what the store has is left.
 proc ::ul::restart {} {
     c omemo OnRolledBack
-    foreach v {Fresh Awaited} { set [::ul::part strays info vars $v] {} }
+    set [::ul::part strays info vars Fresh] {}
 }
 # $jid's $p list comes, naming $devs.
 proc ::ul::arrives {jid p devs} {
@@ -914,7 +915,7 @@ test omemo-unlisted-not-handed-over-before-the-list {a line whose device may yet
         c message messagestore transferLookup $::ul::ROMEO [xsearch $s stanza-id -get @id] "" $::ul::ROMEO
     } -result {}
 
-test omemo-unlisted-a-mark-not-taken-back-stays {the store fails as the marks go: a mark too many stays, never one too few, and the device is listed} \
+test omemo-unlisted-a-mark-not-taken-back-stays {the store fails as the marks go: a mark too many stays, never one too few, the device is listed, and the next list takes the mark back} \
     {*}$::ul::common -body {
         ::ul::up
         ::ul::lists $::ul::ROMEO v2 5151
@@ -927,8 +928,11 @@ test omemo-unlisted-a-mark-not-taken-back-stays {the store fails as the marks go
             mock_rename ::tacky_message UnlistedLines {}
             mock_rename ::tacky_message UnlistedLines.real UnlistedLines
         }
-        list [::ul::rows] [dict exists [c omemo Row $::ul::ROMEO 5151] early]
-    } -result {{{hello 1unlisted 0}} 0}
+        set out [list [::ul::rows] [dict exists [c omemo Row $::ul::ROMEO 5151] early]]
+        ::ul::arrives $::ul::ROMEO v2 5151
+        lappend out [::ul::rows] [c omemo Row $::ul::ROMEO 5151]
+        lreplace $out end end [dict exists [lindex $out end] marks]
+    } -result {{{hello 1unlisted 0}} 0 {{hello 0- 0}} 0}
 
 foreach road {live archived} {
     test omemo-unlisted-$road-a-timer-counts-once-listed "$road: the timer of words that came before the list sets the chat's once the list names their device" \
@@ -1032,7 +1036,7 @@ test omemo-unlisted-places-of-their-own {what waits for a list takes no place of
 # ---- a device seen before ----------------------------------------------------
 
 foreach p {legacy v2} { foreach who {contact own} {
-    test omemo-unlisted-$p-$who-a-seen-device-that-left "OMEMO $p, $who: what a device seen before writes once the list leaves it out is marked, and acts as ever; what it wrote before is not, nor what it writes when it is listed again" \
+    test omemo-unlisted-$p-$who-a-seen-device-that-left "OMEMO $p, $who: what a device seen before writes once the list leaves it out is marked, and acts as ever; what it wrote before is not, nor anything once it is listed again" \
         {*}$::ul::common -body {
             ::ul::up
             set jid [::ul::own $who]
@@ -1052,7 +1056,7 @@ foreach p {legacy v2} { foreach who {contact own} {
             ::ul::live [::ul::says $h $p again]
             ::ul::pause
             list $mid [lmap r [::ul::rows] { lrange $r 0 1 }]
-        } -result {{{before 0-} {after 1unlisted}} {{before 0-} {changed 1unlisted} {again 0-}}}
+        } -result {{{before 0-} {after 1unlisted}} {{before 0-} {changed 0-} {again 0-}}}
 }}
 
 foreach {named reason} {0 1unlisted 1 0-} {
@@ -1069,6 +1073,199 @@ foreach {named reason} {0 1unlisted 1 0-} {
             ::ul::known $::ul::ROMEO v2 [if {$named} {string cat {4242 5151}} else {string cat 4242}]
             lappend out [lsort [::ul::rows]]
         } -result [list {{after 0- 0} {before 0- 0}} [list [list after $reason 0] {before 0- 0}]]
+}
+
+# ---- what the second look found ----------------------------------------------
+
+# What this connection knows of $jid's $p list forgotten: as after a connect.
+proc ::ul::unknown {jid p} {
+    set v [::ul::part listing info vars Lists]
+    set $v [dict remove [set $v] [list $jid $p]]
+}
+
+foreach restart {0 1} {
+    test omemo-unlisted-a-timer-off-counts-once-listed-$restart "words that say the timer is off, come before the list, turn it off once the list names their device (a restart between: $restart)" \
+        {*}$::ul::common -body {
+            ::ul::up
+            ::ul::known $::ul::ROMEO v2 4242
+            ::ul::live [::ul::says [::ul::device $::ul::ROMEO 4242 v2] v2 on [list [j ephemeral -ns urn:xmpp:ephemeral:0 -timer 60]]]
+            ::ul::settle
+            set out [c ephemeral timerOf $::ul::ROMEO]
+            ::ul::unknown $::ul::ROMEO v2
+            srv mute [::xmpp::client::omemo::devicesNode v2]
+            ::ul::live [::ul::says [::ul::device $::ul::ROMEO 5151 v2] v2 off [list [j ephemeral -ns urn:xmpp:ephemeral:0 -timer 0]]]
+            ::ul::settle
+            lappend out [c ephemeral timerOf $::ul::ROMEO]
+            if {$restart} ::ul::restart
+            ::ul::arrives $::ul::ROMEO v2 {4242 5151}
+            lappend out [c ephemeral timerOf $::ul::ROMEO] [dict size [[c store] module_prefix [c account_id] ephemeral late:]]
+        } -result {60 60 0 0}
+}
+
+foreach p {legacy v2} {
+    test omemo-unlisted-$p-a-call-does-not-wait "OMEMO $p: a call proposed or an invitation come before the list does not wait for it, whatever stands for its words; a reaction beside it does" -body {
+        set calls {}
+        foreach ns {urn:xmpp:jingle-message:0 urn:xmpp:call-invites:0} {
+            set el [j propose -ns $ns -id x]
+            set words [list [j fallback -ns urn:xmpp:fallback:0 -for $ns] [j body -ns jabber:client -body call]]
+            lappend calls [::xmpp::client::omemo::unlistedWaits [list $el]] \
+                [::xmpp::client::omemo::unlistedWaits [list $el {*}$words]] \
+                [::xmpp::client::omemo::unlistedWaits [list $el [j reactions -ns urn:xmpp:reactions:0 -id y]]]
+        }
+        set calls
+    } -result {0 0 1 0 0 1}
+}
+
+foreach {named rings} {none 1 out 0} {
+    test omemo-unlisted-a-call-rings-before-the-list-$named "a call proposed under OMEMO 2 by a device no list has named: told at once while the list is not read, not once a whole list leaves the device out ($named)" \
+        {*}$::ul::common -body {
+            ::ul::up
+            if {$named eq "none"} { srv mute [::xmpp::client::omemo::devicesNode v2] } else { ::ul::known $::ul::ROMEO v2 4242 }
+            set h [::ul::device $::ul::ROMEO 5151 v2]
+            set ::_emitted {}
+            ::ul::live [::ul::bare [::ul::says $h v2 - [list [j propose -ns urn:xmpp:jingle-message:0 -id call1 {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+            }]]]]
+            ::ul::settle
+            list [expr {[llength [lsearch -all -inline -glob $::_emitted *call1*]] > 0}] [dict size [c message KeyWaitTable]]
+        } -result [list $rings 0]
+}
+
+foreach road {live archived} {
+    test omemo-unlisted-$road-what-acts-waits-two-minutes "$road: a reaction of a new device whose list is never answered is done after two minutes, not a day; a message that cannot be read waits on" \
+        {*}$::ul::common -body {
+            ::ul::up
+            set ::xmpp::client::omemo::UNLISTED_HOLD_MS 20
+            srv mute [::xmpp::client::omemo::devicesNode v2]
+            set h [::ul::device $::ul::ROMEO 5151 v2]
+            set one [::ul::says $h v2 one]
+            ::ul::$road $one
+            ::ul::$road [::ul::bare [::ul::says $h v2 - [list [j reactions -ns urn:xmpp:reactions:0 -id [xsearch $one -get @id] { j reaction -body \U1F44D }]]]]
+            ::ul::pause 60
+            c message KeepKeyWait $::ul::ROMEO other [dict create jid $::ul::ROMEO reads 0 pool unlisted]
+            set seen {string match *\U1F44D* [c message messagestore get latest $::ul::ROMEO]}
+            c message ReadKeyWaits
+            set out [eval $seen]
+            set w [dict create since [expr {[tacky::clock seconds] - 100000}] acts 1]
+            set now [tacky::clock seconds]
+            # (From the connect on, not from when it came.)
+            lappend out [expr {[c message KeyWaitActs $w ${now}000] > 100}] [c message KeyWaitActs [dict remove $w acts] ${now}000]
+            set was $::tacky_message::KeyWaitActsS
+            set ::tacky_message::KeyWaitActsS 0
+            try { c message ReadKeyWaits; ::ul::settle } finally {
+                set ::tacky_message::KeyWaitActsS $was
+                set ::xmpp::client::omemo::UNLISTED_HOLD_MS 10000
+            }
+            lappend out [eval $seen]
+        } -result {0 1 86400 1}
+}
+
+test omemo-unlisted-two-keys-without-blind-trust {two keys under one device id before the list, blind trust off: the device the list leaves out is none, does not act, and its lines have the mark} \
+    {*}$::ul::common -body {
+        ::ul::up
+        c omemo set_blind_trust -value 0
+        ::ul::lists $::ul::ROMEO v2 4242
+        srv mute [::xmpp::client::omemo::devicesNode v2]
+        set h [::ul::device $::ul::ROMEO 5151 v2]
+        set one [::ul::says $h v2 one]
+        ::ul::live $one
+        ::ul::live [::ul::says [::ul::device $::ul::ROMEO 5151 v2] v2 other]
+        ::ul::settle
+        set out [c omemo trustOf $::ul::ROMEO 5151]
+        ::ul::arrives $::ul::ROMEO v2 4242
+        ::ul::live [::ul::says $h v2 changed [list [j replace -ns urn:xmpp:message-correct:0 -id [xsearch $one -get @id]]]]
+        ::ul::pause
+        lappend out [c omemo trustOf $::ul::ROMEO 5151] {*}[lsearch -all -inline -index 0 -regexp [::ul::rows] {^(one|changed)$}]
+    } -result {compromised {} {one 1unlisted 0} {changed 1unlisted 0}}
+
+foreach {named mark} {0 1unlisted 1 0-} {
+    test omemo-unlisted-a-line-opened-in-place-named-$named "a seen device's line kept sealed by the catch-up's peek and opened in place before the list is in is marked in the store at once, and the list (naming the device: $named) decides" \
+        {*}$::ul::common -body {
+            ::ul::up
+            ::ul::known $::ul::ROMEO v2 {4242 5151}
+            set h [::ul::device $::ul::ROMEO 5151 v2]
+            ::ul::live [::ul::says $h v2 before]
+            ::ul::settle
+            ::ul::unknown $::ul::ROMEO v2
+            set s [::ul::says $h v2 after]
+            mock_rename ::tacky_omemo_unwrap PeekRefuses PeekRefuses.real
+            mock_proc ::tacky_omemo_unwrap PeekRefuses args { return gap }
+            mock_rename ::tacky_message DecryptPhase DecryptPhase.real
+            mock_proc ::tacky_message DecryptPhase {} { return peek }
+            try { ::ul::archived $s } finally {
+                mock_rename ::tacky_omemo_unwrap PeekRefuses {}
+                mock_rename ::tacky_omemo_unwrap PeekRefuses.real PeekRefuses
+                mock_rename ::tacky_message DecryptPhase {}
+                mock_rename ::tacky_message DecryptPhase.real DecryptPhase
+            }
+            c message SettleSealed 1
+            set out [list [lsort [::ul::rows]] [llength [lsearch -all [::ul::fps] claimed:]]]
+            ::ul::known $::ul::ROMEO v2 [if {$named} {string cat {4242 5151}} else {string cat 4242}]
+            ::ul::pause
+            lappend out [lsort [::ul::rows]]
+        } -result [list {{after 0- 0} {before 0- 0}} 1 [list [list after $mark 0] {before 0- 0}]]
+}
+
+foreach p {legacy v2} { foreach who {contact own} { foreach restart {0 1} {
+    test omemo-unlisted-$p-$who-a-list-written-over-leaves-no-trace-$restart "OMEMO $p, $who: a device left off its list for a moment and named again: what it wrote meanwhile loses its mark (a restart between: $restart)" \
+        {*}$::ul::common -body {
+            ::ul::up
+            set jid [::ul::own $who]
+            set rest [if {$who eq "own"} {c omemo device_id} else {string cat 4242}]
+            ::ul::known $jid $p [list $rest 5151]
+            set h [::ul::device $jid 5151 $p]
+            ::ul::live [::ul::says $h $p before]
+            ::ul::push $jid $p $rest
+            ::ul::known $jid $p $rest
+            ::ul::live [::ul::says $h $p meanwhile]
+            ::ul::pause
+            set out [list [lmap r [::ul::rows] { lindex $r 1 }]]
+            if {$restart} { ::ul::restart; ::ul::unknown $jid $p; lappend out [lindex [::ul::rows] end 1] }
+            ::ul::known $jid $p [list $rest 5151]
+            ::ul::pause
+            lappend out [lmap r [::ul::rows] { lindex $r 1 }] [llength [lsearch -all [::ul::fps] claimed:]] \
+                [dict exists [c omemo Row $jid 5151] marks]
+        } -result [list {0- 1unlisted} {*}[if {$restart} {list 1unlisted}] {0- 0-} 0 0]
+}}}
+
+test omemo-unlisted-a-seen-device-s-own-line-is-our-word {before our list is in a line of a device of ours seen before counts as written by us, to the stranger rule and the like, though it is marked} \
+    {*}$::ul::common -body {
+        ::ul::up
+        ::ul::known $::ul::JBARE legacy [list [c omemo device_id] 6161]
+        set h [::ul::device $::ul::JBARE 6161 legacy]
+        set first [::ul::says $h legacy first]
+        dict set first attrs to tybalt@capulet.lit
+        ::ul::live $first
+        ::ul::settle
+        set out [c message messagestore hasOwn $::ul::ROMEO]
+        c omemo OwnListUnknown legacy
+        ::ul::unknown $::ul::JBARE legacy
+        srv mute [::xmpp::client::omemo::devicesNode legacy]
+        ::ul::live [::ul::says $h legacy second]
+        ::ul::settle
+        lappend out [lsearch -inline [::ul::fps] claimed:] [c message messagestore hasOwn $::ul::ROMEO] [c message messagestore wentOut $::ul::ROMEO] \
+            [expr {$::ul::ROMEO in [c message messagestore ownChats]}]
+    } -result {0 claimed: 1 1 1}
+
+foreach before {0 1} {
+    test omemo-unlisted-a-bundle-before-its-first-message-$before "a Megolm device's binding had the bundle of a device on no list fetched before its first message (and before the list: $before): it does not act, and its lines have the mark" \
+        {*}$::ul::common -body {
+            ::ul::up
+            set ::xmpp::client::omemo::UNLISTED_HOLD_MS 20
+            if {$before} { srv mute [::xmpp::client::omemo::devicesNode v2] } else { ::ul::known $::ul::ROMEO v2 4242 }
+            set h [::ul::device $::ul::ROMEO 5151 v2]
+            srv put $::ul::ROMEO [::xmpp::client::omemo::bundlesNode v2 5151] 5151 [::xmpp::client::omemo::bundleToNode [$h bundle v2]]
+            c omemo VoiceVouch $::ul::ROMEO 5151 some-bytes some-sig
+            ::ul::settle
+            set one [::ul::says $h v2 one]
+            ::ul::live $one
+            ::ul::live [::ul::says $h v2 changed [list [j replace -ns urn:xmpp:message-correct:0 -id [xsearch $one -get @id]]]]
+            ::ul::settle
+            if {$before} { ::ul::arrives $::ul::ROMEO v2 4242 }
+            ::ul::pause 60
+            set ::xmpp::client::omemo::UNLISTED_HOLD_MS 10000
+            ::ul::rows
+        } -result {{one 1unlisted 0} {changed 1unlisted 0}}
 }
 
 cleanupTests

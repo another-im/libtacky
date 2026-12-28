@@ -463,6 +463,9 @@ tacky::type tacky_message {
     typevariable KeyWaitUnlisted 500
     typevariable KeyWaitPerUnlisted 100
     typevariable KeyWaitS 86400
+    # What a message does (`acts`) waits this long for a list that may name
+    # its device, connected, and is done as ever then.
+    typevariable KeyWaitActsS 120
     # Tried again this long after a connect or the last new one, then on.
     typevariable KeyWaitTriesMs {15000 60000 300000 900000 3600000}
     variable KeyWaitTimer ""
@@ -2169,7 +2172,7 @@ tacky::type tacky_message {
         if {$fp eq "backup"} { return 1 }
         # An OMEMO key (hex): of a device its owner's list did not name when
         # the message was read (omemo strays.tcl). 2 says so.
-        if {[regexp {^claimed:([0-9a-f]{64})$} $fp -> key]} {
+        if {[regexp {^claimed:([0-9a-f]{64})\+?$} $fp -> key]} {
             if {![$client has omemo] || [catch {$client omemo unlistedSender [jid norm [jid bare $fromJid]] $key} r]} { return 2 }
             return $r
         }
@@ -2201,22 +2204,29 @@ tacky::type tacky_message {
         return $r
     }
 
-    # The lines $jid (bare) wrote one-to-one under the OMEMO key $fp: marked as
-    # by a device its list does not name, the marks taken back (`lift`), or
-    # left as they are (`show`); told to the host where $tell (omemo
-    # strays.tcl Lines). The timer of the newest whose mark goes is the
-    # chat's now, as it would have been.
-    method UnlistedLines {how jid fp tell from} {
+    # The lines $jid (bare) wrote one-to-one under the OMEMO key $fp since
+    # $since (seconds), marked as by a device its list does not name: the
+    # marks taken back (`lift`), or left as they are (`show`); told to the host
+    # where $tell (omemo strays.tcl Lines). What they named for the chat's
+    # timer counts with the lift.
+    method UnlistedLines {how jid fp since tell} {
         set own [expr {$jid eq [jid norm [jid bare [$client cget -jid]]]}]
-        set timed [dict create]
-        foreach {chatJid ts ttl} [$messagestore unlistedLines $how $jid $fp $own $from] {
+        foreach {chatJid ts} [$messagestore unlistedLines $how $jid $fp $own $since] {
             if {$tell} { $self EmitMessagePatch $chatJid $ts }
-            if {$how eq "lift" && $ttl > 0 && $ts > [lindex [dict getdef $timed $chatJid 0] 0]} {
-                dict set timed $chatJid [list $ts $ttl]
-            }
         }
-        if {![$client has ephemeral]} return
-        dict for {chatJid at} $timed { $client ephemeral named $chatJid [lindex $at 1] [lindex $at 0] $own }
+        if {$how eq "lift" && [$client has ephemeral]} { $client ephemeral named $fp }
+    }
+    # The timer that $node, one that names one, opened as OPENED, came with:
+    # the chat's, or, on the word of a device no list names, kept until one
+    # does (omemo_no_timer {KEY STRICT}, read.tcl PlainOf); STRICT 0 lets one
+    # with no words count, which waited for the list already.
+    method TimerCame {chatJid opened node ts} {
+        lassign [dict getdef $opened omemo_no_timer ""] fp strict
+        if {$fp eq "" || (!$strict && [ephemeral::negotiation $node])} {
+            $client ephemeral Observe $chatJid $node $ts
+        } else {
+            $client ephemeral Later $fp $chatJid $node $ts
+        }
     }
 
     # A row's content, for messagestore's RowToDict (-invitecmd). An invitation
@@ -2324,12 +2334,17 @@ tacky::type tacky_message {
     variable NewArchived 0
     method NewIsArchived {} { return $NewArchived }
 
+    # Whether the row at $ts, one in our name, is of a device our own list
+    # never named (omemo strays.tcl): it says nothing of what we did.
+    method NotOurWord {chatJid ts} {
+        regexp {^claimed:[0-9a-f]+$} [dict getdef [$messagestore rowAt $chatJid $ts] sender_fp ""]
+    }
+
     method NoteElsewhere {chatJid inserted} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
         if {$dbMsg eq "" || ![dict get $dbMsg is_outgoing]} return
-        # (Not on the word of a device our own list does not name, or not yet.)
-        if {[string match claimed:* [dict getdef [$messagestore rowAt $chatJid [dict get $dbMsg timestamp]] sender_fp ""]]} return
+        if {[$self NotOurWord $chatJid [dict get $dbMsg timestamp]]} return
         $client bus publish message:<Elsewhere> -jid $chatJid \
             -at [dict get $dbMsg timestamp]
     }
@@ -2360,7 +2375,8 @@ tacky::type tacky_message {
         foreach ts [lsort -integer -decreasing $inserted] {
             if {$ts <= $readTs} return
             set row [$messagestore rowFacts $chatJid $ts]
-            if {$row eq "" || [dict get $row own_id] eq "" || [dict get $row kind] ne "message"} continue
+            if {$row eq "" || [dict get $row own_id] eq "" || [dict get $row kind] ne "message"
+                    || [$self NotOurWord $chatJid $ts]} continue
             if {($live || $readTs > 0) && ![dict exists $LocalReadFrom $chatJid]} {
                 dict set LocalReadFrom $chatJid $readTs
             }
@@ -6111,9 +6127,19 @@ tacky::type tacky_message {
         if {$KeyWaitTimer ne ""} { tacky::clock after cancel $KeyWaitTimer }
         set KeyWaitTimer ""
         if {![dict size [$self KeyWaitTable]]} return
-        set KeyWaitTimer [tacky::clock after [lindex $KeyWaitTriesMs \
-            [expr {min($KeyWaitTry, [llength $KeyWaitTriesMs] - 1)}]] [mymethod KeyWaitAgain]]
+        set ms [lindex $KeyWaitTriesMs [expr {min($KeyWaitTry, [llength $KeyWaitTriesMs] - 1)}]]
+        if {![catch {$client conn connected_since} since] && $since > 0} {
+            dict for {- w} $KeyWaits { set ms [expr {min($ms, max(1, [$self KeyWaitActs $w $since]) * 1000)}] }
+        }
+        set KeyWaitTimer [tacky::clock after $ms [mymethod KeyWaitAgain]]
         incr KeyWaitTry
+    }
+
+    # How many seconds what waits as $w has left where it `acts`, the link up
+    # since $connected (ms).
+    method KeyWaitActs {w connected} {
+        if {![dict getdef $w acts 0]} { return $KeyWaitS }
+        expr {max([dict get $w since], $connected / 1000) + $KeyWaitActsS - [tacky::clock seconds]}
     }
 
     method KeyWaitAgain {} {
@@ -6173,7 +6199,8 @@ tacky::type tacky_message {
                 dict set node omemo_sender [if {$named} {dict get $w jid}]
             }
             dict set node omemo_reads [dict getdef $w reads 0]
-            set KeyWaitHow [expr {!$named || [tacky::clock seconds] - [dict get $w since] >= $KeyWaitS ? "end" : "wait"}]
+            set KeyWaitHow [expr {!$named || [tacky::clock seconds] - [dict get $w since] >= $KeyWaitS
+                || [$self KeyWaitActs $w $since] <= 0 ? "end" : "wait"}]
             try {
                 set r [$self Classify $chatJid $node $ts \
                     [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]]
@@ -6832,7 +6859,7 @@ tacky::type tacky_message {
             || [$self CarrierSeals $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
-            if {![dict exists $msgNode omemo_no_timer]} { $client ephemeral Observe $chatJid $msgNode $ts }
+            $self TimerCame $chatJid $msgNode $msgNode $ts
             # The negotiation is the notice Observe wrote, not a message:
             # a bodiless one, or one whose body is only the fallback of
             # the change (a gateway's words for it), never stored itself.
@@ -7032,7 +7059,7 @@ tacky::type tacky_message {
             set named [expr {$opened ne "" ? $msgNode : $wireNode}]
             if {$opened ne ""} { set eph $opened }
             if {$eph ne "" && [$client has ephemeral]} {
-                if {![dict exists $msgNode omemo_no_timer]} { $client ephemeral Observe $chatJid $named $ts }
+                $self TimerCame $chatJid $msgNode $named $ts
                 if {[ephemeral::negotiation $named]} {
                     return [dict create verdict drop timestamp $ts]
                 }
@@ -7573,7 +7600,8 @@ tacky::type tacky_message {
     # too; the other way round not, but for an OMEMO key, which has the mark
     # for a device no list names (omemo strays.tcl) and is the same key.
     proc KeyOfRow {fp rowFp} {
-        regexp {^claimed:([0-9a-f]{64})$} $fp -> fp
+        regexp {^claimed:([0-9a-f]{64})\+?$} $fp -> fp
+        regexp {^claimed:([0-9a-f]{64})\+?$} $rowFp -> rowFp
         expr {$fp eq $rowFp || "claimed:$fp" eq $rowFp}
     }
 

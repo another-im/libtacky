@@ -292,7 +292,7 @@ tacky::type tacky_omemo_read {
                     [dict get $r content]
             }]
             dict set node children [unlistedChildren [dict get $node children]]
-            return [dict replace $node omemo_no_timer 1]
+            return [dict replace $node omemo_no_timer [list [dict get $r fp] 1]]
         }
         # A room's message that opened: the room was encrypted here
         # (WasEncrypted).
@@ -309,13 +309,13 @@ tacky::type tacky_omemo_read {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
         set fp [dict get $r fp]
-        if {$fp ne "" && [dict exists $r marked]} { set fp claimed:$fp }
+        if {$fp ne "" && [dict exists $r marked]} { set fp claimed:$fp[expr {[dict get $r marked] == 2 ? "+" : ""}] }
         set out [$self SynthesisePlain $stanza [dict get $r body] $fp [dict get $r p] \
             [dict get $r content] [if {$kind in {decrypt_error sealed}} {dict get $r reason}] \
             [expr {$kind eq "sealed"}]]
         # The timer of one whose device no list has named yet is the line's own
-        # until one does (strays.tcl Lift).
-        if {[dict exists $r early]} { dict set out omemo_no_timer 1 }
+        # until one does (ephemeral.tcl Later).
+        if {[dict exists $r early]} { dict set out omemo_no_timer [list [dict get $r fp] 0] }
         # Whose device sealed a room's message (RoomDecrypt), on the node
         # dict alone as omemo_profile is (message.tcl SealedBy).
         if {[dict exists $out omemo_profile] && [dict getdef $r sender ""] ne ""} {
@@ -470,7 +470,7 @@ tacky::type tacky_omemo_read {
         if {$r eq ""} { return {} }
         if {[dict get $d unlisted]} { set r [$omemo UnlistedWords $r] }
         # (Asked for by their being there: PlainOf, Unshown, KeyWait.)
-        foreach k {early marked waits} { if {[dict get $d $k]} { dict set r $k 1 } }
+        foreach k {early marked waits} { if {[dict get $d $k]} { dict set r $k [dict get $d $k] } }
         if {$status eq "unlisted" && $may ne ""} { dict set r pool unlisted }
         return [dict replace $r status $status]
     }

@@ -413,6 +413,9 @@ tacky::type tacky_omemo_incoming {
         set out [$omemo SynthesisePlain $stanza $::xmpp::client::omemo::KEY_WAIT_TEXT "" [dict get $r p]]
         dict set out omemo_waiting [dict create jid $jid \
             reads [$omemo ListReadsOf $jid [dict get $r p]] pool [dict getdef $r pool ""]]
+        # What may be read as ever acts by the old rule after a while
+        # (message.tcl KeyWaitActsS).
+        if {[dict exists $r waits]} { dict set out omemo_waiting acts 1 }
         # A sealed signal, which is no line of the chat while it waits either.
         if {![llength [xsearch $stanza body]]} { dict set out omemo_unshown 1 }
         # Whom its own item names (roomsender AskSender).

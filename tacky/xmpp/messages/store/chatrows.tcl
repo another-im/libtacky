@@ -84,11 +84,12 @@ tacky::type tacky_messagestore_chatrows {
     # The chats holding a message of ours (an own_id), each once: who the
     # stranger rule admits for having been written to (hasOwn), for the
     # call tier's hints (client.tcl CallInboxHints). None on the word of a
-    # device our own list does not name (omemo strays.tcl), here and below.
+    # device our own list never named (omemo strays.tcl), here and below; one
+    # seen on it before has a `+` after its key.
     method ownChats {} {
         Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_own_id
             WHERE account_id=$account AND own_id != ''
-              AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*')}
+              AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*[^+]')}
     }
 
     # The newest $limit messages from others in the 1:1 chats stamped $since
@@ -115,7 +116,7 @@ tacky::type tacky_messagestore_chatrows {
     method hasOwn {chatJid} {
         expr {[llength [Hinted eval $db {SELECT 1 FROM chat_message INDEXED BY chat_message_own_id
             WHERE account_id=$account AND chat_jid=$chatJid AND own_id != ''
-              AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*') LIMIT 1}]] > 0}
+              AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*[^+]') LIMIT 1}]] > 0}
     }
 
     # Whether a message of ours in $chatJid left this device, or another of
@@ -125,7 +126,7 @@ tacky::type tacky_messagestore_chatrows {
             WHERE account_id=$account AND chat_jid=$chatJid AND own_id != ''
               AND kind='message' AND notice='' AND call=''
               AND server_status NOT IN ('pending', 'uploading', 'failed')
-              AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*') LIMIT 1}]] > 0}
+              AND NOT (encryption='omemo' AND sender_fp GLOB 'claimed:*[^+]') LIMIT 1}]] > 0}
     }
 
     # Whether anybody's words are here: no hole, no notice, no call's line.

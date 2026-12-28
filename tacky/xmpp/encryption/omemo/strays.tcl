@@ -68,7 +68,6 @@ tacky::type tacky_omemo_strays {
     method closed {} {
         set Rows {}
         set Fresh {}
-        set Awaited {}
     }
 
     method of {jid dev} { dict getdef $Rows $jid $dev "" }
@@ -243,15 +242,20 @@ tacky::type tacky_omemo_strays {
     # the row's sender_fp), so that whatever goes wrong before the list is
     # in, a line has a mark too many, never one too few. A list that names
     # the device takes the marks back; one that leaves it out makes it a
-    # device kept here. Until then this process does not tell the host of
-    # them (Fresh); one that finds such a row as it starts does.
+    # device kept here. A device seen before is marked the same way while no
+    # list in names it, but it acts, and its lines count as any (`+` after the
+    # key, messagestore ownChats).
+    #
+    # `marks {T P}` in a device's row: lines of it have the mark, none of them
+    # sent before T (seconds), P the version it wrote under. It goes once the
+    # marks are taken back, so what failed is done at the next list. While the
+    # list is simply not in, the process that marked the first of them does
+    # not tell the host (Fresh); one that finds `marks` as it starts does.
 
     # {jid device} -> 1.
     variable Fresh {}
-    # {jid device key} -> {profile P from N}: a device seen before wrote while
-    # the list that says whether it is still on it was not in: the rows it
-    # wrote, above the row N, are marked should it not be.
-    variable Awaited {}
+    # How much earlier than it was sent a line may stand in the chat.
+    typevariable MARKS_SLACK_S 604800
 
     # What the lists of $jid that are in say of its $dev, which wrote under
     # $p: `named` by either version's; `left` where $p's is in and one, whole,
@@ -270,70 +274,79 @@ tacky::type tacky_omemo_strays {
         dict for {- row} [$omemo RowsOf $jid] { if {[dict getdef $row early ""] ne ""} { incr n } }
         return $n
     }
-    method fresh {jid dev} { dict set Fresh [list $jid $dev] 1 }
+
+    # A line of $jid's $dev, sent at $when (0 for now), has the mark, no list
+    # in naming the device.
+    method noted {jid dev p when} {
+        set row [$omemo Row $jid $dev]
+        if {![dict exists $row marks]} { dict set Fresh [list $jid $dev] 1 }
+        if {$when <= 0} { set when [tacky::clock seconds] }
+        set marks [dict getdef $row marks ""]
+        if {$marks eq "" || $when < [lindex $marks 0]} {
+            if {[catch {$omemo PutRow $jid $dev [dict replace $row marks [list $when $p]]} err]} {
+                jlog warn "OMEMO $jid/$dev: its marked lines not noted, they stay marked: $err"
+            }
+        }
+    }
 
     # A list leaves $dev out: the host is told of the marks its lines have.
     method left {jid dev} {
         if {![dict exists $Fresh [list $jid $dev]]} return
         dict unset Fresh [list $jid $dev]
-        $self Lines show $jid [dict getdef [$omemo Row $jid $dev] key ""]
+        set row [$omemo Row $jid $dev]
+        $self Lines show $jid [dict getdef $row key ""] [lindex [dict getdef $row marks 0] 0]
     }
 
-    # The lines $jid wrote under $key: `mark`ed (above the row $from), the
-    # marks `lift`ed, or as they are (`show`); told where $tell.
-    method Lines {how jid key {tell 1} {from 0}} {
-        if {[catch {$client message UnlistedLines $how $jid $key $tell $from} err]} {
+    # The lines $jid wrote under $key since $since: the marks `lift`ed, or as
+    # they are (`show`); told where $tell. 0 where that failed.
+    method Lines {how jid key since {tell 1}} {
+        if {[catch {$client message UnlistedLines $how $jid $key [expr {$since - $MARKS_SLACK_S}] $tell} err]} {
             jlog warn "OMEMO $jid: the marks of what a device wrote ($how) not done: $err"
+            return 0
         }
+        return 1
     }
 
-    # A message of $jid's $dev, seen before, was read under $key: 1 where its
-    # row is to be marked, the list being in and the device not on it. What
-    # it does counts all the same: another client may have written over the
-    # list for a moment.
-    method seen {jid dev p key} {
+    # A message of $jid's $dev, seen before, sent at $when, was read: 1 where
+    # its row is to be marked, no list in naming the device. What it does
+    # counts all the same: another client may have written over the list for
+    # a moment.
+    method seen {jid dev p when} {
         set says [$self says $jid $dev $p]
         if {$says eq "named"} { return 0 }
-        if {$says eq "left" && ![$omemo ListComing $jid $p]} { return 1 }
-        set k [list $jid $dev $key]
-        if {![dict exists $Awaited $k]} {
-            dict set Awaited $k [dict create profile $p from [$client message messagestore lastRowId]]
-        }
-        return 0
+        $self noted $jid $dev $p $when
+        if {$says eq "left" && ![$omemo ListComing $jid $p]} { $self left $jid $dev }
+        return 1
     }
 
-    # A list of $jid's is in: what it says of the devices above, and of those
-    # kept here.
+    # A list of $jid's is in: what it says of those kept here, and of the
+    # devices above.
     method listIn {jid} {
+        $self Listed $jid
         set gone 0
         dict for {dev row} [$omemo RowsOf $jid] {
-            set p [dict getdef $row early ""]
+            set p [dict getdef $row early [lindex [dict getdef $row marks ""] 1]]
             if {$p eq "" || [set says [$self says $jid $dev $p]] eq ""} continue
-            if {$says eq "named" || [dict get $row trust] ne "undecided"} {
-                $omemo PutRow $jid $dev [dict remove $row early]
-                if {$says eq "named"} {
-                    set tell [expr {![dict exists $Fresh [list $jid $dev]]}]
-                    dict unset Fresh [list $jid $dev]
-                    $self Lines lift $jid [dict get $row key] $tell
-                    continue
-                }
-            } else {
-                jlog inform "OMEMO $jid/$dev: its $p key exchange came before a device list\
+            set was [dict exists $Fresh [list $jid $dev]]
+            set since [lindex [dict getdef $row marks 0] 0]
+            set key [dict get $row key]
+            set out early
+            if {$says eq "named"} {
+                if {[$self Lines lift $jid $key $since [expr {!$was}]]} { lappend out marks }
+            } elseif {[dict exists $row early] && ([dict get $row trust] ni {trusted untrusted} || [dict getdef $row blind 0])} {
+                # (Not one the user decided on.)
+                jlog inform "OMEMO $jid/$dev: made known under $p before a device list\
                     that does not name it; forgotten"
                 $self Keep $jid $dev $p $row
                 $omemo ForgetDevice $jid $dev
                 set gone 1
+                set out {}
             }
             dict unset Fresh [list $jid $dev]
-            $self Lines show $jid [dict get $row key]
+            set new [dict remove $row {*}$out]
+            if {$new ne $row} { $omemo PutRow $jid $dev $new }
+            if {$was && $says eq "left"} { $self Lines show $jid $key $since }
         }
-        dict for {k w} $Awaited {
-            lassign $k j dev key
-            if {$j ne $jid || [set says [$self says $jid $dev [dict get $w profile]]] eq ""} continue
-            dict unset Awaited $k
-            if {$says eq "left"} { $self Lines mark $jid $key 1 [dict get $w from] }
-        }
-        $self Listed $jid
         if {$gone} { $omemo EmitTrustList $jid 1 }
     }
 
@@ -367,7 +380,8 @@ tacky::type tacky_omemo_strays {
             }
             set trust [$omemo NewRowTrust $jid $dev]
             set row [dict create key $key trust [if {$trust eq ""} {string cat undecided} else {string cat $trust}] new_key "" \
-                proven [list $p] first_seen [dict get $old first_seen] last_active [dict get $old last_active]]
+                proven [list $p] first_seen [dict get $old first_seen] last_active [dict get $old last_active] \
+                marks [list 0 $p]]
             if {[dict get $old key_v2] ne ""} { dict set row key_v2 [dict get $old key_v2] }
             if {[catch {
                 $omemo SetSession $jid $dev [tacky::omemo::ratchet session from_bytes [$store module_get $accountId \
@@ -383,7 +397,6 @@ tacky::type tacky_omemo_strays {
             }
             $self Gone $jid $dev
             jlog inform "OMEMO $jid/$dev: its owner's list names it now; a new device"
-            $self Lines lift $jid $key
             $omemo NewRowMade $jid $dev
         }
     }

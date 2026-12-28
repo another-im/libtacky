@@ -143,8 +143,8 @@ tacky::type tacky_omemo_unwrap {
     #   early               1 where no list has named the device yet (its row's
     #                       `early`): a list may leave it out
     #   marked              1 where the row is to say that no list names the
-    #                       device: an early one's, or one seen before that
-    #                       has left its owner's list
+    #                       device: an early one's; 2 for one seen before,
+    #                       which acts
     #   waits               1 for an `unlisted` that is no refusal: what such a
     #                       message does waits for the list
     #   ack_due             a key exchange nothing sent since has answered (the
@@ -496,15 +496,17 @@ tacky::type tacky_omemo_unwrap {
             if {!$relayed} { $omemo AskIfUnlisted $jid $dev $p $when }
         }
         if {$provisional} {
-            $omemo UnlistedFresh $jid $dev
+            $omemo UnlistedNoted $jid $dev $p $when
             $omemo FetchDevicelist $jid $p
+        } elseif {[dict get $d early]} {
+            $omemo UnlistedNoted $jid $dev $p $when
         } elseif {$left} {
             $omemo UnlistedLeft $jid $dev
             # Nothing goes back to it.
             set d [dict replace $d unlisted 1 heartbeat_due 0 ack_due 0]
-        } elseif {$may ne "" && ![dict get $d early] && [dict get $d status] eq "ok"
+        } elseif {$may ne "" && [dict get $d status] eq "ok"
                 && ![dict get $d is_key_transport]} {
-            dict set d marked [$omemo UnlistedSeen $jid $dev $p $key]
+            if {[$omemo UnlistedSeen $jid $dev $p $when]} { dict set d marked 2 }
         }
         return $d
     }

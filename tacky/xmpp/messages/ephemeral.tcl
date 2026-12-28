@@ -497,12 +497,29 @@ tacky::type tacky_ephemeral {
         $self Applied $chatJid $chat $seconds $ts $by $own
     }
 
-    # A 1:1 message with words named the timer SECONDS at TS, OWN one of ours,
-    # and is let set the chat's only now (message.tcl UnlistedLines).
-    method named {chatJid seconds ts own} {
-        set chat [Chat $chatJid]
-        if {[dict exists $Chats $chat] && $ts <= [dict get $Chats $chat stamp]} return
-        $self Applied $chatJid $chat $seconds $ts [if {$own} {jid bare [$client cget -jid]} else {string cat $chat}] $own
+    # A 1:1 message under the OMEMO key FP, of a device no list of its
+    # owner's names, named a timer beside its words, 0 too: the newest a chat
+    # is kept (module state ephemeral/late:FP:CHAT) for when one does (named).
+    method Later {fp chatJid msgNode ts} {
+        set key late:$fp:[Chat $chatJid]
+        if {$ts < [dict getdef [encoding convertfrom utf-8 [$store module_get $accountId ephemeral $key]] ts 0]
+                || [catch {$client message resolveSender $chatJid $msgNode} sender]} return
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId ephemeral $key \
+            [dict create chat $chatJid seconds [ephemeral::parse $msgNode] ts $ts own [dict get $sender is_own]]]]
+    }
+    # A list names the device of the key FP now: what it named counts.
+    method named {fp} {
+        foreach {key value} [$store module_prefix $accountId ephemeral late:$fp:] {
+            set late [encoding convertfrom utf-8 $value]
+            $store commit [list [::tacky::core::storage::op_module_delete $accountId ephemeral $key]]
+            if {[catch {dict get $late chat} chatJid]} continue
+            set chat [Chat $chatJid]
+            set ts [dict get $late ts]
+            set own [dict get $late own]
+            if {[dict exists $Chats $chat] && $ts <= [dict get $Chats $chat stamp]} continue
+            $self Applied $chatJid $chat [dict get $late seconds] $ts \
+                [if {$own} {jid bare [$client cget -jid]} else {string cat $chat}] $own
+        }
     }
 
     method Applied {chatJid chat seconds ts by own} {

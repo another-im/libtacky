@@ -125,7 +125,9 @@
 #                            device keeping it in use (KeepBlindTrusted),
 #                            not the user's word; early P (since 1.5-rc7)
 #                            while no list has named the device, made known
-#                            by a key exchange under P (strays.tcl)
+#                            by a key exchange or a bundle under P; marks
+#                            {T P} while lines it wrote, since T, are marked
+#                            as of no listed device (strays.tcl)
 #   refused/<p>/<jid>/<dev>  {reason R at SECS}: the device's bundle under
 #                            p was refused (it does not verify, a :2 bundle
 #                            with a 0.3 key, an empty one), so a connect
@@ -1121,7 +1123,7 @@ tacky::type tacky_omemo {
     delegate method UnlistedOpen to strays as open
     delegate method UnlistedSays to strays as says
     delegate method UnlistedEarly to strays as early
-    delegate method UnlistedFresh to strays as fresh
+    delegate method UnlistedNoted to strays as noted
     delegate method UnlistedLeft to strays as left
     delegate method UnlistedSeen to strays as seen
     delegate method UnlistedForget to strays as forget

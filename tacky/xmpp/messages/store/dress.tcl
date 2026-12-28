@@ -327,7 +327,7 @@ tacky::type tacky_messagestore_dress {
         }
         # (`claimed:` is how the row says so, not part of the key.)
         if {[dict get $d encryption] eq "omemo" && [string match claimed:* [dict get $d sender_fp]]} {
-            dict set d sender_fp [string range [dict get $d sender_fp] 8 end]
+            dict set d sender_fp [string trimright [string range [dict get $d sender_fp] 8 end] +]
         }
         # A row of ours that waits for its room to say what it is (since
         # 1.5.0-rc1): stamped `omemo` so that nothing of it leaves in the
