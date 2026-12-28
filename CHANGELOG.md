@@ -18,6 +18,7 @@ Fixes
 - matrix, muxvoice: a media server that comes and goes no longer has the account's own server dialled at once each time; that is done once until the account is connected again, and a connection that is up is checked once a drop, not twice
 - matrix: a call begun in a chat's new room while we are in one in its old room still rings when the gateway could not say at once which room it is, or when our call ended first
 - omemo: a new device is on the account's lists sooner, so fewer messages of its first moment are unreadable on it. It asks for the lists before anything else and, where the server lets it, writes them right behind its keys. Before, each step waited for the server's answer, behind the first page of the archive
+- omemo: a new device puts itself on the lists once. It did so twice when the server told it the old list while its own was on the way
 - omemo: a message that starts a session, arriving just after the catch-up, opens when another one used the same one-time key during it. The key was thrown away as the catch-up ended, though the server still gave it out, and that contact's messages could not be read until the session was made anew
 
 ## 1.5-rc6 — 2026-12-28

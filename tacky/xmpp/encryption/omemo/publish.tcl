@@ -156,6 +156,12 @@ tacky::type tacky_omemo_publish {
             if {[dict exists $ListHeld $p]} {
                 # ReleaseOwnList publishes it once our bundle is up.
                 dict set ListHeld $p 1
+            } elseif {[lsort -integer [linsert $devices end $Device]] in [$omemo OwnFlying $p]} {
+                # The list our publish on its way was built from, heard once
+                # more: what a server tells at our presence crosses it. If
+                # it was written after ours all the same, the publish's
+                # answer has it read again, and this device put back.
+                return
             } elseif {[$self ListFull $p $devices]} {
                 return
             } else {
@@ -278,6 +284,9 @@ tacky::type tacky_omemo_publish {
         }
         jlog warn "OMEMO $p device list publish rejected\
             ([xsearch $stanza error -get @type]: [xsearch $stanza error * -gather tag])"
+        # A list without this device came meanwhile and was left to this
+        # answer (OwnListRight).
+        if {[$omemo OwnListCount $p] != $seq} { $omemo FetchDevicelist $accountJid $p }
     }
 
     # Publish $item under $node with an open access model, so peers not

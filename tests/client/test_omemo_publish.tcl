@@ -393,3 +393,45 @@ test omemo-first-listing-asked-ahead-survives-a-lost-drop {a second <Ready> with
         c omemo pull -event <Listed>
         lindex [::test::ompub::listed] end
     } -result {v2 legacy}
+
+test omemo-first-list-heard-back-as-it-was {the list a new device's publish was built from, told once more by the server while that publish is on its way (it tells our nodes at our presence), is not answered with a second publish; once ours is acknowledged the list is read again, and one another device did write over ours is mended} \
+    {*}$common -body {
+        set node [::xmpp::client::omemo::devicesNode v2]
+        srv put $::test::ompub::JBARE $node current [::xmpp::client::omemo::deviceListToNode v2 5151]
+        srv hold $node
+        c ready
+        ::test::ompub::settle
+        c omemo ApplyDevicelist $::test::ompub::JBARE v2 5151
+        ::test::ompub::settle
+        set count {{} { llength [lsearch -all -exact [lmap s [c written] { xsearch $s pubsub publish -get @node }] [::xmpp::client::omemo::devicesNode v2]] }}
+        set once [apply $count]
+        srv unhold $node
+        ::test::ompub::settle
+        set after [apply $count]
+        c omemo pull -event <Listed>
+        set listed [lindex [::test::ompub::listed] end]
+        # Written over in truth: held, and the server keeps the other's.
+        c clear
+        srv put $::test::ompub::JBARE $node current [::xmpp::client::omemo::deviceListToNode v2 5151]
+        c omemo ApplyDevicelist $::test::ompub::JBARE v2 5151
+        ::test::ompub::settle
+        c omemo pull -event <Listed>
+        list $once $after $listed [apply $count] [lindex [::test::ompub::listed] end]
+    } -result {1 1 {v2 legacy} 1 {v2 legacy}}
+
+test omemo-first-list-refused-while-another-came {our publish refused after a list without this device came: the list is read again and this device put on it} \
+    {*}$common -body {
+        set node [::xmpp::client::omemo::devicesNode v2]
+        srv put $::test::ompub::JBARE $node current [::xmpp::client::omemo::deviceListToNode v2 5151]
+        srv hold $node
+        c ready
+        ::test::ompub::settle
+        c omemo ApplyDevicelist $::test::ompub::JBARE v2 5151
+        srv refuse $node internal-server-error
+        srv unhold $node
+        srv answer c $::test::ompub::JBARE
+        srv accept $node
+        ::test::ompub::settle
+        c omemo pull -event <Listed>
+        lindex [::test::ompub::listed] end
+    } -result {v2 legacy}
