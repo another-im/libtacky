@@ -862,6 +862,31 @@ test conn-bound-jid-pull {pull -event <Bound> re-sends the current JID, "" with 
         emitted <Bound> -jid
     } -result {{} user@test.example.com/res user@test.example.com/res}
 
+test conn-session-since-moves-at-a-fresh-bind-alone \
+    {session_since and conn <Bound>'s -session_since are 0 with no stream, a resume's are the bind's, also where connected_since moved, and a fresh bind to the same JID gives new ones} \
+    {*}$common \
+    -body {
+        c configure -autoreconnect 1
+        set out [c session_since]
+        c connect
+        drive_to_ready
+        set bound [c session_since]
+        set since [c connected_since]
+        mocksession::event [h] {type state state waiting}
+        lappend out [c session_since]
+        after 5
+        mocksession::event [h] {type state state connected}
+        mocksession::event [h] {type ready jid user@test.example.com/res resumed 1}
+        lappend out [expr {[c session_since] == $bound}] [expr {[c connected_since] > $since}]
+        c pull -acc user@test.example.com -event <Bound>
+        mocksession::event [h] {type state state waiting}
+        mocksession::event [h] {type state state connected}
+        mocksession::event [h] {type ready jid user@test.example.com/res resumed 0}
+        lappend out [expr {[c session_since] > $bound}]
+        set told [emitted <Bound> -session_since]
+        lappend out [lmap t $told { expr {$t == 0 ? 0 : $t == $bound ? "bind" : $t == [c session_since] ? "new" : "?"} }]
+    } -result {0 0 1 1 1 {bind 0 bind bind 0 new}}
+
 # -- XEP-0388 / XEP-0484: the device's id and its FAST token ------------------
 
 test conn-device-options-reach-the-session {the user-agent id, device name, token and requested mechanism go to the session} \

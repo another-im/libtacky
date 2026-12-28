@@ -6,6 +6,7 @@ Changes since 1.5-rc6.
 
 For the host application
 - conn: `<AuthError>` has the `code` `DOWNGRADE_REFUSED` also when the server's SCRAM challenge shows the connection was tampered with (XEP-0474, XEP-0515). The sign-in was stopped before too, with no code, which reads as a wrong password. Say that it may be an attack
+- conn: `<Bound>` says `session_since`, when the server's session was bound. A resume, `storage close_main` and the unlock leave it, a fresh bind gives a new one. A page loaded anew can `pull` `<Bound>` and, where the value is the one it knew, keep what the server said on that session; `connected_since` moves at each resume and could not say it
 - matrix, muxvoice: a call whose media server refused the connection is told with the `<Warning>` `code` `sfu-refused`, and `status`, the HTTP status it answered; it was in English words alone. A browser does not say why a connection did not open: there the code comes without a status, also for a server that could not be reached
 
 Fixes

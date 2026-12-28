@@ -63,6 +63,10 @@
 #                          the session's link dict), {} before connect
 #   connected_since        conn only: when the current stream became ready
 #                          (clock milliseconds), 0 when it is not
+#   session_since          conn only: when the server's session this stream
+#                          carries was bound (clock milliseconds): unchanged
+#                          by a resume (XEP-0198) and by a tier switch, new
+#                          at each fresh bind; 0 when not connected
 #   console 0|1            conn only: the XML console. While on, every element
 #                          the session writes or reads goes to -onconsole as
 #                          {*}$cmd in|out $xml $bytes, credentials redacted and
@@ -340,7 +344,7 @@
 # was refused as dead and kept -- the device needs linking again; 0 for any
 # other refusal), conn <Features> -features (the server's post-auth feature
 # namespaces, on every ready and again when the server's own come after
-# it), conn <Bound> -jid (the bound full JID, on
+# it), conn <Bound> -jid -session_since (the bound full JID, on
 # every ready, and "" when the stream goes; see bound_jid above). What the
 # server acknowledged and what was dropped unsent are -onacked's and
 # -onrefused's, the modules' alone (the client's bus: sm <Ack>, <Refused>):
@@ -781,6 +785,9 @@ tacky::type conn {
     typevariable CONSOLE_BACKLOG_BYTES [expr {2 * 1024 * 1024}]
     # When the current stream became ready (clock milliseconds), 0 when none.
     variable ReadyAt 0
+    # When the session was bound: ReadyAt of its first stream, never the
+    # same for two.
+    variable BoundAt 0
     # disconnected | connecting | authenticating | binding | connected | waiting
     # | suspended
     variable connState disconnected
@@ -865,6 +872,11 @@ tacky::type conn {
     method connected_since {} {
         if {$connState ne "connected"} { return 0 }
         return $ReadyAt
+    }
+
+    method session_since {} {
+        if {$connState ne "connected"} { return 0 }
+        return $BoundAt
     }
 
     # A request (an iq get or set, by its id and its `to`, "" for the
@@ -1087,11 +1099,14 @@ tacky::type conn {
     }
 
     # Says the bound JID when it changed, or on every ready ($always).
+    # The bind the JID said is from: 0 with no stream.
+    method BoundSince {} { expr {$BoundJid eq "" ? 0 : $BoundAt} }
+
     method SetBound {jid {always 0}} {
         if {$jid eq $BoundJid && !$always} return
         set BoundJid $jid
         if {$options(-emit) ne ""} {
-            {*}$options(-emit) conn <Bound> -jid $jid
+            {*}$options(-emit) conn <Bound> -jid $jid -session_since [$self BoundSince]
         }
     }
 
@@ -1149,7 +1164,7 @@ tacky::type conn {
                 }
             }
             <Bound> {
-                {*}$options(-emit) conn <Bound> -jid $BoundJid
+                {*}$options(-emit) conn <Bound> -jid $BoundJid -session_since [$self BoundSince]
             }
             default {
                 return -code error \
@@ -1239,6 +1254,7 @@ tacky::type conn {
             ready {
                 set resumed [dict get $ev resumed]
                 set ReadyAt [tacky::clock milliseconds]
+                if {!$resumed || $BoundAt == 0} { set BoundAt [expr {max($ReadyAt, $BoundAt + 1)}] }
                 set options(-bound-jid) [dict get $ev jid]
                 $self SetBound [dict get $ev jid] 1
                 # An older extension has no features key; {} then.

@@ -1039,7 +1039,7 @@ Internal, the modules' own plumbing rather than an API: `csi_supported`, `durabl
 Events:
 
     conn <AuthError> {acc: jid, code?: string, message?: string, relink?: bool, replaced?: bool}
-    conn <Bound> {acc: jid, jid: string}
+    conn <Bound> {acc: jid, jid: string, session_since?: timestamp_ms}
     conn <ConnError> {acc: jid, code?: string, message?: string}
     conn <Disconnected> {acc: jid, message?: string}
     conn <Features> {acc: jid, features?: string}

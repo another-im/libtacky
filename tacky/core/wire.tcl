@@ -701,6 +701,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         storage/close_main      {dict {closed bool pending string}}
 
 
+        conn/<Bound>            {dict {session_since int}}
         conn/<State>            {dict {retry_in int attempt int}}
         account/<CertificateUntrusted> {dict {not_before int not_after int changed bool exception_ended bool registration bool}}
         account/<XmlConsole>    {dict {bytes int ts int}}
