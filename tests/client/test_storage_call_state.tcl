@@ -5501,6 +5501,108 @@ test keep-an-unlock-reads-the-archive-on-from-where-it-was-read-to \
         set out
     } -result {same {after s12} other peek dropped peek}
 
+# The disco#info questions without a node, and the avatar ones, $c wrote to $jid.
+proc keep_asked_of {c jid} {
+    set out {}
+    foreach st [$c conn get_written] {
+        if {[xsearch $st -get @to] ne $jid || [xsearch $st -get @type] ne "get"} continue
+        if {[llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                && [xsearch $st query -get @node] eq ""} { lappend out info }
+        if {[xsearch $st pubsub items -get @node] eq "urn:xmpp:avatar:metadata"} { lappend out avatar }
+        if {[llength [xsearch $st vCard -ns vcard-temp]]} { lappend out vcard }
+    }
+    return $out
+}
+# Answers the last get $c wrote to $jid with the children BODY.
+proc keep_answer {c jid body} {
+    foreach st [lreverse [$c conn get_written]] {
+        if {[xsearch $st -get @to] ne $jid || [xsearch $st -get @type] ne "get"} continue
+        $c conn feed [j iq -type result -from $jid -to alice@example.com/res -id [xsearch $st -get @id] $body]
+        return
+    }
+    error "nothing asked of $jid"
+}
+proc keep_gateway {c ver} {
+    $c conn feed [j presence -from tg.example.com -to alice@example.com/res {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node urn:example:gw -ver $ver
+    }]
+}
+
+test keep-what-a-server-said-is-not-asked-again-after-a-lock \
+    {a gateway's disco#info answered before the lock answers the unlock's client, once the event loop is idle and in no <Ready>; it is asked when the gateway said other capabilities during the lock, and on a session bound since} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        keep_gateway $a AAAA
+        $a disco ask tg.example.com -command {apply {{st} {}}}
+        keep_answer $a tg.example.com { j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:example:one } }
+        set out {}
+        foreach case {kept changed} {
+            t storage close_main
+            set c [t client alice@example.com]
+            if {$case eq "changed"} { keep_gateway $c BBBB }
+            $c conn clear
+            t storage unlock -mainKey $K2
+            set f [t client alice@example.com]
+            set ::keepgot {}
+            $f disco ask tg.example.com -command {apply {{st} { lappend ::keepgot {*}[xsearch $st query feature -gather @var] }}}
+            set now $::keepgot
+            update
+            lappend out $case $now $::keepgot [keep_asked_of $f tg.example.com]
+            if {$case eq "changed"} { keep_answer $f tg.example.com { j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:example:two } } }
+        }
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn fire_interrupted "connection reset"
+        $c conn fire_ready 0
+        $c conn clear
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f disco ask tg.example.com -command {apply {{st} {}}}
+        update
+        lappend out bound [keep_asked_of $f tg.example.com]
+    } -result {kept {} urn:example:one {} changed {} {} info bound info}
+
+test keep-a-contact-without-a-picture-is-not-asked-again-after-a-lock \
+    {a shown contact that answered it has no picture is not asked at the unlock; one set during the lock, told by its event, is fetched} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        keep_roster_push $a peer@example.com
+        $a avatar visible -jid peer@example.com
+        keep_answer $a peer@example.com { j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:avatar:metadata } }
+        keep_answer $a peer@example.com { j vCard -ns vcard-temp }
+        set out [keep_asked_of $a peer@example.com]
+        foreach case {same set} {
+            t storage close_main
+            set c [t client alice@example.com]
+            if {$case eq "set"} {
+                $c conn feed [j message -from peer@example.com -to alice@example.com/res -type headline {
+                    j event -ns http://jabber.org/protocol/pubsub#event {
+                        j items -node urn:xmpp:avatar:metadata {
+                            j item -id 0123456789012345678901234567890123456789 {
+                                j metadata -ns urn:xmpp:avatar:metadata {
+                                    j info -id 0123456789012345678901234567890123456789 -bytes 10 -type image/png
+                                }
+                            }
+                        }
+                    }
+                }]
+            }
+            $c conn clear
+            t storage unlock -mainKey $K2
+            set f [t client alice@example.com]
+            keep_roster_push $f peer@example.com
+            $f avatar visible -jid peer@example.com
+            update
+            lappend out $case [keep_asked_of $f peer@example.com] [llength [lmap st [$f conn get_written] {
+                if {[xsearch $st pubsub items -get @node] ne "urn:xmpp:avatar:data"} continue
+                set st
+            }]]
+        }
+        set out
+    } -result {avatar vcard same {} 0 set {} 1}
+
 test closemain-a-full-inbox-still-tells-of-the-archive-walks-messages \
     {with a full inbox the walk tells the messages of all its pages and keeps none; the next session goes on after them, and the cursor of what is kept stays} \
     {*}$tiers_env -body {

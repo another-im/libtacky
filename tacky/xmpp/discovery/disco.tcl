@@ -207,6 +207,7 @@ tacky::type tacky_disco {
     }
 
     destructor {
+        if {$CarriedTimer ne ""} { catch {tacky::clock after cancel $CarriedTimer} }
         catch {$client bus unsubscribe $self}
         catch {$client iq unhandler get $NS_INFO}
         catch {$client iq unhandler get $NS_ITEMS}
@@ -277,23 +278,80 @@ tacky::type tacky_disco {
     #   and the conference service once per room (an Android log of
     #   2026-11-03). `describe`, the host's question, still asks every time.
     variable Answers {}
+    # The answers this session's client had before a lock (sessionTake): the
+    # key -> {stanza S at MS}, handed out as if asked now, once the event
+    # loop is idle, so no module hears one inside the <Ready> it asks in.
+    variable Carried {}
+    variable CarriedTimer ""
+    typevariable CARRY_MS 3600000
+
+    # What servers, gateways and our own account said, for this session's
+    # client after a lock (client.tcl SessionNotesLeave): no older than
+    # CARRY_MS, since nothing tells of a gateway's new software. Not a
+    # room's: its settings may change while the call tier is in no room.
+    method sessionNotes {} {
+        set own [AnswerKey [jid bare [$client cget -jid]]]
+        set now [tacky::clock milliseconds]
+        set out {}
+        dict for {key entry} [dict merge [dict map {key e} $Carried { dict merge $e {state done} }] $Answers] {
+            if {[dict get $entry state] ne "done" || $now - [dict get $entry at] >= $CARRY_MS} continue
+            # What refused may be back.
+            if {[xsearch [dict get $entry stanza] -get @type] ne "result"} continue
+            if {[string first @ [lindex $key 0]] >= 0 && [lindex $key 0] ne $own} continue
+            lappend out $key [dict create at [dict get $entry at] stanza [dict get $entry stanza] \
+                caps [$client heldCaps [lindex $key 0]]]
+        }
+        return $out
+    }
+    method sessionTake {text} {
+        set now [tacky::clock milliseconds]
+        # One that has said other capabilities meanwhile is asked, as Forget
+        # has it.
+        set Carried [dict filter $text script {key e} {
+            expr {$now - [dict get $e at] < $CARRY_MS && [$client heldCaps [lindex $key 0]] eq [dict get $e caps]}
+        }]
+    }
+
+    method HandCarried {} {
+        set CarriedTimer ""
+        foreach key [dict keys $Answers] {
+            # (An answer's handler may have asked this one afresh.)
+            set entry [dict getdef $Answers $key {}]
+            if {![dict exists $entry carried]} continue
+            $self OnAsked $key [dict get $entry carried] [dict get $entry at]
+        }
+    }
+
     method ask {jid args} {
         array set opts {-node "" -fresh 0 -command ""}
         array set opts $args
         set key [list [AnswerKey $jid] $opts(-node)]
+        set waiters {}
         if {[dict exists $Answers $key]} {
             set entry [dict get $Answers $key]
-            if {[dict get $entry state] eq "asking"} {
+            if {[dict get $entry state] eq "asking" && $opts(-fresh) && [dict exists $entry carried]} {
+                set waiters [dict get $entry waiters]
+            } elseif {[dict get $entry state] eq "asking"} {
                 dict lappend entry waiters $opts(-command)
                 dict set Answers $key $entry
                 return
             }
-            if {!$opts(-fresh)} {
+            if {!$opts(-fresh) && ![llength $waiters]} {
                 if {$opts(-command) ne ""} { {*}$opts(-command) [dict get $entry stanza] }
                 return
             }
         }
-        dict set Answers $key [dict create state asking waiters [list $opts(-command)]]
+        if {[dict exists $Carried $key]} {
+            set had [dict get $Carried $key]
+            dict unset Carried $key
+            if {!$opts(-fresh) && [tacky::clock milliseconds] - [dict get $had at] < $CARRY_MS} {
+                dict set Answers $key [dict create state asking waiters [list $opts(-command)] \
+                    carried [dict get $had stanza] at [dict get $had at]]
+                if {$CarriedTimer eq ""} { set CarriedTimer [tacky::clock after idle [mymethod HandCarried]] }
+                return
+            }
+        }
+        dict set Answers $key [dict create state asking waiters [list {*}$waiters $opts(-command)]]
         set nodeAttr {}
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
         $client iq request -type get -to $jid \
@@ -301,13 +359,14 @@ tacky::type tacky_disco {
             -command [mymethod OnAsked $key]
     }
 
-    method OnAsked {key stanza} {
+    method OnAsked {key stanza {at ""}} {
         if {![dict exists $Answers $key]} return
         set waiters [dict get $Answers $key waiters]
         set keep [expr {[xsearch $stanza -get @type] eq "result"
             || [xsearch $stanza error -get @type] eq "cancel"}]
         if {$keep} {
-            dict set Answers $key [dict create state done stanza $stanza]
+            dict set Answers $key [dict create state done stanza $stanza \
+                at [expr {$at eq "" ? [tacky::clock milliseconds] : $at}]]
         } else {
             dict unset Answers $key
         }
@@ -323,6 +382,7 @@ tacky::type tacky_disco {
     # next one. Requests still out keep their waiters (the iq layer answers
     # them, from a resume or with its timeout).
     method ForgetAnswers {args} {
+        set Carried {}
         dict for {key entry} $Answers {
             if {[dict get $entry state] eq "done"} { dict unset Answers $key }
         }
@@ -336,6 +396,7 @@ tacky::type tacky_disco {
     # copying through our server until the stream ended.
     method Forget {jid} {
         set bare [AnswerKey $jid]
+        set Carried [dict filter $Carried script {key -} { expr {[lindex $key 0] ne $bare} }]
         dict for {key entry} $Answers {
             if {[lindex $key 0] eq $bare && [dict get $entry state] eq "done"} {
                 dict unset Answers $key

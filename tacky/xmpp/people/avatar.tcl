@@ -958,7 +958,32 @@ tacky::type tacky_avatar {
     method OnProbeVCard {gen jid stanza} {
         if {$gen != $ProbeGen} return
         $self OnVCardResult $jid $stanza
+        # A server that could not be reached says nothing of a picture.
+        if {([xsearch $stanza -get @type] eq "result" && [xsearch $stanza vCard PHOTO BINVAL -get body] eq "")
+                || ([xsearch $stanza -get @type] eq "error"
+                    && [dict get [stanza_error $stanza] condition] in {item-not-found service-unavailable})} {
+            dict set NoPicture $jid 1
+        }
         $self ProbeDone $gen $jid
+    }
+
+    # The contacts that said they have no picture, neither at their node nor
+    # in the vCard (OnProbeVCard): jid -> 1.
+    variable NoPicture {}
+    # Those, for this session's client
+    # after a lock (client.tcl SessionNotesLeave). A picture set meanwhile is
+    # still seen: its event is sealed by the call tier and read at the unlock,
+    # a vCard's comes with the presence, replayed then.
+    method sessionNotes {} {
+        set out {}
+        foreach jid [dict keys $NoPicture] {
+            if {![$self Ignored $jid] && [lindex [$self CachedRow $jid] 0] eq ""} { lappend out $jid }
+        }
+        return $out
+    }
+    method sessionTake {text} {
+        foreach jid $text { if {![dict exists $Probed $jid]} { dict set Probed $jid done } }
+        set NoPicture [dict create {*}[concat {*}[lmap jid $text { list $jid 1 }]]]
     }
 
     # What a connection asked and had not heard is asked on the next.

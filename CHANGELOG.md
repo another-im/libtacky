@@ -11,6 +11,7 @@ For the host application
 
 Fixes
 - message: an unlock on the session that was there before the lock reads the account's archive and each room's on from where they were read to. It asked for the newest page of each again, with five minutes before the last row, and for a whole page of a room whose lines make no row; and it waited a second for a presence that does not come
+- disco, avatar: what servers and gateways said of themselves (for an hour), and which contacts said they have no picture, is kept over a lock on the same session, in the encrypted store. Every unlock asked them all again. A gateway that said other capabilities meanwhile is asked, and a picture set meanwhile comes with its event
 - message: a read point of another device that names a message which makes no row here (a receipt, a reaction) is looked up in the archive once, not at every start and unlock. The same 32 were asked for each time, and in an account with more the others never
 - webxdc, notify: what an app's update says to somebody (`notify`) is told once after the catch-up when the update came while they were not connected, by the rules for a missed message: the chat's mute and mentions, read elsewhere, nothing from before the account was set up here. It was told only when the update came live, so whoever was away never heard of it
 - webxdc, notify: in a one-to-one chat an app's `notify` that names our address alerts as a message of that contact does, by the chat's mute and quiet; it counted as a mention, which both let through

@@ -698,6 +698,7 @@ tacky::type tacky_client {
         $self AnonymousReady
         catch {$options(-owner) account OAuthSignedIn [$self AccountKey]}
         $iq live 1
+        $self SessionNotesTake
         $bus publish <Ready>
         set replay [concat [dict values $LedgerSubs] [dict values $Ledger]]
         foreach stanza $replay {
@@ -716,6 +717,39 @@ tacky::type tacky_client {
         $self CallInboxJudge
     }
 
+    # What the modules learnt of others on this session (their sessionNotes
+    # TEXT), written into the account's own store as the main tier closes and
+    # read by the next full client on the same session (sessionTake TEXT),
+    # which would ask it all again: module_state session_notes, a row
+    # {SESSION TEXT} a module. The store is shut with the lock, so nothing of
+    # it stays in memory. Good for one unlock, and only where the call tier
+    # sealed every message it was handed: an event it dropped may have said
+    # otherwise.
+    typevariable SESSION_NOTES {disco avatar}
+    method SessionNotesLeave {} {
+        set since [$self sessionSince]
+        if {$options(-tier) ne "full" || $options(-store-throwaway) || !$since} return
+        foreach mod $SESSION_NOTES {
+            if {![$self has $mod]} continue
+            if {[catch {
+                set text [$self $mod sessionNotes]
+                if {$text ne ""} { tacky::kept::put $self session_notes $mod [list $since $text] }
+            } err]} {
+                jlog warn "$mod: what this session learnt was not kept: $err" -obj $self
+            }
+        }
+    }
+    method SessionNotesTake {} {
+        if {$options(-tier) ne "full" || $options(-store-throwaway)} return
+        foreach {mod row} [tacky::kept::rows $self session_notes] {
+            tacky::kept::drop $self session_notes $mod
+            if {$AdoptDropped || ![$self has $mod] || [lindex $row 0] ne [$self sessionSince]} continue
+            if {[catch { $self $mod sessionTake [lindex $row 1] } err]} {
+                jlog warn "$mod: what this session learnt was not read: $err" -obj $self
+            }
+        }
+    }
+
     # Our caps elements on the stream (WireCaps): caps.tcl's resend says
     # nothing when they are its own already.
     method wireCaps {} { return $WireCaps }
@@ -724,6 +758,17 @@ tacky::type tacky_client {
     # contacts we share it with have it (the server broadcast it), and a
     # presence of ours directed to one of them says nothing it did not.
     method presenceSaid {} { expr {$WirePresence ne ""} }
+
+    # The caps elements of the presences held of $bare (Ledger), in the order
+    # of their addresses: what it says it can do.
+    method heldCaps {bare} {
+        set bare [jid norm $bare]
+        set out {}
+        foreach k [lsort [dict keys $Ledger]] {
+            if {[jid norm [jid bare $k]] eq $bare} { lappend out $k [CapsOf [dict get $Ledger $k]] }
+        }
+        return $out
+    }
 
     # Our own available broadcast presence, written now; its caps are the
     # wire's from here.
@@ -4055,6 +4100,7 @@ tacky::type tacky_client {
     # All the call tier starts from, as the main tier closes, in one commit
     # (tacky_type DemoteClients). The cursor alone where the rest fails.
     method CallInboxLeave {} {
+        $self SessionNotesLeave
         set next {}
         catch {set next [$self CallCursorNext]}
         if {[catch {$self CallInboxHints $next}]} { $self CallInboxCursor }
