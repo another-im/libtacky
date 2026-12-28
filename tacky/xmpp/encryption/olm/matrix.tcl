@@ -196,6 +196,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable LISTED_WAIT_MS 10000
     variable LISTED_ASKS 8
     variable LISTED_MAX 64
+    # How long a device that shows as online has to answer a live claim: one
+    # whose link died shows so for minutes, and the message waits meanwhile.
+    variable LIVE_WAIT_MS 5000
     # A replaced fallback key is kept this long for late pre-key messages.
     variable FALLBACK_KEEP_MS 86400000
     # A key request per session at most this often.
@@ -839,10 +842,11 @@ tacky::type tacky_matrix {
     # The wire
     # =====================================================================
 
-    # An iq; CMD hears {ok STANZA} or {error {cond app text}}.
-    method Iq {kind to payload cmd} {
+    # An iq; CMD hears {ok STANZA} or {error {cond app text}}. ARGS: more
+    # for `iq request` (-timeout).
+    method Iq {kind to payload cmd args} {
         $client iq request -type $kind -to $to -payload $payload \
-            -command [mymethod OnIqAnswer $cmd]
+            -command [mymethod OnIqAnswer $cmd] {*}$args
     }
 
     method OnIqAnswer {cmd stanza} {

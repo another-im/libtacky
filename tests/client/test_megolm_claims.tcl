@@ -805,6 +805,25 @@ test claims-no-listed-service-goes-live-then-fallback \
         list [expr {[lindex $::mgc::live 0 2] ni [list "" $fb]}] [expr {[lindex $::mgc::off 0 2] eq $fb}]
     } -result {1 1}
 
+test claims-a-silent-device-does-not-hold-a-send \
+    {a device that shows as online and answers nothing (its link died): the fallback key after LIVE_WAIT_MS, not at the iq's timeout} \
+    {*}$::mgc::plain -body {
+        ::mgx::up {c d}
+        ::mgx::on
+        set ::mgx::Mute [::mgx::full d]
+        tacky::clock freeze
+        set ::mgc::got {}
+        c matrix Claim [list [::mgx::mxid d] [::mgx::dev d]] {lappend ::mgc::got}
+        ::mgx::pump
+        tacky::clock advance 4000
+        ::mgx::pump
+        set before [llength $::mgc::got]
+        tacky::clock advance 1001
+        ::mgx::pump
+        set fb [::mgc::fallbackOf $::mgx::ROMEO [::mgx::dev d]]
+        list $before [llength $::mgc::got] [expr {[lindex $::mgc::got 0 0 2] eq $fb}]
+    } -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::plain -cleanup]" -result {0 1 1}
+
 test claims-a-silent-entity-does-not-hold-a-send \
     {an entity romeo's server lists never answers its disco#info: the claim goes live after LISTED_WAIT_MS, not at the iq's timeout} \
     {*}$::mgc::listed -body {

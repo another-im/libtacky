@@ -162,6 +162,7 @@ proc ::mgx::iq {cl s} {
     set me [bare $cl]
     # An answer, or a request, to another device: routed.
     if {[string first / $to] > 0} {
+        if {$to in $::mgx::Mute} return
         set other [clientOf $to]
         if {$other eq "" || $other ni $::mgx::Up} {
             if {$type in {get set}} { refuse $cl $s service-unavailable }

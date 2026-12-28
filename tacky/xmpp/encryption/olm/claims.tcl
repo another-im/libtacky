@@ -3,8 +3,8 @@ if 0 {
     begin an Olm session with (megolm-0 4): the part `claims`.
 
     Asked (Claim): per device, of the service the other's own server is or
-    lists, then of the device itself while it is online, then the fallback key
-    of its item. A server that said it has none is not asked again this
+    lists, then of the device itself while it is online (LIVE_WAIT_MS for its
+    answer), then the fallback key of its item. A server that said it has none is not asked again this
     stream, a listed one is remembered for a day.
 
     Given (OnNativeIq): a live claim of another gets one fresh key of this
@@ -266,7 +266,8 @@ tacky::type tacky_matrix_claims {
             $self ClaimDone $tok $m $d [$self FallbackOf $m $d]
             return
         }
-        $matrix Iq get $full [$self ClaimPayload $d] [mymethod OnClaimLive $full $tok $m $d]
+        $matrix Iq get $full [$self ClaimPayload $d] [mymethod OnClaimLive $full $tok $m $d] \
+            -timeout $::tacky::xmpp::client::matrix::LIVE_WAIT_MS
     }
 
     # The answer of the resource FULL. By megolm-0 §2.1 the device must be

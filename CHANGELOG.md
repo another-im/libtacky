@@ -1,6 +1,6 @@
 # Changes
 
-## 1.5-rc7 — 2026-12-28
+## 1.5-rc7 — 2026-12-29
 
 Changes since 1.5-rc6.
 
@@ -40,6 +40,7 @@ Fixes
 - matrix, muxvoice: one offer of the media server that our side could not answer no longer keeps back the answers to those after it. In a busy call whoever joined from then on was neither heard nor seen
 - matrix, muxvoice: a media server that comes and goes no longer has the account's own server dialled at once each time; that is done once until the account is connected again, and a connection that is up is checked once a drop, not twice
 - matrix: a call begun in a chat's new room while we are in one in its old room still rings when the gateway could not say at once which room it is, or when our call ended first
+- matrix: a message no longer waits up to a minute for the key of a device that the server still shows online and whose connection is dead; after 5 seconds the device's fallback key is used
 - omemo: a new device is on the account's lists sooner, so fewer messages of its first moment are unreadable on it. It asks for the lists before anything else and, where the server lets it, writes them right behind its keys. Before, each step waited for the server's answer, behind the first page of the archive
 - omemo: a new device puts itself on the lists once. It did so twice when the server told it the old list while its own was on the way
 - omemo: a message that starts a session, arriving just after the catch-up, opens when another one used the same one-time key during it. The key was thrown away as the catch-up ended, though the server still gave it out, and that contact's messages could not be read until the session was made anew
