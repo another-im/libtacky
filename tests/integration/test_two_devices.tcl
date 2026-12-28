@@ -256,7 +256,8 @@ namespace eval ::test::two_devices_int {
                     $c omemo set_enabled -jid $chat -value 1
                     waitUntil {[$c omemo listed_device_id] != 0}
                 }
-                [tacky client $ME] omemo encrypt_message $PEER warm
+                # The peer's keys are asked for by the first try.
+                waitUntil {![catch {[tacky client $ME] omemo encrypt_message $PEER warm}]}
                 settle 2000
                 foreach acc [list $ME $PEER] { tacky account disable -acc $acc }
                 settle 500
