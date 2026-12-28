@@ -5,7 +5,8 @@
 # or not; under -moderate 1 the newest rows go from the archives too. At the
 # end, after a fresh connect and every chat scrolled to its start, every
 # archived message with a body must be stored, and each of our sends once.
-# Stored rows out of archive order are counted, not failed.
+# Lines of a chat out of the archive's order are counted, not failed
+# (sim::inversions).
 #
 # test_catchup_fuzz.tcl runs the seeds that once lost messages. By hand,
 # for a longer sweep (one line per losing seed, then a total):
@@ -647,6 +648,13 @@ proc sim::selectPage {room query} {
     list ok $page $complete
 }
 
+# A message's place in what the archive answers under -ms, as one number: its
+# millisecond, and in that an order of the archive's own.
+proc sim::milliKey {m} {
+    regexp {[0-9]+$} [dict get $m id] d
+    expr {([dict get $m ts] / 1000) * 101 + $d * 48271 % 101}
+}
+
 # selectPage under -ms: `where id > after (or < before) order by stamp
 # limit n`, the ties of a millisecond by an order of their own, `complete`
 # when no id lies past the page's own edge.
@@ -666,11 +674,10 @@ proc sim::milliPage {sel after hasBefore before n} {
     }}
     set fwd [expr {!$hasBefore}]
     set rows [lmap m [apply $past $sel $num $fwd $hasBefore [expr {$cursor ne "" ? $c : ""}]] {
-        set d [apply $num $m]
-        list [expr {[dict get $m ts] / 1000}] [expr {$d * 48271 % 101}] $m
+        list [milliKey $m] $m
     }]
-    set rows [lsort -integer -index 0 [lsort -integer -index 1 $rows]]
-    set page [lmap r [expr {$fwd ? [lrange $rows 0 $n-1] : [lrange $rows end-[expr {$n - 1}] end]}] { lindex $r 2 }]
+    set rows [lsort -integer -index 0 $rows]
+    set page [lmap r [expr {$fwd ? [lrange $rows 0 $n-1] : [lrange $rows end-[expr {$n - 1}] end]}] { lindex $r 1 }]
     set edge [lindex $page [expr {$fwd ? "end" : 0}]]
     set more [expr {$edge eq "" ? {} : [apply $past $sel $num $fwd $hasBefore [apply $num $edge]]}]
     list ok $page [expr {![llength $more]}] [llength $rows]
@@ -885,21 +892,29 @@ proc sim::check {} {
     return $lost
 }
 
-# How many stored rows of the 1:1 chats disagree with the archive's order:
-# messages next to each other in the archive (among those stored) that sit
-# the other way round.
+# How many lines of the 1:1 chats stand above the line before them: the
+# nearest stored one that both came to the archive earlier and is answered
+# earlier by it. Under -ms the two orders differ within a millisecond (and by
+# one, for a line stamped back), and neither is wrong there: a client shows
+# what it read live in the first and what it paged in the second.
 proc sim::inversions {} {
-    variable archive
+    variable archive; variable milli
     set bad 0
     foreach c $::CONTACTS {
         set order [shape $c]
-        set prev -1
+        set before {}
         foreach m $archive {
             if {[dict get $m peer] ne $c} continue
             set p [lsearch -exact $order [dict get $m id]]
             if {$p < 0} continue
-            if {$p < $prev} { incr bad; say "INVERSION $c [dict get $m id]" }
-            set prev $p
+            set key [expr {$milli ? [milliKey $m] : 0}]
+            foreach x [lreverse $before] {
+                lassign $x xp xkey xid
+                if {$xkey > $key} continue
+                if {$p < $xp} { incr bad; say "INVERSION $c $xid [dict get $m id]" }
+                break
+            }
+            lappend before [list $p $key [dict get $m id]]
         }
     }
     return $bad
