@@ -1661,7 +1661,7 @@ proc ::tacky::xmpp::session::sasl::RawRetry {S kind cond} {
 
 # The first SCRAM challenge: an iteration count this client will spend,
 # XEP-0474's hash of the offer and XEP-0515's TLS version, each if the server
-# sent one. 0 when it ended.
+# sent one (the version only where this client runs the TLS). 0 when it ended.
 proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
     if {![Take $S ssdp 0]} { return 1 }
     Put $S ssdp 0
@@ -1698,6 +1698,8 @@ proc ::tacky::xmpp::session::sasl::CheckServerFirst {S text} {
     }
     Put $S ssdp_seen $ssdp
     if {[Fallback $S]} { Log $S "a WebSocket fallback's SCRAM challenge [expr {$ssdp ? {carries} : {carries no}}] XEP-0474 h=" }
+    # A stream whose TLS is the browser's has no version of its own to compare.
+    if {[Encrypted $S] && ![OwnTls $S]} { return 1 }
     foreach part [split $text ,] {
         if {[string match t=* $part]} {
             set theirs [string range $part 2 end]

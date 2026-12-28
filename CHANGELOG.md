@@ -41,6 +41,7 @@ Fixes
 - muc: an anonymous login refused by an encrypted channel of MUX 0.4 is told the service's words (join it with an account), as with older MUX; it was told the channel is of a kind this client cannot join
 - mam: on a server that does not announce `urn:xmpp:sid:0`, one place in the archive it no longer knows (expired, removed) does not turn every later page of the session to go by time. Where the archive stamps whole seconds and one second held more messages than a page, the reading stopped there and the messages after it were not shown
 - chats: a pin for everybody that the room we are in refused is taken back here (`<SharedPins>`); it stayed shown to us alone. Say that it was refused where a pin you just made goes
+- conn: in a browser a server that names its TLS version (XEP-0515) is signed in to; the page is not told its own version, and each such sign-in was refused as an attack. No server is known to send it yet
 
 ## 1.5-rc6 — 2026-12-28
 

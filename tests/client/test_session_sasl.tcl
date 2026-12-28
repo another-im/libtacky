@@ -810,6 +810,18 @@ test tdp-version-on-a-stream-in-the-clear-ends-the-authentication {a server-firs
     list [shape [out]] [string match "*XEP-0515*TLS version 0304, this one no TLS*" [auth_reason [notable]]]
 } -result {{} 1}
 
+test tdp-version-the-browser-does-not-tell-is-not-compared {a stream encrypted by the browser, which names no TLS version: a server-first with t= is answered, one with an h= of another offer still refused} -body {
+    set out {}
+    foreach more [list ",t=0304" ",h=AAAA,t=0304"] {
+        arig::new
+        arig::open {encrypted 1 tls_version ""}
+        feats [mechs SCRAM-SHA-256 SCRAM-SHA-1]
+        el [challenge [lindex [out] 0] $NS_SASL 4096 $more]
+        lappend out [shape [out]]
+    }
+    lappend out [string match *XEP-0474* [auth_reason [notable]]]
+} -result {response {} 1}
+
 test tdp-no-version-is-answered-as-before {a server without XEP-0515 (ejabberd 26.09, Prosody 13 with mod_sasl_ssdp) sends no t=: the server-first is answered as before, with or without h=, on TLS 1.3 and TLS 1.2, on RFC 6120 and SASL2} -body {
     set out {}
     foreach sasl2 {0 1} {
