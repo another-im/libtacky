@@ -6,7 +6,8 @@
 # the archive holds about one bodiless envelope a message, not one from each
 # device. Whether the server names #sealed-signals is not asked here: the
 # clients take it as said, since what is tested is what any server does with
-# such stanzas (their carbons, their archive).
+# such stanzas (their carbons, their archive). The last case has the device
+# that would answer first die while it waits.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -43,20 +44,22 @@ namespace eval ::test::ticks_int {
         expr {$acc eq $A ? $B : $A}
     }
 
-    # A device more of $acc.
-    proc device {acc name} {
+    # A device more of $acc; ARGS over how it is dialled.
+    proc device {acc name args} {
         variable HOST; variable Extra
         set user [lindex [split $acc @] 0]
         set c [tacky_client [namespace current]::$user$name -username $user -password ${user}pass \
             -host $HOST -resource $name -owner ::tacky \
-            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+            -core [tacky::xmpp::session::core_open] {*}[server_args] {*}$args]
         lappend Extra $c
         $c connect
         waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
         return $c
     }
 
-    proc setup {} {
+    # Both accounts up, each with the devices MORE names for it beside its
+    # first: {ACC NAME ARGS} each.
+    proc setup {{more ""}} {
         variable HOST; variable A; variable B; variable Extra
         set Extra {}
         mock_rename ::tacky_message_sealedsignals ServerTakes ServerTakes.real
@@ -71,15 +74,17 @@ namespace eval ::test::ticks_int {
             [list message <CatchupDone> -acc $A -jid ""] \
             [list message <CatchupDone> -acc $B -jid ""]] 20000
         server_befriend $A $B
-        foreach acc [list $A $B] {
-            foreach name {two three} { device $acc $name }
+        if {$more eq ""} {
+            set more [list [list $A two] [list $A three] [list $B two] [list $B three]]
         }
-        # Each device knows all six, and whose client each is.
+        foreach d $more { device {*}$d }
+        # Each device knows all of them, and whose client each is.
         foreach acc [list $A $B] {
             foreach c [clients $acc] {
                 foreach jid [list $A $B] {
-                    waitUntil {[llength [$c omemo device_list -jid $jid]] >= 3} 30000
-                    waitUntil {[known $c $jid] == 3} 30000
+                    set n [llength [clients $jid]]
+                    waitUntil {[llength [$c omemo device_list -jid $jid]] >= $n} 30000
+                    waitUntil {[known $c $jid] == $n} 30000
                 }
             }
         }
@@ -126,7 +131,8 @@ namespace eval ::test::ticks_int {
         }
     }
 
-    # {with a body, sealed with none} in $acc's archive since $start.
+    # {with a body, sealed with none} in $acc's archive since $start; Got has
+    # {id kind from} of each stanza.
     proc archive {acc start} {
         variable Got {}
         variable Fin
@@ -136,7 +142,8 @@ namespace eval ::test::ticks_int {
                 if {![string match ticks* [xsearch $res -get @queryid]]} continue
                 foreach m [xsearch $res forwarded -ns urn:xmpp:forward:0 message] {
                     lappend ::test::ticks_int::Got [list [xsearch $res -get @id] \
-                        [expr {[llength [xsearch $m body]] ? "body" : [llength [xsearch $m encrypted payload]] ? "sealed" : "other"}]]
+                        [expr {[llength [xsearch $m body]] ? "body" : [llength [xsearch $m encrypted payload]] ? "sealed" : "other"}] \
+                        [xsearch $m -get @from]]
                 }
             }
         }}]
@@ -236,6 +243,71 @@ namespace eval ::test::ticks_int {
             lassign [run 1 300 read] bodies sealed ticked slow
             list $bodies [expr {$sealed >= 20 && $sealed <= 100}] $ticked [expr {$slow < 3000}]
         } -result {100 1 100 1}
+
+    # The device in use waits the shorter time, so the other counts on it; one
+    # that dies in its wait leaves no carbon, and the other's own wait ends.
+    # Dies: its socket is cut on the way, its client gone with nothing sent
+    # that waited. Last here: its session stays on the server for a while.
+    test ticks-int-the-first-to-answer-dies-while-it-waits \
+        {tickb's device in use is cut off and gone while its receipt waits: the message is ticked by the device not in use, once, by the end of that one's wait} \
+        -constraints withServer \
+        -setup {
+            variable Proxy [TcpProxy [namespace current]::tickproxy [server_address] $::test::server::PORT]
+            setup [list [list $::test::ticks_int::B two -connect-host 127.0.0.1 -port [$Proxy port]] \
+                [list $::test::ticks_int::A two]]
+        } -body {
+            variable A; variable B; variable Extra; variable Proxy; variable Got; variable Times
+            set used [lindex $Extra 0]
+            set idle [tacky client $B]
+            $used set_active 1
+            $idle set_active 0
+            settle 1100
+            set start [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            settle 1100
+            array unset Times
+            # What each row was told; ticka's other device tells of its own copy.
+            array set Times {told {} came 0}
+            set tags [list [tacky listen message <New> -acc $B -jid $A [list apply {{argsL} {
+                set ::test::ticks_int::Times(came) [clock milliseconds]
+            }}]] [tacky listen message <Status> -acc $A -jid $B [list apply {{argsL} {
+                if {[dict getdef $argsL -remote_status none] ni {delivered read}} return
+                lappend ::test::ticks_int::Times(told) [dict get $argsL -id] [clock milliseconds]
+            }}]]]
+            set waiting [lindex [$used message tickwait info vars Waiting] 0]
+            tacky message send -acc $A -chat $B -body "who answers"
+            set until [expr {[clock milliseconds] + 10000}]
+            while {![dict size [set $waiting]] && [clock milliseconds] < $until} { settle 5 }
+            set died [dict size [set $waiting]]
+            $Proxy refuse 1
+            $Proxy kill
+            $used bus unsubscribe $used.message.tickwait
+            $used destroy
+            set Extra [lrange $Extra 1 end]
+            set silent [expr {![llength $Times(told)]}]
+            settle 5000
+            foreach t $tags { tacky unlisten $t }
+            lassign [archive $A $start] bodies
+            # tickb's alone: ticka, who writes, marks what stood above as read.
+            set from [lmap g [lsort -unique $Got] {
+                lassign $g - kind who
+                if {$kind ne "sealed" || [jid bare $who] ne $B} continue
+                set who
+            }]
+            set ticks {}
+            foreach m [dict get [[tacky client $A] message messagestore get latest $B 20] messages] {
+                if {[::test::helpers::msgText $m] ne "who answers"} continue
+                foreach {id at} $Times(told) { if {$id eq [dict get $m id]} { lappend ticks $at } }
+            }
+            set took [expr {[llength $ticks] ? [lindex $ticks 0] - $Times(came) : -1}]
+            set end [lindex $::tacky_message_tickwait::WaitIdle 1]
+            puts "ticks: the device in use died waiting ($died): [llength $from] receipt(s) in the archive, [llength $ticks] tick(s), $took ms after it came"
+            # Half a second for the way back.
+            list $died $silent $bodies [expr {$from eq [list [$idle cget -jid]]}] [llength $ticks] \
+                [expr {$took >= 0 && $took <= $end + 500}]
+        } -cleanup {
+            cleanup
+            catch {$Proxy destroy}
+        } -result {1 1 1 1 1 1}
 }
 
 cleanupTests
