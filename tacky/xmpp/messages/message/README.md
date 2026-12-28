@@ -25,6 +25,7 @@ and elements are read into, and written from, is in `content/`.
 | `lobby.tcl` | what waits until a room has said what it is (mux-0 6.4): rows whose stamp may yet fall to the clear, uploads not begun |
 | `pmchats.tcl` | a room's private chat follows its occupant from nick to nick |
 | `sealedsignals.tcl` | receipts (XEP-0184) and markers (XEP-0333) that go sealed where they can: held for their keys, given up on |
+| `tickwait.tcl` | a sealed receipt or marker that waits a moment, and is not sent when another device of ours, or a later marker, has said it |
 | `roominvites.tcl` | invitations to a room as rows of the history (XEP-0045, XEP-0249): which chat one is filed in, two of one room made one, what each reads once we are in or out |
 | `callanswers.tcl` | invites to a call as rows of the history and what is answered to them (XEP-0482): who may answer which, and what the row reads then |
 | `callrows.tcl` | rows this device writes into a chat itself, nobody's message: a call that ended, the notice of an OMEMO 0.3 session |

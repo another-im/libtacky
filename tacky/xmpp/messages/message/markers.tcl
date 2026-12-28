@@ -199,6 +199,7 @@ tacky::type tacky_message_markers {
     # the copy of what another of our devices got, and that device answers
     # it; a second receipt would say this one had it too. Nor to a party
     # that cannot see our presence and is no gateway's user (IfMarkerParty).
+    # A sealed one waits a moment, and may not be needed (tickwait.tcl).
     method AutoReceipt {chatJid stanza} {
         if {![$self MarkersEnabled]} return
         if {![catch {$client IsCarbon} carbon] && $carbon ne ""} return
@@ -214,7 +215,8 @@ tacky::type tacky_message_markers {
             lappend nss urn:xmpp:chat-markers:0
         }
         if {[llength $nss]} {
-            $self IfMarkerParty $chatJid [list $self SendMarker $to received $nss $refId $chatJid]
+            set fix [expr {[llength [xsearch $stanza replace -ns urn:xmpp:message-correct:0]] > 0}]
+            $self IfMarkerParty $chatJid [list $message tickwait receipt $chatJid $to $nss $refId $fix]
         }
     }
 
@@ -436,6 +438,7 @@ tacky::type tacky_message_markers {
         if {[dict getdef $r room 0]} { return [$self ApplyRoomMarker $chatJid $r $hold] }
         set targetId [dict get $r target_id]
         if {[dict get $r own]} {
+            $message tickwait said $chatJid [dict get $r tier] $targetId
             if {[dict get $r tier] ne "read"} return
             set ts [$store ownMarkerTs $chatJid $targetId]
             if {$ts eq ""} return
@@ -460,9 +463,10 @@ tacky::type tacky_message_markers {
     }
 
     # The 1:1 `displayed` marker mark_displayed decided on, naming $markId,
-    # the row at $at the newest this process marked (Marked1).
+    # the row at $at the newest this process marked (Marked1). Sealed ones of a
+    # burst are one (tickwait.tcl).
     method SendDisplayed {chatJid markId at} {
-        $self SendMarker $chatJid displayed urn:xmpp:chat-markers:0 $markId $chatJid
+        $message tickwait displayed $chatJid $markId $at
         if {$at > [dict getdef $Marked1 $chatJid 0]} { dict set Marked1 $chatJid $at }
     }
 

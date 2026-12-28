@@ -143,6 +143,9 @@ tacky::type tacky_message {
     delegate method SendSignal to sealedsignals as send
     delegate method FlushHeldSignals to sealedsignals as flush
     delegate method FlushSignalsOf to sealedsignals as flushOf
+
+    # The sealed ones that wait, as they may not be needed (message/tickwait.tcl).
+    component tickwait -public tickwait
     # XEP-0297: a message sent on to another chat (message/files/forwarding.tcl).
     component forwarding -public forwarding
     tackymethod forward {args} { $forwarding forward {*}$args }
@@ -807,6 +810,7 @@ tacky::type tacky_message {
         install changes using tacky_message_changes $self.changes -client $client -message $self \
             -store $messagestore
         install sealedsignals using tacky_message_sealedsignals $self.sealedsignals -client $client -message $self
+        install tickwait using tacky_message_tickwait $self.tickwait -client $client -message $self -store $messagestore
         install hostupload using tacky_message_hostupload $self.hostupload -client $client -message $self
         install httpupload using tacky_message_httpupload $self.httpupload -client $client -message $self -store $messagestore
         install directs using tacky_message_directs $self.directs -client $client -message $self -store $messagestore
@@ -919,6 +923,7 @@ tacky::type tacky_message {
         catch {$compose destroy}
         catch {$sending destroy}
         catch {$lobby destroy}
+        catch {$tickwait destroy}
         catch {$sealedsignals destroy}
         catch {$httpupload destroy}
         catch {$hostupload destroy}
@@ -1017,6 +1022,7 @@ tacky::type tacky_message {
         # A server with no archive to walk opens no bracket: what was held
         # goes now.
         $syncs flushQuiet
+        $tickwait up
     }
 
     # The stream resumed: the wired set and the rooms stay, the archive is
@@ -1048,6 +1054,7 @@ tacky::type tacky_message {
         $lobby up
         $roomwalks resumed
         $syncs flushQuiet
+        $tickwait up
     }
 
     # Put out of a room, we missed whatever it broadcast while we were gone.
@@ -1243,6 +1250,7 @@ tacky::type tacky_message {
         # A marker or receipt is taken; a body beside it is a message all
         # the same, stored as the archive's copy of it is (ParseMarker).
         if {$isOwn} {
+            $tickwait heard $chatJid $stanza
             set marker [$self HandleOwnMarker $chatJid $stanza]
         } else {
             set marker [$self HandleMarker $chatJid $stanza]
@@ -9326,6 +9334,7 @@ source [file join [file dirname [info script]] message compose.tcl]
 source [file join [file dirname [info script]] message sending.tcl]
 source [file join [file dirname [info script]] message lobby.tcl]
 source [file join [file dirname [info script]] message sealedsignals.tcl]
+source [file join [file dirname [info script]] message tickwait.tcl]
 source [file join [file dirname [info script]] message files forwarding.tcl]
 source [file join [file dirname [info script]] message files stickercopy.tcl]
 source [file join [file dirname [info script]] message files followups.tcl]

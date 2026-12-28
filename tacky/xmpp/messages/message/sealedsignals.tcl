@@ -24,6 +24,7 @@ if 0 {
       up                       a new stream: the servers are asked anew
       form CHAT CONTENT        how it would go: {sealed ENC}, clear,
                                {wait disco|keys} or drop
+      sealable CHAT            whether they go sealed there, as far as known
 
     Asked of the module, all of it for `form`: sealing openpgpChosen,
     sealing mode (what the chat is), sealing as, sealing sealerOf (who seals).
@@ -103,6 +104,18 @@ tacky::type tacky_message_sealedsignals {
         }
         if {$enc eq ""} { return clear }
         return [list sealed $enc]
+    }
+
+    # Whether $chatJid is a chat on OMEMO 2 whose signals go sealed, both servers
+    # having said that they take them and no device being on 0.3: form's
+    # rules, nothing encrypted. 0 while any of it is not known.
+    method sealable {chatJid} {
+        if {[IsMucChatJid $chatJid] || [$message sealing openpgpChosen $chatJid]
+                || [$message sealing mode $chatJid chat] ne "omemo"} { return 0 }
+        if {[$self ServerTakes [jid domain [$client cget -jid]]] ne "1"
+                || [$self ServerTakes [jid domain $chatJid]] ne "1"} { return 0 }
+        if {[catch {$client omemo EnvelopeAlone $chatJid} alone]} { return 0 }
+        return $alone
     }
 
     # A signal goes as form says, or is held until it can say: tried

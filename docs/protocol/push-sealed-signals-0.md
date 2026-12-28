@@ -8,7 +8,7 @@
 | **Namespace** | `https://ns.another.im/push/sealed-signals/0` (a disco#info feature of a server) |
 | **Status** | Legacy since v1.4.0: accepted beside `https://ns.another.im/hints/0#sealed-signals`; superseded by [hints-0.md](hints-0.md), removed in the release after 1.4.0 |
 | **Since** | v1.2.4 |
-| **Code** | `tacky/xmpp/messages/message/sealedsignals.tcl` (`form`, `send`, `GiveUp`, `flush`, `ServerTakes`, `OnServerInfo`), `tacky/xmpp/messages/message/markers.tcl` |
+| **Code** | `tacky/xmpp/messages/message/sealedsignals.tcl` (`form`, `send`, `GiveUp`, `flush`, `ServerTakes`, `OnServerInfo`, `sealable`), `tacky/xmpp/messages/message/tickwait.tcl`, `tacky/xmpp/messages/message/markers.tcl` |
 | **Disco feature** | named by a server, never by a client |
 | **Depends on** | XEP-0384 (OMEMO 2), XEP-0420, XEP-0357; XEP-0184, XEP-0333, XEP-0444 for the signals |
 
@@ -55,6 +55,17 @@ chat known to be on OMEMO 2 is held (at most 256, for `SignalHoldMs`,
 answered, and is dropped when the keys never came (both servers take
 sealed signals, so the clear form would tell the server what the envelope
 hides). Any other chat goes on in the clear meanwhile.
+
+A sealed receipt that need not be sent is not (since 1.5-rc7,
+`message/tickwait.tcl`): each envelope is a stanza every archive keeps.
+It waits 0.2 to 0.7 s on a device in use, 0.7 to 1.8 s on one that is not,
+and is dropped when the sent carbon of another device of the account says
+the same, or when a `<displayed/>` of this device or another covers it. The
+second only where every online device of the contact names
+`https://ns.another.im/hints/0`: other clients may show no delivery on a
+marker alone. A device with no other of its account online and nobody
+looking sends at once. Of the `<displayed/>` markers one chat makes within
+half a second of one sent, the newest goes, at its end.
 
 The receiver needs nothing new: a sealed receipt, marker or reaction is
 read as any OMEMO 2 content.

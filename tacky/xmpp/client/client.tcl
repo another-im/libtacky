@@ -584,6 +584,8 @@ tacky::type tacky_client {
         if {$Handed || $conn eq "" || !$options(-enabled)} { return "" }
         if {[$conn state] eq "disconnected"} { return "" }
         $self CallsLeftUndecided
+        # The receipts still waiting, which the call tier sends none of.
+        if {$message ne ""} { catch {$message tickwait flush} }
         if {[$self has muc]} {
             foreach {room as} [$muc Occupancies] {
                 catch {$conn write [j presence -to $room/$as -type unavailable]}
@@ -1265,6 +1267,8 @@ tacky::type tacky_client {
     # The phone's lifecycle, forwarded to the connection (see connection.tcl's
     # header).
     method suspend {args} {
+        # No timer runs while the phone sleeps.
+        if {$message ne ""} { catch {$message tickwait flush} }
         return [$conn suspend]
     }
     method resume {args} {

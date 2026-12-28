@@ -4477,6 +4477,220 @@ test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still wait
         list $keys [lsort [::test::omemoclient::signalsToRomeo]]
     } -result {{} {{displayed origin-id store} {received received origin-id}}}
 
+# ---- a sealed signal that need not be sent (message/tickwait.tcl) -------------
+
+# $full online with a client that says $feature of itself.
+proc ::test::omemoclient::online {full feature} {
+    set q [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name [jid resource $full]
+        j feature -var $feature
+    }]
+    c conn feed [j presence -from $full -to $::test::omemoclient::JFULL {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test \
+            -ver [c caps HashDiscoQuery $q]
+    }]
+    foreach w [c conn get_written] {
+        if {[xsearch $w -get @to] eq $full && [llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} {
+            c conn feed [j iq -type result -from $full -to $::test::omemoclient::JFULL \
+                -id [xsearch $w -get @id] { j #as-is $q }]
+        }
+    }
+    update
+}
+# Juliet and romeo contacts on OMEMO 2, both servers taking sealed signals,
+# romeo online with libtacky ($peer ours) or another client; time stands still
+# from here. With $phone our phone is online too: its handle in J2.
+proc ::test::omemoclient::ticksUp {{phone 1} {peer ours}} {
+    variable JFULL; variable JBARE; variable ROMEO; variable J2
+    signalsUp 1 1
+    romeoLearnsJuliet v2
+    c conn feed [j iq -type set -id push1 -to $JFULL {
+        j query -ns jabber:iq:roster { j item -jid $ROMEO -subscription both }
+    }]
+    online $ROMEO/garden [expr {$peer eq "ours" ? "https://ns.another.im/hints/0" : "urn:xmpp:receipts"}]
+    set J2 ""
+    if {$phone} {
+        set J2 [ownPhone]
+        online $JBARE/phone https://ns.another.im/hints/0
+    }
+    settleClient
+    set ::test::omemoclient::Opened {}
+    tacky::clock freeze
+    c conn clear
+}
+proc ::test::omemoclient::ticksDown {} {
+    variable J2
+    if {$J2 ne ""} { $J2 destroy }
+    set J2 ""
+    tacky::clock thaw -drop
+}
+# Romeo writes $text and asks for a receipt and a marker: the message's id.
+proc ::test::omemoclient::romeoAsks {text} {
+    set s [romeoSends $text v2 {} [list [j request -ns urn:xmpp:receipts] [j markable -ns urn:xmpp:chat-markers:0]]]
+    c conn feed $s
+    settleClient
+    xsearch $s -get @id
+}
+# What this device told romeo since the last clear: {received ID} or
+# {displayed ID}, each as sent. An envelope opens once: what it held is kept.
+proc ::test::omemoclient::told {} {
+    variable ROMEO; variable JBARE; variable Opened
+    set out {}
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] ne "message" || [jid bare [xsearch $s -get @to]] ne $ROMEO} continue
+        set enc [lindex [xsearch $s encrypted -ns urn:xmpp:omemo:2] 0]
+        if {$enc eq ""} { lappend out clear; continue }
+        # A key with no envelope (omemo's own).
+        if {![llength [xsearch $enc payload]]} continue
+        set id [xsearch $s -get @id]
+        if {![dict exists $Opened $id]} {
+            set el [lindex [dict get [v2Content $s] children] 0]
+            dict set Opened $id [list [dict get $el tag] [xsearch $el -get @id]]
+        }
+        lappend out [dict get $Opened $id]
+    }
+    return $out
+}
+proc ::test::omemoclient::reads {text} {
+    foreach r [romeoRows] {
+        if {[dict get $r body] eq $text} { c message mark_displayed -chat $::test::omemoclient::ROMEO -id [dict get $r id] }
+    }
+}
+proc ::test::omemoclient::received {id} {
+    list [j received -ns urn:xmpp:receipts -id $id] [j received -ns urn:xmpp:chat-markers:0 -id $id]
+}
+
+test omemo-client-a-receipt-our-phone-has-sent-is-not-sent \
+    {romeo's message reaches two devices of ours; the phone's sealed receipt comes as a sent carbon and this device sends none. One the phone says nothing of is answered here, within two seconds} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::ticksUp
+        try {
+            set a [::test::omemoclient::romeoAsks one]
+            ::test::omemoclient::phoneSends $::test::omemoclient::J2 p1 [::test::omemoclient::received $a]
+            tacky::clock advance 2000
+            set out [list [::test::omemoclient::told]]
+            set b [::test::omemoclient::romeoAsks two]
+            tacky::clock advance 2000
+            lappend out [expr {[::test::omemoclient::told] eq [list [list received $b]]}]
+        } finally { ::test::omemoclient::ticksDown }
+    } -result {{} 1}
+
+test omemo-client-a-marker-stands-for-the-receipts-it-covers \
+    {three messages come and the newest is read at once: one displayed marker goes to a contact on libtacky, no receipt. A contact on another client gets the receipts too: it may show no tick on the marker alone} \
+    {*}$::test::omemoclient::common -body {
+        set out {}
+        foreach peer {ours other} {
+            if {$peer eq "ours"} {
+                ::test::omemoclient::ticksUp 0
+            } else {
+                ::test::omemoclient::online $::test::omemoclient::ROMEO/garden urn:xmpp:receipts
+                c conn clear
+            }
+            foreach n {1 2 3} { set id [::test::omemoclient::romeoAsks $peer$n] }
+            ::test::omemoclient::reads ${peer}3
+            tacky::clock advance 2000
+            lappend out [lsort [lmap t [::test::omemoclient::told] { lindex $t 0 }]]
+        }
+        return $out
+    } -cleanup "::test::omemoclient::ticksDown\n[dict get $::test::omemoclient::common -cleanup]" \
+    -result {displayed {displayed received received received}}
+
+test omemo-client-a-receipt-stands-when-the-marker-is-of-an-older-message \
+    {a marker for the first of two messages takes the place of the first one's receipt alone} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::ticksUp 0
+        try {
+            set a [::test::omemoclient::romeoAsks one]
+            set b [::test::omemoclient::romeoAsks two]
+            ::test::omemoclient::reads one
+            tacky::clock advance 2000
+            expr {[::test::omemoclient::told] eq [list [list displayed $a] [list received $b]]}
+        } finally { ::test::omemoclient::ticksDown }
+    } -result 1
+
+test omemo-client-a-burst-of-markers-is-the-first-and-the-newest \
+    {six messages shown one by one within half a second: the first is marked at once, then the newest as that is over, none of the others; a message shown later is marked at once} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::ticksUp 0
+        try {
+            set ids {}
+            foreach n {1 2 3 4 5 6} {
+                lappend ids [::test::omemoclient::romeoAsks m$n]
+                ::test::omemoclient::reads m$n
+                if {$n == 1} { set first [::test::omemoclient::told] }
+                tacky::clock advance 80
+            }
+            tacky::clock advance 500
+            set told [::test::omemoclient::told]
+            tacky::clock advance 3000
+            c conn clear
+            set z [::test::omemoclient::romeoAsks later]
+            ::test::omemoclient::reads later
+            list [expr {$first eq [list [list displayed [lindex $ids 0]]]}] \
+                [expr {$told eq [list [list displayed [lindex $ids 0]] [list displayed [lindex $ids 5]]]}] \
+                [expr {[::test::omemoclient::told] eq [list [list displayed $z]]}]
+        } finally { ::test::omemoclient::ticksDown }
+    } -result {1 1 1}
+
+test omemo-client-our-phone-s-marker-stands-for-our-receipts \
+    {the phone, on which the chat is open, marks the newest of two messages read: this device sends no receipt for either} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::ticksUp
+        try {
+            ::test::omemoclient::romeoAsks one
+            set b [::test::omemoclient::romeoAsks two]
+            ::test::omemoclient::phoneSends $::test::omemoclient::J2 p1 \
+                [list [j displayed -ns urn:xmpp:chat-markers:0 -id $b]]
+            tacky::clock advance 2000
+            ::test::omemoclient::told
+        } finally { ::test::omemoclient::ticksDown }
+    } -result {}
+
+foreach {name how} {
+    suspended {c suspend}
+    closed    {c PublishStanza <Closing> -reason test}
+} {
+    test omemo-client-a-waiting-receipt-goes-as-the-link-is-$name \
+        "a receipt that waits for our other device is sent before the link is $name, not lost" \
+        {*}$::test::omemoclient::common -body [string map [list @HOW@ $how] {
+            ::test::omemoclient::ticksUp
+            try {
+                set a [::test::omemoclient::romeoAsks one]
+                set before [::test::omemoclient::told]
+                catch {@HOW@}
+                list $before [expr {[::test::omemoclient::told] eq [list [list received $a]]}]
+            } finally { ::test::omemoclient::ticksDown }
+        }] -result {{} 1}
+}
+
+test omemo-client-a-receipt-waits-over-a-drop \
+    {the link drops while two receipts wait: nothing goes until it is back; the one the phone sent meanwhile is not sent then, the other is} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::ticksUp
+        try {
+            set a [::test::omemoclient::romeoAsks one]
+            set b [::test::omemoclient::romeoAsks two]
+            c bus publish <Interrupted>
+            tacky::clock advance 5000
+            set down [::test::omemoclient::told]
+            c bus publish <Resumed>
+            ::test::omemoclient::phoneSends $::test::omemoclient::J2 p1 [::test::omemoclient::received $a]
+            tacky::clock advance 2000
+            list $down [expr {[::test::omemoclient::told] eq [list [list received $b]]}]
+        } finally { ::test::omemoclient::ticksDown }
+    } -result {{} 1}
+
+test omemo-client-a-lone-sleeping-device-answers-at-once \
+    {no other device of ours online and the app not in use: the receipt goes at once, as the phone may be stopped before a timer runs} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::ticksUp 0
+        try {
+            c set_active 0
+            set a [::test::omemoclient::romeoAsks one]
+            expr {[::test::omemoclient::told] eq [list [list received $a]]}
+        } finally { ::test::omemoclient::ticksDown }
+    } -result 1
+
 # ---- albums sealed in OMEMO 2 envelopes (since 1.3.0-rc1) --------------------
 #
 # Into a chat whose every device reads OMEMO 2, an album keeps its form: the

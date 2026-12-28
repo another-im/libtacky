@@ -258,6 +258,8 @@ USERS=(
   "statef:statefpass"
   "carba:carbapass"
   "carbb:carbbpass"
+  "ticka:tickapass"
+  "tickb:tickbpass"
   # test_selfchat.tcl (issue #71): an account that writes notes to itself
   # and chats with the second, on no other suite's roster or archive.
   "selfa:selfapass"
