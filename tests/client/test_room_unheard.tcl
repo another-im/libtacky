@@ -1824,6 +1824,75 @@ test room-unheard-album-sources-of-a-room-private-now {an album announced in an 
     list [::t::clearBodies] [dict get [lindex [::t::rows] 0] server_status]
 } -result {{} failed}
 
+# An album with a caption sent into an open room just after its configuration
+# changed (a 104, as Prosody tells one after the answer to the submit), which
+# then says SAYS ("" for nothing until the wait is over). The second file is up
+# first. {uploads before the room said} {rows} {-encrypt per upload} {the rows:
+# files, caption, encryption} {what the room got} {whether in the rows' order}.
+proc ::t::albumAfter104 {says} {
+    variable ROOM
+    inOpen
+    c conn clear
+    if {$says eq ""} { tacky::clock freeze }
+    says104
+    set dir [file join [::tcltest::temporaryDirectory] album_104_[pid]]
+    file mkdir $dir
+    foreach n {1 2} { set f [open $dir/XYZZY-album-$n.png w]; puts -nonewline $f data$n; close $f }
+    set n [llength [rows]]
+    set ::t::uploads {}
+    try {
+        c message send_album -chat $ROOM?join -caption "XYZZY-caption" -files [list \
+            [dict create path $dir/XYZZY-album-1.png] [dict create path $dir/XYZZY-album-2.png]]
+        settle
+        set out [list [llength $::t::uploads] [expr {[llength [rows]] - $n}]]
+        if {$says eq ""} {
+            tacky::clock advance $::xmpp::client::omemo::CHANNEL_WAIT_MS
+            settle
+            set r [lindex [rows] end]
+            return [list {*}$out [llength $::t::uploads] [dict get $r server_status] [dict get $r fail_reason]]
+        }
+        plainSays [set ::t::$says]
+        settle
+        # The files one after another (an album), or both at once.
+        set done 0
+        while {[llength $::t::uploads] > $done} {
+            set todo [lrange $::t::uploads $done end]
+            set done [llength $::t::uploads]
+            foreach u [lreverse $todo] {
+                set url https://up.example/[file tail [dict get $u -path]]
+                if {[string is true -strict [dict get $u -encrypt]]} {
+                    set url "aesgcm[string range $url 5 end]#[string repeat 0a 12][string repeat 1b 32]"
+                }
+                {*}[dict get $u -command] $url
+            }
+            settle
+        }
+    } finally {
+        file delete -force $dir
+        if {$says eq ""} { tacky::clock thaw -drop }
+    }
+    lappend out [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }]
+    lappend out [lmap r [dict get [c message messagestore get latest $ROOM?join] messages] {
+        if {[dict getdef $r content type ""] ne "media"} continue
+        list [lmap a [dict get $r content attachments] { file tail [lindex [split [dict get $a url] #] 0] }] \
+            [dict get $r content caption] [dict get $r encryption]
+    }]
+    lappend out [lmap m [toRoom] {
+        expr {[llength [xsearch $m encrypted]] ? "sealed" : [llength [xsearch $m file-sharing -ns urn:xmpp:sfs:0]]}
+    }]
+    # The messages are the rows' own, in the rows' order.
+    lappend out [expr {[lmap m [toRoom] { xsearch $m -get @id }]
+        eq [lmap r [lrange [rows] $n end] { dict get $r own_id }]}]
+}
+test room-unheard-album-right-after-a-change-open {an album sent right after an open room's configuration changed waits for its word: nothing goes up; still open, it is one row and one announcement of both files} \
+    {*}$::t::common -body { ::t::albumAfter104 PUBLIC } \
+    -result {0 1 {0 0} {{{XYZZY-album-1.png XYZZY-album-2.png} XYZZY-caption {}}} 2 1}
+test room-unheard-album-right-after-a-change-private {the same, the room private now: everything goes encrypted, the first file's message first though the second was up before it} \
+    {*}$::t::common -body { ::t::albumAfter104 PRIVATE } \
+    -result {0 1 {1 1} {{XYZZY-album-1.png {} omemo} {XYZZY-album-2.png XYZZY-caption omemo}} {sealed sealed} 1}
+test room-unheard-album-right-after-a-change-silent {the same, the room says nothing: after the bound of that wait the row fails, room_unknown, and nothing went up} \
+    {*}$::t::common -body { ::t::albumAfter104 "" } -result {0 1 0 failed room_unknown}
+
 test room-unheard-album-crosses-the-change {an album whose first file is up in the clear when its open room changes: the second does not begin before the room has said, nor after it said private; the row fails, no link told} \
     {*}$::t::common -body {
         ::t::inOpen

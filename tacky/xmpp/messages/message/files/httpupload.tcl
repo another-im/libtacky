@@ -101,7 +101,7 @@ tacky::type tacky_message_httpupload {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" \
             -thumb "" -thumb-width 0 -thumb-height 0 -thumb-png "" -kind "" -duration 0 \
             -width 0 -height 0 -desc "" -caption "" -reply_ts "" -hash "" \
-            -thread "" -thread_parent "" -silent 0 -mentions {} -caption_after {} \
+            -thread "" -thread_parent "" -silent 0 -mentions {} -caption_after {} -after "" \
             -animation 0 -require_encryption 0}
         array set opts $args
         CheckThreadParent opts
@@ -155,6 +155,8 @@ tacky::type tacky_message_httpupload {
         # and is not held to it. A send that fails below leaves a mark of no
         # row, dropped at the next start (SealedRows).
         if {$sealedOnly} { $self sealedMark $oid $chatJid }
+        # Internal (send_album): the file whose message this one's follows.
+        $message albums after $oid $opts(-after)
         set att [ShareAttachment -path $opts(-path) -name $opts(-name) \
             -size $opts(-size) -mime $opts(-mime) -url $opts(-url) \
             -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) \
@@ -486,6 +488,9 @@ tacky::type tacky_message_httpupload {
         set ownRow [$store rowByOwnId $chatJid $oid]
         # The row is gone (`delete`): nothing of it is sent.
         if {$ownRow eq ""} return
+        # One of several files, whose message goes after another's.
+        if {[$message albums turn $chatJid $oid $ts \
+                [mymethod Arrived $chatJid $oid $ts $att $encMode $url $text]]} return
         if {[$self sealedStops $oid $chatJid $ts]} return
         $message writers refuse $chatJid "a file"
         # One that went up encrypted goes on so (a host's, whose row may

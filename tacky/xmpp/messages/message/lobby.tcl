@@ -433,6 +433,11 @@ tacky::type tacky_message_lobby {
     method uploadGo {chatJid oid ts since how args} {
         set row [$store rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "uploading"} return
+        # An album made while the room had not said: all of it is chosen now.
+        if {$how eq "album" && [dict getdef [dict get $row attach] form ""] eq "ask"} {
+            $message AlbumNext $chatJid $oid $ts
+            return
+        }
         set enc [dict get $row encryption]
         if {$enc eq "omemo" && $since ne "" && $ts >= $since && [$self stamped $row]
                 && ![$message sealing mustEncrypt $chatJid]
@@ -475,7 +480,8 @@ tacky::type tacky_message_lobby {
             {*}$fail cancelled
             return 1
         }
-        return 0
+        # Or one that waits behind another file.
+        return [$message albums cancelTurn $id]
     }
 
     # An upload for an open room we are out of for now (muc AwayOpen), which

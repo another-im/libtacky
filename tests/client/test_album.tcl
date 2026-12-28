@@ -350,7 +350,7 @@ foreach {alb_np alb_enc} {0 0 "" 0} {
 }
 
 test album-file-by-file-caption-follows-every-file \
-    {sent file by file, the caption goes after every file's message, not only the last's: a first file whose upload ends last still goes before it (interop #29 wave 3, hint-2), and one that fails lets it go} \
+    {sent file by file into a room, the files' messages keep the album's order and the caption goes after them all: a second file that is up first waits for the first (interop #29 wave 3, hint-2), and one that fails lets the rest go} \
     {*}$common -body {
         # A room with an archive and no stable ids: its album goes file by
         # file (album-in-a-room-that-says-stable-id-goes-in-the-desktops-form).
@@ -391,7 +391,7 @@ test album-file-by-file-caption-follows-every-file \
             file delete -force $dir
         }
         set out
-    } -result {https://up.example/two.jpg {two.jpg one.jpg {the trip}} https://up.example/two.jpg {two.jpg {the trip}}}
+    } -result {{} {one.jpg two.jpg {the trip}} {} {two.jpg {the trip}}}
 
 test album-failed-file-retries-from-where-it-stopped \
     {a failed upload fails the row; retry_upload goes on with the file still without a url} \

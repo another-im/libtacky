@@ -14,7 +14,14 @@ if 0 {
       rows of their own (FileByFile), a message a file, the caption on the last:
               a room with such a device or one that cannot reference its
               messages, a file with no hash, a link that carries a key into
-              a chat in the clear, a chat of another network's
+              a chat in the clear, a chat of another network's. In a room the
+              files keep their order: one that is up first waits for the
+              ones before it (turn)
+      ask     a room that has not said whether it is encrypted, new here or
+              its settings just changed (since 1.5-rc7): one row, nothing up;
+              which of `album` and rows of their own it is, is chosen when
+              the room has said (Choose). One that does not say fails the row
+              after omemo's bound (lobby defer)
 
     The files go up one after another under the row's id, encrypted as the
     row is. Before each, and before the announcement, the chat is asked
@@ -31,6 +38,9 @@ if 0 {
       announcement ATTS ?ENC?    {body nodes more} of the announcement
       wire ATTS CAPTION          {body nodes} of a row of the older form, one
                                  message for all of it
+      after OID PREV             OID's message goes after PREV's (send_file)
+      turn CHAT OID TS CMD       1 while PREV's file is on its way: CMD then
+      cancelTurn TS              a file that waits so is stopped
 
     Asked of the module, what decides: sealing mode, sealing mustEncrypt,
     sealing encryptsNow, sealing notOpenpgp, sealing stamp (what the chat is), writers refuse,
@@ -53,11 +63,23 @@ tacky::type tacky_message_albums {
     # (announcement), %d its files.
     typevariable FallbackAlbumPlain "An album of %d files"
 
+    # Of files that go one by one: own id -> the own id of the one before.
+    variable Before {}
+    # chat -> {own id {stamp command}}: those that are up and wait for it.
+    variable Turns {}
+    variable TurnLook ""
+
     constructor {args} {
         $self configurelist $args
         set client $options(-client)
         set message $options(-message)
         set store $options(-store)
+        foreach ev {<Status> <Deleted>} { $client bus subscribe $self message:$ev [mymethod OnRow] }
+    }
+
+    destructor {
+        catch {$client bus unsubscribe $self}
+        if {$TurnLook ne ""} { tacky::clock after cancel $TurnLook }
     }
 
     # send_album -chat CHAT -files LIST ?-caption TEXT? ?-reply_to_id ID?
@@ -132,7 +154,6 @@ tacky::type tacky_message_albums {
         # Every file's SHA-256, now: a path is read here (its copy may be gone
         # once it is up), a url's is the host's.
         set hashes {}
-        set hashless 0
         foreach f $files {
             set h ""
             if {[dict getdef $f url ""] eq ""} {
@@ -140,53 +161,24 @@ tacky::type tacky_message_albums {
             } elseif {[ValidSha256 [dict getdef $f hash ""]]} {
                 set h [dict get $f hash]
             }
-            if {$h eq ""} { set hashless 1 }
             lappend hashes $h
         }
         set room [IsRoomChatJid $chatJid]
-        set referable [expr {!$room || (([$client muc MayHave $toJid urn:xmpp:sid:0]
-                || [$client muc MayHave $toJid http://jabber.org/protocol/muc#stable_id])
-            && [$client muc MayHave $toJid urn:xmpp:mam:2])}]
-        # Which form. An announcement tells the files' hashes and thumbnails:
-        # it goes in the clear only for files that are in the clear too, so
-        # not for a link that carries a key, and sealed only where every
-        # device reads an envelope that can hold it.
-        set sealed [expr {$encMode ne ""}]
-        set envelope [expr {$encMode eq "openpgp" || ($encMode eq "omemo" && [$client has omemo]
-            && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone)}]
-        if {$envelope} { set sealed 0 }
-        if {!$sealed && !$envelope} {
-            foreach f $files {
-                if {[is_media_key_url [dict getdef $f url ""]]} { set sealed 1 }
-            }
-        }
+        set apart [$message httpupload elsewhere $chatJid]
+        # A room that has yet to say whether it is encrypted, and is under
+        # OMEMO for that alone: the form is its word's to decide (Choose).
+        set asks [expr {$room && !$apart && $encMode eq "omemo" && [$message lobby pending $chatJid]
+            && ![catch {$client omemo RoomRule [RoomOfChat $chatJid]} rule] && !$rule}]
         # One row all the same for a one-to-one chat with a device on 0.3
         # (`files`). Not in a room: the caption there names the last file's
         # stanza-id, which only its own reflection brings.
-        set apart [$message httpupload elsewhere $chatJid]
-        set byFile [expr {$sealed && $encMode eq "omemo" && !$room && !$apart}]
-        if {!$byFile && ($sealed || $hashless || !$referable || $apart)} {
+        set byFile [expr {$encMode eq "omemo" && !$room && !$apart && ![$self Envelope $chatJid $encMode]}]
+        if {!$byFile && !$asks && ($apart || ![$self OneAlbum $chatJid $encMode $files $hashes])} {
             return [$self FileByFile $files $hashes $caption $mentions $opts(-reply_ts) \
                 [list -chat $chatJid -thread $opts(-thread) -thread_parent $opts(-thread_parent) \
                     -silent $silent -require_encryption $sealedOnly]]
         }
-        set atts {}
-        foreach f $files h $hashes {
-            set sargs {}
-            foreach k {path url name size mime thumb thumb-width thumb-height \
-                    thumb-png kind duration width height} {
-                if {[dict exists $f $k]} { lappend sargs -$k [dict get $f $k] }
-            }
-            set att [ShareAttachment {*}$sargs]
-            if {[AlbumAnimation $f]} {
-                dict set att kind animation
-                dict set att mime [AnimationMime [dict getdef $f path ""] [dict getdef $f url ""] \
-                    [dict getdef $f name ""] [dict getdef $f mime ""] [dict getdef $f kind ""]]
-            }
-            dict set att url [dict getdef $f url ""]
-            if {$h ne ""} { dict set att sha256 $h }
-            lappend atts $att
-        }
+        set atts [lmap f $files h $hashes { FileAttachment $f $h }]
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         if {$sealedOnly} { $message httpupload sealedMark $oid $chatJid }
@@ -198,14 +190,15 @@ tacky::type tacky_message_albums {
             lassign [$message replies target $chatJid $replyTs] replyId replyTo
             set replyTs ""
         }
-        set attach [dict create state wait form [expr {$byFile ? "files" : "album"}] \
+        set attach [dict create state wait form [expr {$asks ? "ask" : $byFile ? "files" : "album"}] \
             caption $caption reply_ts $replyTs silent $silent mentions $mentions]
+        if {$asks} { dict set attach files $files; dict set attach hashes $hashes }
         set msg [dict create \
             timestamp $sentAt chat_jid $chatJid \
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             reply_id $replyId reply_to $replyTo \
-            encryption [if {$envelope || $byFile} {set encMode}] attachments $atts attach $attach \
+            encryption $encMode attachments $atts attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
         set ts [$message httpupload newRow $msg $encMode]
@@ -213,25 +206,160 @@ tacky::type tacky_message_albums {
         return $ts
     }
 
+    # Whether everything for the chat goes in an envelope that can hold an
+    # album's announcement.
+    method Envelope {chatJid encMode} {
+        expr {$encMode eq "openpgp" || ($encMode eq "omemo" && [$client has omemo]
+            && ![catch {$client omemo EnvelopeAlone $chatJid} alone] && $alone)}
+    }
+
+    # Whether the files go as one announced album. The announcement tells
+    # their hashes and thumbnails: it goes in the clear only for files that
+    # are in the clear too, so not for a link that carries a key, and sealed
+    # only where every device reads an envelope that can hold it. A room has
+    # to give what the sources and the caption name.
+    method OneAlbum {chatJid encMode files hashes} {
+        if {"" in $hashes} { return 0 }
+        if {[IsRoomChatJid $chatJid]} {
+            set room [RoomOfChat $chatJid]
+            if {!([$client muc MayHave $room urn:xmpp:sid:0]
+                    || [$client muc MayHave $room http://jabber.org/protocol/muc#stable_id])
+                    || ![$client muc MayHave $room urn:xmpp:mam:2]} { return 0 }
+        }
+        if {$encMode ne ""} { return [$self Envelope $chatJid $encMode] }
+        foreach f $files { if {[is_media_key_url [dict getdef $f url ""]]} { return 0 } }
+        return 1
+    }
+
+    # One of send_album's files as the row's attachment.
+    proc FileAttachment {f h} {
+        set sargs {}
+        foreach k {path url name size mime thumb thumb-width thumb-height \
+                thumb-png kind duration width height} {
+            if {[dict exists $f $k]} { lappend sargs -$k [dict get $f $k] }
+        }
+        set att [ShareAttachment {*}$sargs]
+        if {[AlbumAnimation $f]} {
+            dict set att kind animation
+            dict set att mime [AnimationMime [dict getdef $f path ""] [dict getdef $f url ""] \
+                [dict getdef $f name ""] [dict getdef $f mime ""] [dict getdef $f kind ""]]
+        }
+        dict set att url [dict getdef $f url ""]
+        if {$h ne ""} { dict set att sha256 $h }
+        return $att
+    }
+
+    # The room of an album that waited for its word (`ask`) has said what it
+    # is: the row goes in the clear or stays sealed by that, as an album: 1.
+    # Or 0: it is the first file's from here on, the others get rows of
+    # their own.
+    method Choose {chatJid oid ts row} {
+        set enc [dict get $row encryption]
+        if {$enc eq "omemo" && ![$message sealing mustEncrypt $chatJid]
+                && ![catch {$client omemo IsEnabled $chatJid} on] && !$on} {
+            set enc ""
+            $message sealing stamp $chatJid $ts "" uploading -down openroom
+        } else {
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status uploading -fail_reason "" -encryption $enc
+        }
+        set attach [dict get $row attach]
+        set files [dict get $attach files]
+        set hashes [dict get $attach hashes]
+        if {[$self OneAlbum $chatJid $enc $files $hashes]} {
+            $store setAttach $chatJid $ts [dict replace [dict remove $attach files hashes] form album]
+            return 1
+        }
+        set f [lindex $files 0]
+        set att [FileAttachment $f [lindex $hashes 0]]
+        $store setP2pRow $chatJid $ts -attachments [ShareAttachments [dict remove $att url] ""]
+        $store setAttach $chatJid $ts ""
+        $message EmitMessagePatch $chatJid $ts
+        set url [dict get $att url]
+        if {$url ne ""} {
+            $message httpupload Arrived $chatJid $oid $ts $att $enc $url
+        } else {
+            $message httpupload begin $chatJid $oid $ts [dict get $f path] [dict remove $att url] $enc
+        }
+        lassign [RowThread $row] thread threadParent
+        $self FileByFile [lrange $files 1 end] [lrange $hashes 1 end] [dict get $attach caption] \
+            [dict get $attach mentions] [dict get $attach reply_ts] \
+            [list -chat $chatJid -thread $thread -thread_parent $threadParent \
+                -silent [dict get $attach silent]] [list $oid]
+        return 0
+    }
+
+    # The message of OID, a file of an album that goes one by one, goes after
+    # that of PREV, whose file may take longer to go up.
+    method after {oid prev} { if {$prev ne ""} { dict set Before $oid $prev } }
+
+    # OID's file is up: 1 when its message waits for the one before, CMD
+    # running once that is out or failed.
+    method turn {chatJid oid ts cmd} {
+        if {![dict exists $Before $oid]} { return 0 }
+        set prev [$store rowByOwnId $chatJid [dict get $Before $oid]]
+        if {$prev ne "" && [dict get $prev server_status] eq "uploading"} {
+            dict set Turns $chatJid $oid [list $ts $cmd]
+            return 1
+        }
+        dict unset Before $oid
+        return 0
+    }
+
+    # A row of ours went on, or is gone: what waits in its chat is looked at
+    # once that is done (the message is written in the turn of its <Status>).
+    method OnRow {args} {
+        if {![dict exists $Turns [dict getdef $args -jid ""]] || $TurnLook ne ""
+                || [dict getdef $args -server_status ""] eq "uploading"} return
+        set TurnLook [tacky::clock after idle [mymethod LookAtTurns]]
+    }
+
+    method LookAtTurns {} {
+        set TurnLook ""
+        set waits $Turns
+        set Turns {}
+        foreach items [dict values $waits] {
+            dict for {oid item} $items {
+                if {[catch {{*}[lindex $item 1]} err]} { jlog error "message: a file whose turn it was: $err" }
+            }
+        }
+    }
+
+    # `file cancel` of a file that waits for its turn, by its row's stamp.
+    method cancelTurn {id} {
+        dict for {chatJid items} $Turns {
+            dict for {oid item} $items {
+                if {[lindex $item 0] ne $id} continue
+                dict unset Turns $chatJid $oid
+                $message httpupload fail $chatJid $oid $id cancelled
+                return 1
+            }
+        }
+        return 0
+    }
+
     # The album as rows of their own, a message a file (send_file, each with
-    # COMMON): the caption attached to the last, a reply on the caption, or on
+    # COMMON), in a room each after the one before (after; OIDS: a file's
+    # that has its row already): the caption attached to the last, a reply on the caption, or on
     # the first file when there is none. The caption waits for every file's
     # message, not only the last's: each file goes up on its own, and an
     # earlier one that ends late would go after it. The last row's stamp.
-    method FileByFile {files hashes caption mentions replyTs common} {
+    method FileByFile {files hashes caption mentions replyTs common {oids {}}} {
         set chatJid [dict get $common -chat]
         set n [llength $files]
         set i 0
         set ts ""
-        set oids {}
+        set first [expr {![llength $oids]}]
+        set ordered [expr {[IsRoomChatJid $chatJid] && ![$message httpupload elsewhere $chatJid]}]
         foreach f $files h $hashes {
             incr i
             set fargs $common
             dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
             if {$h ne ""} { lappend fargs -hash $h }
+            if {$ordered && [llength $oids]} { lappend fargs -after [lindex $oids end] }
             if {$i == $n && $caption ne ""} {
                 lappend fargs -caption $caption -reply_ts $replyTs -mentions $mentions -caption_after $oids
-            } elseif {$i == 1 && $caption eq ""} {
+            } elseif {$first && $i == 1 && $caption eq ""} {
                 lappend fargs -reply_ts $replyTs
             }
             set ts [$message send_file {*}$fargs]
@@ -264,6 +392,10 @@ tacky::type tacky_message_albums {
         # As httpupload start: nothing goes up for a room that has not said its
         # mode yet, nor in the clear for one that takes nothing so.
         if {[$message httpupload rowWaits $chatJid $oid $ts [dict getdef $row encryption ""] album]} return
+        if {[dict getdef [dict get $row attach] form ""] eq "ask"} {
+            if {![$self Choose $chatJid $oid $ts $row]} return
+            set row [$store rowByOwnId $chatJid $oid]
+        }
         if {[dict getdef $row encryption ""] ne "omemo" && [$message sealing mustEncrypt $chatJid]} {
             $message httpupload fail $chatJid $oid $ts "the channel is encrypted; send the files again"
             return
