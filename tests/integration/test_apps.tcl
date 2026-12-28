@@ -134,6 +134,39 @@ namespace eval ::test::apps_int {
                 [updates [tacky client $JULIET] $ROMEO $app]
         } -result {1 {} {}}
 
+    test webxdc-int-a-notify-missed-is-told-once-on-return \
+        {juliet is away while an update says something to her and an info goes with it: back, she is told once, by <Notify> with the app; away and back again, nothing more} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable Notes {}
+            set app 7b0f4c1a-3f0e-4a57-8d5a-2f6a1c9be0d4
+            set text "your move [clock microseconds]"
+            tacky listen -tag apps_int_note notify <Notify> {apply {{ev} {
+                if {[dict getdef $ev -app_id ""] ne ""} {
+                    lappend ::test::apps_int::Notes [list [dict get $ev -acc] [dict get $ev -jid] [dict get $ev -app_id] [dict get $ev -body] [dict get $ev -mention]]
+                }
+            }}}
+            set again {
+                tacky account enable -acc $JULIET
+                wait_events [list [list message <CatchupDone> -acc $JULIET -jid ""]] $::test::apps_int::TIMEOUT
+                settle 1500
+            }
+            try {
+                tacky account disable -acc $JULIET
+                settle 1000
+                tacky webxdc send_update -acc $ROMEO -jid $JULIET -app_id $app -payload {{"move":"e5"}} \
+                    -info "Romeo moved again." -notify "{\"xmpp:juliet@example.local\":\"$text\"}"
+                settle 1000
+                eval $again
+                waitUntil {[llength $Notes]}
+                tacky account disable -acc $JULIET
+                settle 1000
+                eval $again
+            } finally { tacky unlisten apps_int_note }
+            expr {$Notes eq [list [list $JULIET $ROMEO $app $text 1]] ? "once" : $Notes}
+        } -result once
+
     test meetings-int-an-invitation-is-told-and-answered \
         {A's meeting invitation is juliet's <Invited>; her accept of it is A's <Answered>} \
         {*}$common -constraints withServer -body {
