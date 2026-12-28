@@ -3594,6 +3594,35 @@ test message-room-line-shown-failed-retracted-or-old-is-not-looked-for \
             [list l4 four timestamp [expr {[clock microseconds] - 3 * 86400 * 1000000}]]] {}
     } -result unasked
 
+# Where a line sent again after a restart stands (ROBOTS.md, "A line sent
+# again"): in a room where the room has it, for everyone; in a 1:1 chat where
+# its writer put it, until and unless the archive's copy confirms it.
+test message-room-line-sent-again-stands-where-the-room-has-it \
+    {the line that went again after the restart stands, once the room shows it, after the one written later, as in the room's archive} \
+    {*}$msg_common -body {
+        msg_room_lost {{l1 one} {l2 two} {l3 three}} {l1 l3}
+        $::_client conn feed [j message -type groupchat -id l2 -from room@conf.example.com/me {
+            j body -body two
+            j origin-id -ns urn:xmpp:sid:0 -id l2
+            j stanza-id -ns urn:xmpp:sid:0 -id r-l2 -by room@conf.example.com
+        }]
+        lmap m [msg_store_latest room@conf.example.com?join] { dict get $m content body }
+    } -result {one three two}
+
+test message-one-to-one-line-sent-again-keeps-its-writers-place \
+    {the server's ack of a line sent again after the restart leaves it above the answer written later, and so does the archive's copy, stamped when it went} \
+    {*}$msg_common -body {
+        msg_pending_then_answer oid-1
+        msg_ready
+        msg_catchup_finish {}
+        msg_mam_finish [msg_last_mam_iq] {}
+        set sent [msg_sent_to alice@example.com question]
+        $::_client message ConfirmOwnIds oid-1
+        msg_catchup [dict create complete 1 messages [list [mam_result id s-again from $::acc/res to alice@example.com \
+            origin_id oid-1 body question stamp 2024-06-01T12:10:00Z]]]
+        list $sent [lmap m [msg_store_latest alice@example.com] { list [dict get $m content body] [dict get $m server_status] }]
+    } -result {1 {{question {}} {answer {}}}}
+
 # A line that came live stands at its arrival, a moment after the archive's
 # stamp of it: what only the archive brings of that moment stood above it.
 test message-room-walk-keeps-the-archives-order-beside-live-lines \

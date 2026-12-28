@@ -2942,6 +2942,19 @@ this device: the server ends the stream, the host decides. No
 `<ClientsChanged>` event: the XEP has no notification, and a host lists
 again (standard XMPP first).
 
+**A line sent again stands where the server has it (2026-12-28, 1.5-rc7).**
+A line of ours that a room refused with the app dead goes again after the
+restart (message/roomlost.tcl), and its writer then sees it below lines
+written after it. Left so on purpose: the room has it there, its archive and
+everyone in it read it there, and a row kept at the writer's stamp would show
+the writer a talk nobody else saw, and stand outside the archive's order that
+the walks, the holes and the pages by id go by. Until the room shows it, it
+stands, pending, where it was written. In a 1:1 chat no one but us sees the
+order of our screen: the server's ack keeps the writer's stamp
+(`confirmByOwnIds`), and the archive's copy of a row acked does not move it.
+A row still pending whose copy only the archive brings does take the
+archive's stamp (`ConfirmPending`): nothing else says when it went.
+
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
 still alpha); a break bumps the alpha. Release native libraries are
