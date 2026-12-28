@@ -785,14 +785,14 @@ proc notify_incoming_bob {body {id b1}} {
         -from bob@example.com/phone { j body -body $body }]
 }
 
-test notify-grace-after-sent-carbon {a reply written on another device silences what follows, and reads nothing here (XEP-0490 §5.1: that device's own item does)} \
+test notify-grace-after-sent-carbon {a reply written on another device silences what follows, and reads what it answers here} \
     {*}$notify_common -body {
         notify_incoming "first"
         set ::alerts {}
         notify_sent_elsewhere alice@example.com "my reply"
         notify_incoming "second" m2
         list [notify_jids] [$::_client message messagestore unreadCount alice@example.com]
-    } -result {{} 2}
+    } -result {{} 1}
 
 # Our own message from another device of ours, live as its sent carbon,
 # never alerts here and is filed as ours: with no id at all, or an

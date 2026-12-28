@@ -373,6 +373,7 @@ tacky::type tacky_message_unreadspans {
             set in [dict get [$store store $toStore] inserted]
             $message FlushRuns
             incr count [llength $in]
+            $message ReadByOwn $jid $in
             if {[llength $in]} { $message EmitTail $jid }
         }
         set messages [dict get $mamResult messages]

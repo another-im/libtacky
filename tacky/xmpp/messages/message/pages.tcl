@@ -325,6 +325,7 @@ tacky::type tacky_message_pages {
             }
             set inserted [dict get [$store store $fresh] inserted]
             $message FlushRuns
+            $message ReadByOwn $chatJid $inserted
             if {[llength $inserted]} { $message EmitTail $chatJid }
         }
         $message unreadspans storedSpan $chatJid $parsed

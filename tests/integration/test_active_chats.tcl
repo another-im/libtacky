@@ -517,10 +517,9 @@ namespace eval ::test::active_chats {
         }
         drain
         dict set Busy preview "busy tail 3"
-        # A message of ours moves no read point (XEP-0490 5.1, message.tcl):
-        # our other device's last displayed marker, of round 98's fifth
-        # message, does; after it come round 99's five and the tail's three.
-        dict set Busy unread 8
+        # Our other device's last reply reads what is above it (message.tcl
+        # ReadByOwn); after it come the tail's three.
+        dict set Busy unread 3
         set SeedEndUs [nowUs]
     }
 

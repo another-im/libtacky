@@ -141,7 +141,7 @@ tacky::type tacky_message_archivepage {
         set wrote [if {$fixedChatJid eq ""} { $message strangers weWroteTo $results $myBareJid }]
         set how [dict create chat $fixedChatJid me $myBareJid wrote $wrote \
             peekFloor $peekFloor replay $replay]
-        set page [dict create floor "" top "" mins {} maxs {} firsts {} copies {} nicks {} counts {} peers 0 last {}]
+        set page [dict create floor "" top "" mins {} maxs {} firsts {} copies {} nicks {} counts {} peers 0 last {} ours {}]
         if {$after ne "" && [set at [$store serverIdTs $fixedChatJid $after]] ne ""} {
             dict set page last $fixedChatJid $at
         }
@@ -155,6 +155,7 @@ tacky::type tacky_message_archivepage {
             $store transaction {
                 foreach resultNode $results { $self FileResult $how page sids $resultNode }
                 if {!$replay} { $self Sweep $page $sweepFloor $tail }
+                dict for {jid at} [dict get $page ours] { $message ReadByOwn $jid $at }
                 $self ReadPoints [if {!$replay} { dict keys [dict get $page maxs] }]
             }
         } finally {
@@ -518,6 +519,7 @@ tacky::type tacky_message_archivepage {
         # Where it stands, not where its stamp would have it: what follows it
         # on the page follows it here (ParseResultNode, `behind`).
         if {[llength [dict get $stored inserted]]} { dict set page last $chatJid [lindex [dict get $stored inserted] 0] }
+        if {[dict getdef $msg own_id ""] ne ""} { dict lappend page ours $chatJid {*}[dict get $stored inserted] }
         # A row kept sealed for the walk to open in order is no arrival yet.
         if {[llength [dict get $stored inserted]] && ![dict getdef $r sealed 0]} {
             Count page $chatJid 1
@@ -632,18 +634,15 @@ tacky::type tacky_message_archivepage {
         return $far
     }
 
-    # A message of ours in the archive moves no read point (XEP-0490
-    # section 5.1: an outgoing message SHOULD NOT mark the chat displayed).
-    # A send of this device moved it when it was made (ReadBySend), another
-    # device's moves it by its XEP-0490 item or displayed marker: the items
-    # kept from <Ready> get their chance now, the rows they name may be
-    # here. A chat of $chats with no read point at all, for which the node
+    # The page's new messages of ours have moved the read points (ReadByOwn).
+    # The items kept from <Ready> get their chance now, the rows they name may
+    # be here. A chat of $chats with no read point at all, for which the node
     # holds no item (a fresh device, a chat only older clients read), is
     # seeded by the newest message of ours (mds seed).
     method ReadPoints {chats} {
         $message mds resolve
         foreach jid $chats {
-            if {[dict get [$store ownRead $jid] read_ts] != 0} continue
+            if {![$message mds noPoint $jid]} continue
             # (of a room also what is from before we first came into it,
             # whoever wrote it: the later of the two)
             foreach ts [list [$store newestOwnTs $jid] \

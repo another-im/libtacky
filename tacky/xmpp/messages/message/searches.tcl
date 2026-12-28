@@ -184,6 +184,7 @@ tacky::type tacky_message_searches {
             foreach ts $inserted {
                 foreach side {older newer} { $store hole add $chatJid $side $ts }
             }
+            $message ReadByOwn $chatJid $inserted
             if {[llength $inserted]} { $message EmitTail $chatJid }
         }
         concat {*}[lmap at [$message unreadspans storedSpan $chatJid $parsed] {

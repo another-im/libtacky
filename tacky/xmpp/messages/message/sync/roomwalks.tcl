@@ -910,7 +910,7 @@ tacky::type tacky_message_roomwalks {
     # The room's page is stored: what is from before we came is read, unless
     # a read point of ours, or of another device's (mds seed), says how far.
     method HistoryRead {roomChatJid} {
-        if {[dict get [$store ownRead $roomChatJid] read_ts] != 0} return
+        if {![$message mds noPoint $roomChatJid]} return
         set ts [$self historyEdge $roomChatJid]
         if {$ts eq ""} return
         $message mds noteOwn $roomChatJid $ts

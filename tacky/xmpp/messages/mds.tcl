@@ -61,6 +61,8 @@ tacky::type tacky_mds {
     # point, waiting for that answer (seed). Both reset at <Ready>.
     variable Answered 0
     variable SeedOwn {}
+    # chat -> the read point a row of ours gave it where it had none (noPoint).
+    variable ByRow {}
     # The number of this stream's fetch of the node while it is out
     # (ready), 0 once it was answered in any way (a timeout too): notify
     # holds its catch-up alerts while it is out (pending), since ejabberd
@@ -338,12 +340,22 @@ tacky::type tacky_mds {
         dict set SeedOwn $chatJid [expr {max($ts, [dict getdef $SeedOwn $chatJid 0])}]
     }
 
-    # XEP-0490 §5.1 has a message of ours move no read point; but a chat
-    # the node holds no item for, and that has no read point here either,
-    # would then show its whole history unread (a fresh device,
-    # a chat only clients without XEP-0490 read). Once the node's answer
-    # is in, each such chat a catch-up page brought a message of ours in
-    # (noteOwn) is read up to that message, as through 1.2.25. A chat with
+    # Whether $chatJid has no read point but what a row of ours gave it where
+    # there was none ($before 0; message.tcl ReadByOwn): a room's history from
+    # before we came may still reach past that row.
+    method noPoint {chatJid} {
+        expr {[dict get [$messagestore ownRead $chatJid] read_ts] in [list 0 [dict getdef $ByRow $chatJid 0]]}
+    }
+
+    method readByRow {chatJid before ts} {
+        if {$before in [list 0 [dict getdef $ByRow $chatJid 0]]} { dict set ByRow $chatJid $ts }
+    }
+
+    # A new row of ours moves the read point as it is stored (message.tcl
+    # ReadByOwn). A chat with no read point whose rows of ours were here
+    # before that, and a room's lines from before we came, would show their
+    # whole history unread. Once the node's answer is in, each such chat
+    # noteOwn named is read up to that message. A chat with
     # an item, resolved or still waiting for its row, or with a read point
     # since, is left to them.
     method seed {} {
@@ -352,7 +364,7 @@ tacky::type tacky_mds {
             if {[dict exists $Published $chatJid] || [dict exists $Pending $chatJid]} continue
             regsub {\?join$} $chatJid {} item
             if {![catch {jid norm $item} item] && [dict exists $Seen $item]} continue
-            if {[dict get [$messagestore ownRead $chatJid] read_ts] != 0} continue
+            if {![$self noPoint $chatJid]} continue
             $message AdvanceOwnRead $chatJid $ts
         }
         set SeedOwn {}

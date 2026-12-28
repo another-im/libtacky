@@ -414,6 +414,16 @@ tacky::type tacky_message_markers {
             -timestamp [dict get $row timestamp] -read_at [dict getdef $row read_at 0]
     }
 
+    # Our read point of $chatJid moved to $ts: the store's at once, the event
+    # once the chat's sync settles (FlushSyncMarkers) when one runs.
+    method ownReadTo {chatJid ts} {
+        if {![$message Syncing $chatJid]} {
+            $message AdvanceOwnRead $chatJid $ts
+        } elseif {[$store markOwnRead $chatJid $ts]} {
+            dict set SyncOwnRead $chatJid $ts
+        }
+    }
+
     # A marker verdict applied as its live copy would have been: the peer's
     # moves our rows' remote_status (HandleMarker), ours -- another device's
     # displayed -- our read point (HandleOwnMarker). Our own receipt says
@@ -429,11 +439,7 @@ tacky::type tacky_message_markers {
             if {[dict get $r tier] ne "read"} return
             set ts [$store ownMarkerTs $chatJid $targetId]
             if {$ts eq ""} return
-            if {!$hold} {
-                $message AdvanceOwnRead $chatJid $ts
-            } elseif {[$store markOwnRead $chatJid $ts]} {
-                dict set SyncOwnRead $chatJid $ts
-            }
+            if {$hold} { $self ownReadTo $chatJid $ts } else { $message AdvanceOwnRead $chatJid $ts }
             return
         }
         set from [$message pmchats readFrom $chatJid $targetId {*}[dict getdef $r pm_reader {}]]

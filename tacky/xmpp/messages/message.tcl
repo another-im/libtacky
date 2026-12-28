@@ -2225,9 +2225,8 @@ tacky::type tacky_message {
 
     # $ownSend 1: the row is a send of this device's (a forward, our own
     # call invite, a send of a secret or encrypted Matrix chat), which reads
-    # the chat (ReadBySend). A carbon or a room's
-    # echo of another device's send is not (XEP-0490 §5.1): that device's
-    # own XEP-0490 item moves the read point here.
+    # the chat (ReadBySend). A carbon or a room's echo of another device's
+    # send moves the read point alone (ReadByOwn).
     method HandleInsertion {chatJid inserted {ownSend 0}} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -2236,6 +2235,8 @@ tacky::type tacky_message {
         if {$dbMsg eq ""} return
         if {$ownSend && [dict get $dbMsg is_outgoing]} {
             $self ReadBySend $chatJid [dict get $dbMsg timestamp]
+        } else {
+            $self ReadByOwn $chatJid $inserted 1
         }
         # An XEP-0490 item that named this message before it got here (a
         # sibling read it first, or a server with no archive to walk).
@@ -2287,6 +2288,33 @@ tacky::type tacky_message {
         # other device's XEP-0490 item, a send, a read here (issue #103).
         if {[$messagestore hasThreads $chatJid]} { $self ThreadsTouched $chatJid }
         return 1
+    }
+
+    # Rows just stored in $chatJid, live or from an archive's page, at the
+    # stamps $inserted: a line of the other side older than a line of ours,
+    # from whichever device, is not unread, so the newest of ours moves the
+    # read point to it. XEP-0490 §5.1 would leave that to the other device's
+    # item, which comes a moment after its message, or never (a client
+    # without XEP-0490), and what we had answered showed as unread till
+    # then. Here alone: nothing is published and no marker sent for it.
+    # The other side's lines it passes are marked displayed once the user
+    # reads the chat here, as before ($live 1, or a chat read before;
+    # LocalReadFrom). While the chat syncs the event waits for its end
+    # (markers.tcl).
+    method ReadByOwn {chatJid inserted {live 0}} {
+        if {![llength $inserted]} return
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        foreach ts [lsort -integer -decreasing $inserted] {
+            if {$ts <= $readTs} return
+            set row [$messagestore rowFacts $chatJid $ts]
+            if {$row eq "" || [dict get $row own_id] eq "" || [dict get $row kind] ne "message"} continue
+            if {($live || $readTs > 0) && ![dict exists $LocalReadFrom $chatJid]} {
+                dict set LocalReadFrom $chatJid $readTs
+            }
+            $mds readByRow $chatJid $readTs $ts
+            $markers ownReadTo $chatJid $ts
+            return
+        }
     }
 
     # A send of this device at $ts: writing here means we have read what

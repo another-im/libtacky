@@ -4496,10 +4496,11 @@ test message-peer-marker-leaves-watermark \
             [expr {[msg_own_read alice@example.com] == $before}]
     } -result {read 1}
 
-# XEP-0490 §5.1 (PA1 #2 of the r14 audit): an outgoing message, by carbon or
-# the archive, SHOULD NOT mark the chat displayed. Through 1.2.25 it did.
-test message-own-carbon-leaves-the-chat-unread \
-    {a message we sent from another device (a sent carbon) leaves what was unread above it unread here, and moves no read point} \
+# What we answered from another device is not unread here, though XEP-0490 §5.1
+# would leave it to that device's item: it comes later, or never. Nothing is
+# published for it.
+test message-own-carbon-reads-what-is-above-it \
+    {a message we sent from another device (a sent carbon) moves the read point to it here, and publishes and marks nothing} \
     {*}$msg_common -body {
         $::_client conn feed [j message -type chat -id m1 \
             -from alice@example.com/phone { j body -body hi }]
@@ -4513,12 +4514,14 @@ test message-own-carbon-leaves-the-chat-unread \
                 }
             }
         }]
+        $::_client conn feed [j message -type chat -id m3 -from alice@example.com/phone { j body -body more }]
         list [$::_client message messagestore unreadCount alice@example.com] \
-            [msg_own_read alice@example.com] $::evs
-    } -result {1 0 {}}
+            [expr {[msg_own_read alice@example.com] == [dict get [msg_row {body "from my phone"}] timestamp]}] $::evs \
+            [lsearch -regexp [$::_client conn get_written] {urn:xmpp:mds:displayed:0|urn:xmpp:chat-markers:0}]
+    } -result {1 1 alice@example.com -1}
 
-test message-own-room-echo-from-another-device-leaves-the-room-unread \
-    {a room's copy of a message another device of ours sent (our nick, no send of ours pending) leaves the room's unread messages unread} \
+test message-own-room-echo-from-another-device-reads-what-is-above-it \
+    {a room's copy of a message another device of ours sent (our nick, no send of ours pending) reads the room's messages above it} \
     {*}$msg_common -body {
         msg_muc_join room@conf.example.com me
         $::_client conn feed [j message -type groupchat -id r1 -from room@conf.example.com/bob {
@@ -4531,8 +4534,8 @@ test message-own-room-echo-from-another-device-leaves-the-room-unread \
         }]
         list [llength [msg_store_latest room@conf.example.com?join]] \
             [$::_client message messagestore unreadCount room@conf.example.com?join] \
-            [msg_own_read room@conf.example.com?join]
-    } -result {2 1 0}
+            [expr {[msg_own_read room@conf.example.com?join] == [dict get [msg_row {body "from my phone"}] timestamp]}]
+    } -result {2 0 1}
 
 test message-send-marks-read \
     {writing in a chat clears what was unread above} \
@@ -11654,9 +11657,7 @@ test message-mds-fetched-again-when-active {becoming active (XEP-0352) asks the 
     } -result {1 2 5700000 5800000}
 
 
-# XEP-0490 §5.1 (PA1 #2 of the r14 audit); through 1.2.25 the read point
-# moved to the archived message of ours.
-test message-catchup-own-row-moves-no-read-point {a message of ours in the archive, from whatever device, moves no read point: what came before it stays unread} \
+test message-catchup-own-row-reads-what-is-above-it {a message of ours in the archive, from whatever device, moves the read point: what came before it is read, what came after it is not, told once} \
     {*}$msg_emit_common \
     -body {
         msg_catchup [dict create complete 1 messages [list \
@@ -11666,7 +11667,7 @@ test message-catchup-own-row-moves-no-read-point {a message of ours in the archi
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com] \
             [lmap e [msg_emitted message <OwnRead>] { msg_without_id $e }]
-    } -result {0 2 {}}
+    } -result {1704067210000000 1 {{-jid alice@example.com -timestamp 1704067210000000}}}
 
 test message-catchup-own-row-never-moves-the-read-point-back {paging back through old history of ours leaves a later read point where it is} \
     {*}$msg_emit_common \
@@ -11715,6 +11716,29 @@ proc msg_mds_items {args} {
         }
     }
 }
+
+# The gate's case (test_two_devices.tcl): the carbon of our answer is here
+# before the walk, and the node's item still names what that device read before.
+test message-catchup-leaves-nothing-unread-older-than-our-carbon \
+    {the walk brings three lines older than the line our other device sent, whose carbon came first, and the node's item is older than all: none is unread} \
+    {*}$msg_emit_common \
+    -body {
+        msg_store [list [msg_msg timestamp 1704067100000000 server_id sx0]]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 1704067100000000]
+        set id [msg_mds_ready]
+        $::_client conn feed [j iq -type result -id $id { j #as-is [msg_mds_items alice@example.com sx0] }]
+        $::_client conn feed [j message -type chat -from $acc {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -type chat -id m-co1 -from $acc/other -to alice@example.com { j body -body mine }
+                }
+            }
+        }]
+        msg_catchup [dict create complete 1 messages [lmap n {1 2 3} {
+            mam_result id ca$n from alice@example.com to $acc stamp 2024-01-01T00:00:0${n}Z body "line $n"
+        }]]
+        list [llength [msg_store_latest alice@example.com]] [$::_client message messagestore unreadCount alice@example.com]
+    } -result {5 0}
 
 test message-mds-a-read-before-the-node-is-known-waits-for-it {a fresh stream's read is published once the node's answer is in, and only where it moves the node: the point the node holds already goes nowhere} \
     {*}$msg_emit_common \
@@ -12061,7 +12085,7 @@ test message-catchup-page-gives-a-live-row-without-a-stanza-id-the-archives \
     } -result {1 1}
 
 test message-catchup-own-row-reads-a-chat-the-node-has-no-item-for \
-    {no XEP-0490 node at all and no read point: once the node's item-not-found is in, the newest message of ours in the catch-up is the read point, and what came before it is read} \
+    {no XEP-0490 node at all and no read point: the newest message of ours in the catch-up is the read point, before the node's item-not-found is in and after it} \
     {*}$msg_emit_common \
     -body {
         set id [msg_mds_ready]
@@ -12072,10 +12096,10 @@ test message-catchup-own-row-reads-a-chat-the-node-has-no-item-for \
         }]
         list $before [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com]
-    } -result {0 1704067210000000 1}
+    } -result {1704067210000000 1704067210000000 1}
 
-test message-catchup-own-row-leaves-a-chat-with-an-item-to-it \
-    {the node holds an item for the chat: the read point is the item's message, not the newer one of ours} \
+test message-catchup-own-row-passes-an-older-item \
+    {the node holds an item for the chat: the read point is the newer message of ours} \
     {*}$msg_emit_common \
     -body {
         set id [msg_mds_ready]
@@ -12093,10 +12117,10 @@ test message-catchup-own-row-leaves-a-chat-with-an-item-to-it \
         msg_mds_page
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com]
-    } -result {1704067200000000 1}
+    } -result {1704067210000000 1}
 
-test message-catchup-own-row-leaves-a-stored-read-point \
-    {a chat with a read point of its own keeps it though the node has no item: the archived message of ours moves nothing} \
+test message-catchup-own-row-passes-a-stored-read-point \
+    {a chat with a read point of its own and no item in the node is read up to the archived message of ours} \
     {*}$msg_emit_common \
     -body {
         msg_store [list [msg_msg timestamp 1704067100000000 server_id sx0]]
@@ -12108,7 +12132,7 @@ test message-catchup-own-row-leaves-a-stored-read-point \
         msg_mds_page
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com]
-    } -result {1704067100000000 2}
+    } -result {1704067210000000 1}
 
 test message-mds-item-for-a-row-not-yet-held-waits-for-the-archive {a displayed item read at <Ready> names a message the catch-up has yet to land; the read point moves when the row arrives} \
     {*}$msg_emit_common \
@@ -17596,8 +17620,7 @@ test message-catchup-walk-row-under-a-peek-row-at-the-same-stamp \
 
 # The MDS node's fetch answered with an error other than the three "no
 # node" ones (a PEP that refuses the node: forbidden, or a server fault)
-# still lets the catch-up's own message seed the read point; a timeout
-# does not (the next session asks again).
+# leaves the read point to the catch-up's own message, as a timeout does.
 foreach {mcase mcond mtype} {
     forbidden forbidden auth
     internal-server-error internal-server-error cancel
@@ -17617,8 +17640,8 @@ foreach {mcase mcond mtype} {
         }] -result {1704067210000000 1}
 }
 
-test message-a-timed-out-mds-fetch-seeds-no-read-point \
-    {the node's fetch not answered in time (the iq module's remote-server-timeout) says nothing of the node: no read point is seeded, the chat keeps its unread} \
+test message-a-timed-out-mds-fetch-leaves-the-read-point-to-our-row \
+    {the node's fetch not answered in time (the iq module's remote-server-timeout): the newest message of ours in the catch-up is the read point} \
     {*}$msg_emit_common \
     -body {
         set id [msg_mds_ready]
@@ -17628,4 +17651,4 @@ test message-a-timed-out-mds-fetch-seeds-no-read-point \
         }]
         list [dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] \
             [$::_client message messagestore unreadCount alice@example.com]
-    } -result {0 2}
+    } -result {1704067210000000 1}

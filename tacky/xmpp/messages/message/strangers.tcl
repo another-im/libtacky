@@ -615,6 +615,7 @@ tacky::type tacky_message_strangers {
             set in [dict get [$store store $toStore] inserted]
             $message FlushRuns
             incr count [llength $in]
+            $message ReadByOwn $jid $in
             if {[llength $in]} { $message EmitTail $jid }
         }
         set span [$message StoredSpan $jid $parsed]

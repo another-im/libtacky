@@ -362,6 +362,7 @@ tacky::type tacky_message_chatpeek {
             set stored [$store store $toStore]
             $message FlushRuns
             dict incr ChatPeekStats stored [llength [dict get $stored inserted]]
+            $message ReadByOwn $chat [dict get $stored inserted]
             if {[llength [dict get $stored inserted]]} { $message EmitTail $chat }
         }
         if {![$store hasChat $chat]} {
@@ -375,7 +376,7 @@ tacky::type tacky_message_chatpeek {
         dict set ChatPeeked $chat 1
         $message PlaceFarEdgeHole $chat [$message StoredSpan $chat $parsed] older
         $message mds resolve $chat
-        if {[dict get [$store ownRead $chat] read_ts] == 0} {
+        if {[$message mds noPoint $chat]} {
             set own [$store newestOwnTs $chat]
             if {$own ne ""} {
                 $message mds noteOwn $chat $own
