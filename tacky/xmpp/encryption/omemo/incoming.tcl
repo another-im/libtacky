@@ -404,6 +404,10 @@ tacky::type tacky_omemo_incoming {
         }
         if {$how ne "wait" && ([catch {$client message KeyWaitRoom $jid $stanza [dict getdef $r pool ""]} ok] || !$ok)} { return 0 }
         dict set KeyWaits [list $jid [dict get $r dev]] 1
+        # (A room's message has its sender's list read by the room's rule.)
+        if {[dict get $r reason] eq "unlisted" && [xsearch $stanza -get @type] ne "groupchat"} {
+            $omemo ListReadLater $jid [dict get $r p]
+        }
         return 1
     }
 

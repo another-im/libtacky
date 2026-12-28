@@ -1354,4 +1354,28 @@ test omemo-unlisted-over-and-still-sealed-goes-by-the-steps {what waited its two
         dict size [c message KeyWaitTable]
     } -result 1
 
+foreach p {legacy v2} { foreach who {contact own} { foreach road {live archived} {
+    test omemo-unlisted-$p-$who-$road-come-just-after-the-list-was-read "OMEMO $p, $who, $road: a message that comes when the list was read a moment ago has it read again once it may be asked for, and is opened and marked then, not at the wait's next step" \
+        {*}$::ul::common -body {
+            ::ul::up
+            set jid [::ul::own $who]
+            ::ul::known $jid $p [if {$who eq "own"} {c omemo device_id} else {list 4242}]
+            set ::xmpp::client::omemo::UNLISTED_HOLD_MS 20
+            set ::xmpp::client::omemo::LIST_REFETCH_MS 400
+            try {
+                # Asked for a message before this one, and answered.
+                c omemo InboundListFetch $jid $p
+                ::ul::settle
+                ::ul::$road [::ul::says [::ul::device $jid 5151 $p] $p one]
+                ::ul::pause 60
+                set out [string match *one* [::ul::rows]]
+                ::ul::pause 500
+            } finally {
+                set ::xmpp::client::omemo::UNLISTED_HOLD_MS 10000
+                set ::xmpp::client::omemo::LIST_REFETCH_MS 30000
+            }
+            lappend out [::ul::rows]
+        } -result [list 0 [list [list one 1unlisted [expr {$who eq "own"}]]]]
+}}}
+
 cleanupTests

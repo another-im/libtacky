@@ -969,6 +969,7 @@ tacky::type tacky_omemo {
     delegate method AwaitingDevice to listing
     delegate method ListReadsOf to listing
     delegate method ListComing to listing
+    delegate method ListReadLater to listing
     delegate method ListWhole to listing
     delegate method ListsComing to listing
     tackymethod device_label {args} { $listing device_label {*}$args }

@@ -35,6 +35,7 @@ tacky::type tacky_omemo_lists {
     destructor {
         tacky::clock after cancel $NewDeviceRetry
         $self DropSendWaits
+        $self DropLaterReads
         $self DropFirstAsks
     }
 
@@ -77,6 +78,9 @@ tacky::type tacky_omemo_lists {
     # {jid p} -> when a message last had its list read again
     # (LIST_REFETCH_MS). Kept across reconnects.
     variable InboundListAt {}
+    # {jid p} -> the timer of a read that waits for that interval to end
+    # (ListReadLater).
+    variable LaterReads {}
 
     # A fresh identity waiting for our lists (OnReady): whether it is, profile
     # -> the devices of each list that answered, the timer and count of the
@@ -588,6 +592,26 @@ tacky::type tacky_omemo_lists {
         $self FetchDevicelist $jid $p $cb
     }
 
+    # A message waits for a reading of the list that begins after it came. One
+    # asked for just before it, and answered already, is not that, and none is
+    # asked while the interval lasts: it is asked at the end of it.
+    method ListReadLater {jid p} {
+        set key [list $jid $p]
+        if {[dict exists $ListWaiters $key] || [dict exists $LaterReads $key]
+                || ![dict exists $InboundListAt $key] || ![$omemo Online]} return
+        set ms [expr {[dict get $InboundListAt $key] + $::xmpp::client::omemo::LIST_REFETCH_MS - [tacky::clock milliseconds]}]
+        dict set LaterReads $key [tacky::clock after \
+            [expr {min(max($ms, 1), $::xmpp::client::omemo::LIST_REFETCH_MS)}] [mymethod ListReadNow $jid $p]]
+    }
+    method ListReadNow {jid p} {
+        dict unset LaterReads [list $jid $p]
+        if {[$omemo Online]} { $self InboundListFetch $jid $p }
+    }
+    method DropLaterReads {} {
+        dict for {- timer} $LaterReads { tacky::clock after cancel $timer }
+        set LaterReads {}
+    }
+
     # Whether $jid's $p list is known this connection, an empty one too:
     # never the same as its being empty.
     method ListKnown {jid p} { dict exists $Lists [list $jid $p] }
@@ -898,6 +922,7 @@ tacky::type tacky_omemo_lists {
     # read, and when a message last had one read, live on.
     method down {} {
         $self DropSendWaits
+        $self DropLaterReads
         $self DropFirstAsks
         foreach v {Lists ListRefused ListAbsent Labels ListWaiters DownDomains DownVotes OwnInFlight ListAt UnlistedAsked} {
             set $v {}
