@@ -44,6 +44,7 @@ Fixes
 - conn: in a browser a server that names its TLS version (XEP-0515) is signed in to; the page is not told its own version, and each such sign-in was refused as an attack. No server is known to send it yet
 - account: a device signed in by its token stays connected after `change_password` on a server that ends the account's streams then, as ejabberd does. It signed in again with what it had before, was refused, and asked to be linked anew until the next start
 - message: far fewer encrypted receipts in the archive. In a one-to-one OMEMO 2 chat a device waits a moment (under two seconds) before it says "delivered", and does not when another device of the account has said it, or when a read mark says it to a contact whose devices online are all on libtacky. Read marks made within half a second are one, for the newest message. Every device answered every message, so a contact with three devices put three receipts for each into the archive, and a catch-up had to open them all. Receipts and marks in the clear are as they were
+- log: at level debug a stanza costs a quarter to a seventh of the time it did, 0.5 ms for an encrypted message instead of 3.5. Its secrets were looked for twice, and by every rule in texts that can hold none. The same is blanked as before
 
 ## 1.5-rc6 — 2026-12-28
 

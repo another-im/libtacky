@@ -18,6 +18,14 @@ package require tacky::xmpp::session
 # ::tacky::redact::secretKeys), as `<redacted>`. A debug line quoting an
 # SDP, a media event or a method's arguments thus writes none of them.
 proc log_redact {text} {
+    # Each rule below needs a colon, a percent sign, a blank or an equals sign.
+    # A text with none, or with the padding of base64 as its only ones, is as
+    # it was: an id, a number, a key, which is most of what a sealed stanza
+    # holds. (Padding after a word that names a secret goes the long way.)
+    if {![regexp {[:%=\s]} [string trimright $text =]]
+            && ![regexp -nocase {(?:pwd|passwd|password|credential|ufrag|usernamefragment)["']?=+$} $text]} {
+        return $text
+    }
     set text [::tacky::redact::url $text]
     set text [::tacky::redact::refusedRedirects $text]
     set text [::tacky::redact::keyWords $text]
@@ -257,11 +265,14 @@ tacky::type jlog_type {
             if {[info exists opts(-stanza)]} {
                 set opts(-stanza) [log_redact_node [log_cut_node $opts(-stanza)]]
             }
-            if {$options(-logproc) ne ""} {
-                {*}$options(-logproc) [array get opts]
-            } else {
+            # (our own writers are told that the stanza has been through it)
+            if {$options(-logproc) eq ""} {
                 # Never stdout: that is the daemon's wire.
-                $self stderrWriter [array get opts]
+                $self stderrWriter [list {*}[array get opts] -redacted 1]
+            } elseif {[lindex $options(-logproc) 0] eq $self} {
+                {*}$options(-logproc) [list {*}[array get opts] -redacted 1]
+            } else {
+                {*}$options(-logproc) [array get opts]
             }
         }
     }
@@ -576,7 +587,7 @@ tacky::type jlog_type {
 
     # One record, one write, so concurrent appenders can't interleave a line.
     method FormatLine {opts_list} {
-        array set opts {-obj "" -level debug -text "" -acc ""}
+        array set opts {-obj "" -level debug -text "" -acc "" -redacted 0}
         array set opts $opts_list
         set now [tacky::clock milliseconds]
         set ts [clock format [expr {$now / 1000}] -format {%Y-%m-%d %H:%M:%S}]
@@ -590,10 +601,12 @@ tacky::type jlog_type {
             # Serialised by the same writer the stream uses. It lands on one
             # line: the indenting version was the old Tcl serialiser's, and Tcl no longer
             # writes XML.
-            append line \n [$self RedactXml [::tacky::core::xml::write [log_redact_node [log_cut_node $opts(-stanza)]]]]
+            # A record that came some other way than through Log has its stanza
+            # redacted here; one of Log's has been, once.
+            if {!$opts(-redacted)} { set opts(-stanza) [log_redact_node [log_cut_node $opts(-stanza)]] }
+            append line \n [$self RedactXml [::tacky::core::xml::write $opts(-stanza)]]
         }
-        # A record that came some other way than through Log, whose text or
-        # stanza was never redacted, still writes no key.
+        # Of any record: no key is written that the line shows.
         return [log_redact $line]
     }
 

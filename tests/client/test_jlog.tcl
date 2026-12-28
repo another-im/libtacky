@@ -153,6 +153,55 @@ test jlog-format-omits-empty-acc {an accountless line has no stray separator} \
         string match {*] ::c: boom} [jprobe FormatLine {-level error -text boom -obj ::c}]
     } -result 1
 
+# -- what a stanza's line costs ---------------------------------------------
+
+# Redacting is the dear part of a debug line: a sealed message has some forty
+# elements, and a catch-up logs thousands of them.
+test jlog-a-stanza-is-redacted-once \
+    {a stanza logged to the file or to stderr goes through the redaction once an element, not again as its line is written; a record handed to FormatLine alone still goes through it} \
+    {*}$probe -body {
+        set path [makeFile {} jlog-once.log]
+        jprobe setLevel ::c debug
+        jprobe set_file -path $path
+        set stanza [j message -from romeo@montague.lit/garden {
+            j encrypted -ns eu.siacs.conversations.axolotl { j header -sid 1 { j key -rid 2 -body AAAA } }
+            j password -body SECRET1
+        }]
+        set ::jlog_nodes 0
+        trace add execution log_redact_node enter {apply {args { incr ::jlog_nodes }}}
+        try {
+            jprobe log debug "stanza in" -obj ::c -stanza $stanza
+            set logged $::jlog_nodes
+            set line [jprobe FormatLine [list -level debug -text "stanza in" -obj ::c -stanza $stanza]]
+        } finally {
+            trace remove execution log_redact_node enter {apply {args { incr ::jlog_nodes }}}
+        }
+        set fh [open $path r]; set text [read $fh]; close $fh
+        list $logged [expr {$::jlog_nodes - $logged}] [regexp SECRET $text] [string match *<key* $text] [regexp SECRET $line]
+    } -cleanup {
+        jprobe destroy
+        removeFile jlog-once.log
+        unset -nocomplain ::jlog_seen ::jlog_nodes
+    } -result {5 5 0 1 0}
+
+test jlog-the-short-way-past-the-rules-changes-nothing \
+    {a text handed back without asking the redaction's rules is one that none of them would have touched} -body {
+        set odd {}
+        foreach t [list {} 0123456789abcdef QUJDREVG== pwd== PWD=== x/ice-pwd== {pwd"==} pwd'== credential== ufrag== password= code= {?code=} {&access_token=x} a=b \
+                aesgcm://h/x#key aesgcm%3A%2F%2Fh%2Fx%23key {xmpp:a@b?register;preauth=T} {?join;password=T} \
+                turn:user:pw@host stuns:u:p@h {Cand[a:b:c:1:2:3]} ice-pwd:abc pwd:abc {"icePwd":"abc"} pwd=abc \
+                "-password\tx" "-key\nx" "session_key\u00a0AAAABBBBCCCCDDDD" "k AAAABBBBCCCCDDDDEEEE" \
+                {redirect refused: https://h/x}] {
+            set full [::tacky::redact::url $t]
+            set full [::tacky::redact::refusedRedirects $full]
+            set full [::tacky::redact::keyWords $full]
+            set full [::tacky::redact::options $full $::tacky::redact::secretKeys <redacted>]
+            set full [::tacky::media::redact $full]
+            if {[log_redact $t] ne $full} { lappend odd $t }
+        }
+        set odd
+    } -result {}
+
 # -- choosing the sink -----------------------------------------------------
 
 # Every stanza is logged at debug level as it went over the wire; the secrets
