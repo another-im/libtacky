@@ -5809,3 +5809,29 @@ test closemain-a-strangers-share-holds-in-the-archive-walk \
         set out
     } -result {4 w4 {e1 e2} b1}
 
+test keep-an-answer-to-the-join-before-a-lock-is-not-the-next-joins \
+    {a link so slow that a room answers the first unlock's join, and the leave at the lock after it, once the second unlock has joined: that join's own answer has us in the room} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        set ids {}
+        foreach _ {1 2} {
+            set f [keep_relock $K2]
+            $f muc join -jid $keep_room -nick Ann
+            foreach st [$f conn get_written] {
+                if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq "$keep_room/Ann"
+                        && [xsearch $st -get @type] eq ""} { lappend ids [xsearch $st -get @id] }
+            }
+        }
+        foreach {type id} [list "" [lindex $ids 0] unavailable "" "" [lindex $ids end]] {
+            $f conn feed [j presence {*}[if {$type ne ""} { list -type $type }] {*}[if {$id ne ""} { list -id $id }] \
+                    -from $keep_room/Ann -to alice@example.com/res {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -affiliation member -role [expr {$type eq "" ? "participant" : "none"}]
+                    j status -code 110
+                }
+            }]
+            update
+        }
+        list [llength [lsort -unique $ids]] [$f muc is_joined -jid $keep_room]
+    } -result {2 1}

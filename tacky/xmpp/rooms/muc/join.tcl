@@ -58,7 +58,10 @@ tacky::type tacky_muc_joins {
     # from scratch: the room gets its full time once the stream is back.
     variable JoinClock live
     # Numbers each join presence's id (Rooms joinIds): a refusal carrying
-    # another id answers some other presence of ours, not the join.
+    # another id answers some other presence of ours, not the join. Counted
+    # on from the clock: a client that takes over a stream (an unlock) hears
+    # what the room answered the joins of the one before it, and counting
+    # from 1 again took that for the answer to its own.
     variable JoinIdSeq 0
     # The ids of the joins given up on this stream without a leave of ours
     # (superseded, refused, the room's state dropped), by room: a room that
@@ -89,6 +92,7 @@ tacky::type tacky_muc_joins {
         $self configurelist $args
         set client $options(-client)
         set muc $options(-muc)
+        set JoinIdSeq [tacky::clock microseconds]
     }
 
     # Another stream: what the rooms said of joins and nicks on the one before
