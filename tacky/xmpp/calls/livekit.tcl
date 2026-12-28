@@ -643,10 +643,10 @@ tacky::type::macro livekit_engine {ns} {
             return
         }
         if {[dict get $s resume] ne ""} return
-        $self CheckStream lost
         set now [tacky::clock milliseconds]
         set lost [dict get $s lost_at]
         if {$lost eq ""} {
+            $self CheckStream lost
             set lost $now
             dict set Sess $jid lost_at $now
         }
@@ -667,12 +667,22 @@ tacky::type::macro livekit_engine {ns} {
 
     # The SFU lost or reached again says of the network what the stream, idle
     # beside the call, finds out a minute later: it is asked at once whether
-    # it is still there (conn network_changed). Lost, only one that is up: a
-    # dial would go into the same hole. Back, one that waits to dial dials
-    # now. Until it is back nobody hears of us what goes by XMPP, and a Matrix
-    # room's delayed leave has us out of the call.
+    # it is still there (conn network_changed). Lost, only one that is up, once
+    # a drop: a dial would go into the same hole. Back, one that waits to dial
+    # dials now, once an outage of the stream (StreamDialled): an SFU that comes
+    # and goes would else undo the back-off towards our own server. Until it is
+    # back nobody hears of us what goes by XMPP, and a Matrix room's delayed
+    # leave has us out of the call.
+    variable StreamDialled 0
     method CheckStream {what} {
-        if {[catch {$client conn state} state] || ($what eq "lost" && $state ne "connected")} return
+        if {[catch {$client conn state} state]} return
+        if {$state eq "connected"} {
+            set StreamDialled 0
+            if {$what eq "back"} return
+        } else {
+            if {$what eq "lost" || $StreamDialled} return
+            set StreamDialled 1
+        }
         if {[catch {$client network_changed} err]} { jlog debug "[$self LogTag]: the stream not checked: $err" }
     }
 

@@ -1111,19 +1111,25 @@ test matrixrtc-a-resume-closes-the-socket-it-leaves \
     } -result {1 1}
 
 test matrixrtc-the-sfu-lost-or-back-has-the-stream-checked \
-    {the SFU's socket lost: the stream, idle beside the call, is asked at once whether it is still there; so it is when the session is resumed; a stream already gone is dialled no sooner for the loss} \
+    {the SFU's socket lost: the stream, idle beside the call, is asked at once whether it is still there, once a drop however many dials fail, and not again when the session is resumed; a stream already gone is dialled no sooner for the loss, but at once when the session is resumed, once until it is up again} \
     {*}$::mxr::env -body {
         set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
         ::mxr::joined
         c conn connect
         c conn fire_state connected
         set was [c conn get_netchanged]
-        ::mxr::ws::event [dict create type close code 1006 reason gone]
-        ::mxr::wait 60
-        set out [list [expr {[c conn get_netchanged] - $was}]]
-        ::mxr::sfu [dict create type Reconnected]
-        lappend out [expr {[c conn get_netchanged] - $was}]
-    } -result {1 2}
+        set out {}
+        foreach step {gone gone back  off gone back gone back  up gone back  off gone back} {
+            switch -- $step {
+                gone { ::mxr::ws::event [dict create type close code 1006 reason gone]; ::mxr::wait 60 }
+                back { ::mxr::sfu [dict create type Reconnected] }
+                off { c conn fire_state waiting }
+                up { c conn fire_state connected }
+            }
+            lappend out [expr {[c conn get_netchanged] - $was}]
+        }
+        set out
+    } -result {1 1 1 1 1 2 2 2 2 3 3 3 3 4}
 
 test matrixrtc-of-two-offers-in-a-row-the-last-is-answered \
     {two offers of the SFU before our first answer is made (two resumes that arrived together): the first one's answer is not sent, the last one's is; the next offer alone is answered; an answer that never came holds none back for good} \
