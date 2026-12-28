@@ -757,11 +757,19 @@ tacky::type tacky_mucsub {
             $self Gone $room removed
             return 1
         }
+        # One the call tier sealed under the lock came when it was sealed, not
+        # as the unlock reads it: the stamp stands on the wrapper, first of
+        # its delays (callinbox::stamped).
+        set came ""
+        if {[$client replaying]} {
+            set came [lindex [xsearch $stanza delay -ns urn:xmpp:delay -gather @stamp] 0]
+        }
         foreach it $items {
             set name [string range [dict get $it attrs node] [string length $NODE_PREFIX] end]
             foreach item [dict get $it children] {
                 if {[dict get $item tag] ne "item"} continue
                 foreach inner [dict get $item children] {
+                    if {$came ne ""} { dict set inner room_stamp $came }
                     $self OnEvent $room $name $inner
                 }
             }

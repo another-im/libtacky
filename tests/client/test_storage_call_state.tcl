@@ -5809,6 +5809,54 @@ test closemain-a-strangers-share-holds-in-the-archive-walk \
         set out
     } -result {4 w4 {e1 e2} b1}
 
+# ---- where a room was read to, against sealed copies and the rest ----------
+
+# A room's line as MUC/Sub hands it over while we are not in the room.
+proc keep_copy {c id} {
+    global keep_room
+    $c conn feed [j message -from $keep_room -to alice@example.com/res {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mucsub:nodes:messages {
+                j item -id $id {
+                    j message -from $keep_room/bob -to alice@example.com -type groupchat -id m$id {
+                        j body -body "line $id"
+                        j stanza-id -ns urn:xmpp:sid:0 -by $keep_room -id $id
+                    }
+                }
+            }
+        }
+    }]
+    update
+}
+# In the room, its archive read to r5; with ROWS a stored row r1.
+proc keep_in_room {K1 K2 rows} {
+    global keep_room
+    closetest_open $K1 $K2
+    set a [callstate_ready alice@example.com]
+    $a mucsub Put $keep_room Ann messages
+    keep_join $a
+    if {$rows} { keep_line $a r1 }
+    keep_room_read $a r5
+    return $a
+}
+
+test keep-a-sealed-copy-stands-where-it-came \
+    {a MUC/Sub copy sealed an hour before the unlock is filed at the time it came, so what is said between the two stands below it} \
+    {*}$tiers_env -body {
+        set f [keep_in_room $K1 $K2 1]
+        t storage close_main
+        keep_copy [t client alice@example.com] r7
+        set came [::tacky::clock::microseconds]
+        ::tacky::clock::shift 3600000
+        t storage unlock -mainKey $K2
+        keep_join [t client alice@example.com]
+        ::tacky::clock::shift -3600000
+        lmap r [closetest_rows alice@example.com $keep_room?join] {
+            if {[lindex $r 0] ne "line r7"} continue
+            expr {abs([lindex $r 1] - $came) < 5000000}
+        }
+    } -result 1
+
 test keep-a-message-dropped-is-looked-for-by-the-client-that-can \
     {the call tier dropped a message and the link went; the unlock's client never got the stream, another lock comes, the link is resumed: the next unlock asks the newest page} \
     {*}$tiers_env -body {
