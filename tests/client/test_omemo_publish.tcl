@@ -334,3 +334,62 @@ test omemo-listed-anew-for-a-new-identity {a wiped device's new identity stands 
         set told [::test::ompub::listed]
         list [expr {"" in $told || "?" in [join $told]}] [lindex $told end]
     } -result {1 {v2 legacy}}
+
+# -- a device just made: its lists right behind its bundles ------------------------
+
+# The OMEMO nodes a first sign-in publishes to while the server answers no
+# publish of a bundle, the :2 bundles node's form saying FIELDS: `bundle` or
+# `list` each, in the order written; and once it answers, how many lists went
+# out in all.
+proc ::test::ompub::firstWrites {fields} {
+    set b [::xmpp::client::omemo::bundlesNode v2]
+    if {$fields ne ""} { srv form $b $fields }
+    srv hold $b
+    c ready
+    settle
+    set early [kinds]
+    srv unhold $b
+    settle
+    list $early [llength [lsearch -all [kinds] list]]
+}
+proc ::test::ompub::kinds {} {
+    lmap s [c written] {
+        switch -glob -- [xsearch $s pubsub publish -get @node] {
+            *bundles* { string cat bundle }
+            *device*  { string cat list }
+            default   continue
+        }
+    }
+}
+
+test omemo-first-lists-right-behind-the-bundles {where the OMEMO 2 bundles node is configured as our publish asks, a new device's lists are written right behind its bundles, not a round trip later, and once} \
+    {*}$common -body {
+        ::test::ompub::firstWrites {pubsub#access_model open pubsub#max_items max}
+    } -result {{bundle bundle list list} 2}
+
+test omemo-first-lists-wait-where-the-bundle-may-be-refused {a node of another configuration, whose publish is refused first, keeps the lists waiting for the bundles' answers: a peer told of the device before finds no bundle} \
+    {*}$common -body {
+        set out {}
+        foreach fields {
+            {pubsub#access_model presence pubsub#max_items max}
+            {pubsub#access_model open pubsub#max_items 10}
+            {}
+        } {
+            lappend out [::test::ompub::firstWrites $fields]
+            c destroy
+            srv destroy
+            omemo_fake_server create srv
+            omemo_test_client create c -jid $::test::ompub::JULIET
+        }
+        srv mongoose 1
+        lappend out [::test::ompub::firstWrites {}]
+    } -result {{{bundle bundle} 2} {{bundle bundle} 2} {{bundle bundle} 2} {{bundle bundle} 2}}
+
+test omemo-first-listing-asked-ahead-survives-a-lost-drop {a second <Ready> with no <Disconnect> before it, our lists still unanswered, asks for them anew and lists the device} \
+    {*}$common -body {
+        c ready
+        c ready
+        ::test::ompub::settle
+        c omemo pull -event <Listed>
+        lindex [::test::ompub::listed] end
+    } -result {v2 legacy}

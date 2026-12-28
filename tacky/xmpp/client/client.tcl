@@ -1782,6 +1782,12 @@ tacky::type tacky_client {
             # A new session: what entities said to the last one is asked
             # again (disco ask), before any module asks.
             if {[$self has disco]} { $disco ForgetAnswers }
+            # A new device's first questions go before all others: until it
+            # is on our OMEMO lists nobody can write to it, and an answer
+            # behind the archive's first page waits for the page.
+            if {[$self has omemo] && [catch {$omemo AskAhead} err]} {
+                jlog error "OMEMO: our lists were not asked for ahead: $err"
+            }
             # What the <Ready> subscribers ask goes out after the initial
             # presence, but for the must-haves the presence is to follow
             # (the roster, carbons, the blocklist and the archive's

@@ -5,9 +5,11 @@ if 0 {
     A bundle is read before it is written, and goes up only when it differs
     (PublishBundle); the list that names this device waits until the
     bundles are up (ListHeld, ReleaseOwnList), since a peer that reads the
-    list asks for them. After key exchanges spent pre-keys the bundles go up
-    again, seldom, sooner when many went (SchedulePublishBundle). Our
-    devices found gone are taken off a list together (PruneOwnDevice).
+    list asks for them, or goes right behind them on the stream where the
+    server will not refuse them (ListsBehindBundles). After key exchanges
+    spent pre-keys the bundles go up again, seldom, sooner when many went
+    (SchedulePublishBundle). Our devices found gone are taken off a list
+    together (PruneOwnDevice).
 
     The host is told when others can write to this device (NoteListed).
 
@@ -286,10 +288,14 @@ tacky::type tacky_omemo_publish {
     # when the server will not have them. $maxItems asks for max_items=max,
     # which :2's one bundles node needs.
     method Publish {node itemId item maxItems onDone} {
+        $client pubsub publishItem $node [j item -id $itemId { j #as-is $item }] [publishFields $maxItems] \
+            [mymethod OnPublished [$omemo Generation] $onDone $node]
+    }
+
+    proc publishFields {maxItems} {
         set fields {pubsub#access_model open}
         if {$maxItems} { lappend fields pubsub#max_items max }
-        $client pubsub publishItem $node [j item -id $itemId { j #as-is $item }] $fields \
-            [mymethod OnPublished [$omemo Generation] $onDone $node]
+        return $fields
     }
 
     # A publish's ack, to $onDone unless the connection it belongs to is gone.
@@ -385,6 +391,44 @@ tacky::type tacky_omemo_publish {
         tacky::clock after cancel $RepublishToken
         set RepublishAt [expr {[tacky::clock milliseconds] + $::xmpp::client::omemo::FIRST_FILL_MS}]
         set RepublishToken [tacky::clock after $::xmpp::client::omemo::FIRST_FILL_MS [mymethod FlushPublishBundle]]
+    }
+
+    # Whether the :2 bundles node, which our devices share, is configured as
+    # our publish asks: then the server refuses no options and the bundle is
+    # there once its publish was read. A node of another configuration, one
+    # not there, a form refused or not in yet: 0, and the lists wait for the
+    # bundles' answers. Each 0.3 bundle has a node of its own, made by its
+    # publish. Asked with our lists (AskAhead), for this connection's first
+    # listing alone.
+    variable NodeFits 0
+    method AskBundlesNode {} {
+        set NodeFits 0
+        $client iq request -type get \
+            -payload [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB_OWNER { j configure -node [bundlesNode v2] }] \
+            -command [mymethod OnBundlesNode [$omemo Generation]]
+    }
+    method OnBundlesNode {gen stanza} {
+        if {[$omemo Stale $gen "our v2 bundles node's configuration"]
+                || [xsearch $stanza -get @type] eq "error"} return
+        set has {}
+        foreach f [xsearch $stanza pubsub configure x -ns jabber:x:data field] {
+            dict set has [xsearch $f -get @var] [xsearch $f value -get body]
+        }
+        set NodeFits 1
+        dict for {var value} [publishFields 1] {
+            if {[dict getdef $has $var ""] ne $value} { set NodeFits 0 }
+        }
+    }
+
+    # The lists of a device just made, written right behind its bundles
+    # rather than after their answers, a round trip and an archive page's
+    # work later: a server takes one stream's stanzas in order (RFC 6120
+    # 10.1), so it has the bundles before it tells a peer of the device.
+    # Only where the bundle's publish is not refused first (NodeFits).
+    method ListsBehindBundles {} {
+        if {!$NodeFits} return
+        set NodeFits 0
+        foreach p $::xmpp::client::omemo::PROFILES { $self ReleaseOwnList $p }
     }
 
     # Whether a device made on this connection is still to be put on our
@@ -611,6 +655,7 @@ tacky::type tacky_omemo_publish {
     }
     method down {} {
         set ListHeld {}
+        set NodeFits 0
         set LabelFixed 0
         set BundleThere {}
         set ListedTold ""

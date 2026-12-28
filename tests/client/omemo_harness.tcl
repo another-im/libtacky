@@ -164,7 +164,7 @@ tacky::type omemo_test_client {
         }
     }
 
-    method ready {} { $iq live 1; $bus publish <Ready> }
+    method ready {} { $iq live 1; $omemo AskAhead; $bus publish <Ready> }
     method disconnect {} { $iq live 0; $bus publish <Disconnect> }
     # A stream resumed (XEP-0198): nothing dropped, <Resumed> told.
     method resumed {} { $iq live 1; $bus publish <Resumed> }
@@ -290,6 +290,10 @@ tacky::type omemo_fake_server {
     method mongoose {on} { set Mongoose $on }
     method publish_log {} { return $PublishLog }
     method configured {} { return $Configured }
+    # What $node's configuration form says, {var value ...} (unset: that it
+    # is open, and nothing else).
+    method form {node fields} { dict set Forms $node $fields }
+    variable Forms {}
     variable Mongoose 0
     variable PublishLog {}
     variable Configured {}
@@ -540,6 +544,20 @@ tacky::type omemo_fake_server {
             }
             lappend Configured [list $jid [xsearch $configure -get @node] $fields]
             return [j iq {*}$from -type result -id $id]
+        }
+        if {$configure ne "" && [dict exists $Forms [xsearch $configure -get @node]]} {
+            set node [xsearch $configure -get @node]
+            return [j iq {*}$from -type result -id $id {
+                j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                    j configure -node $node {
+                        j x -ns jabber:x:data -type form {
+                            foreach {var value} [dict get $Forms $node] {
+                                j field -var $var { j value -body $value }
+                            }
+                        }
+                    }
+                }
+            }]
         }
         if {$configure ne ""} {
             # A node's form, already open.

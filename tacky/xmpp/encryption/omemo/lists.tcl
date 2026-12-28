@@ -172,6 +172,7 @@ tacky::type tacky_omemo_lists {
                 $self ApplyDevicelist $accountJid $q [dict get $lists $q]
             }
         }
+        if {![llength $unread]} { $omemo ListsBehindBundles }
     }
 
     method StopAwaitingNewDevice {} {

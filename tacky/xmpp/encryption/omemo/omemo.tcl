@@ -902,6 +902,7 @@ tacky::type tacky_omemo {
     delegate method RequireOwnListed to publishing
     delegate method TellListed to publishing
     delegate method PublishFirstBundles to publishing
+    delegate method ListsBehindBundles to publishing
     delegate method FirstListing to publishing
     delegate method ByHand to publishing
     delegate method OffByHand to publishing
@@ -1430,6 +1431,22 @@ tacky::type tacky_omemo {
             $self FetchDevicelist $accountJid $p
         }
         $self LoadHeldUnlisted
+    }
+
+    # A fresh session is up and nothing was asked on it yet (client.tcl
+    # OnReady, before <Ready>): with no identity here our lists are read
+    # now, for OnReady's AwaitOwnListsForNewDevice to join, and before them
+    # the :2 bundles node is looked at (AskBundlesNode), whose answer is to
+    # be in when theirs are.
+    method AskAhead {} {
+        if {!$HaveExtension || [$self IdentityLoaded]
+                || [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet] ne ""} return
+        # A <Ready> with no <Disconnect> before it: the drop comes first,
+        # or OnReady's would abandon what is asked here.
+        if {$Connected} { $self OnDisconnect }
+        set accountJid [$client bare]
+        $publishing AskBundlesNode
+        foreach p $::xmpp::client::omemo::PROFILES { $self FetchDevicelist $accountJid $p }
     }
 
     # The connection is gone. The ORDER is written here alone, and no part

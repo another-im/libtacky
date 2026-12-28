@@ -196,6 +196,27 @@ test omemo-client-publishes-both-devicelists {a fresh account announces itself o
         set out
     } -result {1 1}
 
+test omemo-client-new-device-asks-for-its-lists-first {a new device reads our own OMEMO lists ahead of the archive, whose first page would hold their answers up; a device made before does not} \
+    {*}$::test::omemoclient::common -body {
+        set first {}
+        foreach i {1 2} {
+            c conn clear
+            c conn configure -bound-jid $::test::omemoclient::JFULL
+            c conn fire_ready 0
+            set iqs {}
+            foreach s [c conn get_written] {
+                if {[dict get $s tag] ne "iq"} continue
+                set node [xsearch $s pubsub items -get @node]
+                lappend iqs [expr {[llength [xsearch $s query -ns urn:xmpp:mam:2]] ? "archive" : $node}]
+            }
+            set lists [lsearch -all -glob $iqs *device*]
+            lappend first [llength $lists] [expr {[lindex $lists end] < [lsearch $iqs archive]}]
+            ::test::omemoclient::settleClient
+            c conn fire_disconnect lost
+        }
+        set first
+    } -result {2 1 2 0}
+
 test omemo-client-round-trip {a message encrypted to us is decrypted and stored} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
