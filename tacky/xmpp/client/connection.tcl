@@ -1098,10 +1098,10 @@ tacky::type conn {
         return $BoundJid
     }
 
-    # Says the bound JID when it changed, or on every ready ($always).
     # The bind the JID said is from: 0 with no stream.
     method BoundSince {} { expr {$BoundJid eq "" ? 0 : $BoundAt} }
 
+    # Says the bound JID when it changed, or on every ready ($always).
     method SetBound {jid {always 0}} {
         if {$jid eq $BoundJid && !$always} return
         set BoundJid $jid
