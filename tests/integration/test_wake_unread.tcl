@@ -173,8 +173,30 @@ namespace eval ::test::wake_unread {
         }
     }
 
+    # The stanza-id the account's XEP-0490 node has for juliet, read by $c.
+    proc nodeItem {c} {
+        variable JULIET
+        variable TIMEOUT
+        set v [namespace current]::_item[incr [namespace current]::Seq]
+        set $v ""
+        $c iq request -type get -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:mds:displayed:0
+        }] -command [list apply {{v s} { set $v $s }} $v]
+        wait_var $v $TIMEOUT
+        foreach it [xsearch [set $v] pubsub items item] {
+            if {[xsearch $it -get @id] ne $JULIET} continue
+            return [xsearch $it displayed stanza-id -ns urn:xmpp:sid:0 -get @id]
+        }
+        return ""
+    }
+
     # B's state for juliet once it holds the conversation's end:
-    # {unread-on-B alerts-heard largest-unread-alerted read-point-is-jN}.
+    # {unread-on-B alerts-heard largest-unread-alerted read-point-at
+    # node-names-jN unread-after-one-more}. The point stands at A's last line
+    # aN, as A's own does (since 1.5-rc7 a line of ours from another device
+    # reads what is above it; before, at jN, the message the node's item
+    # names); the item names juliet's last, never a line of ours; and what
+    # she writes next is unread.
     proc verdict {c tag} {
         variable JULIET
         variable N
@@ -186,8 +208,16 @@ namespace eval ::test::wake_unread {
         set own [$c message own_read -chat $JULIET]
         set max 0
         foreach a $Alerts { if {[lindex $a 0] > $max} { set max [lindex $a 0] } }
-        list [dict get $own unread] [llength $Alerts] $max \
-            [expr {[dict get $own timestamp] == [dict get $jN timestamp]}]
+        set out [list [dict get $own unread] [llength $Alerts] $max]
+        set at none
+        foreach w [list j$N a$N] {
+            if {[dict get [row $c $JULIET "$w $tag"] timestamp] == [dict get $own timestamp]} { set at $w }
+        }
+        lappend out $at [expr {[dict get $jN server_id] ne "" && [nodeItem $c] eq [dict get $jN server_id]}]
+        say "next $tag"
+        waitUntil {[row $c $JULIET "next $tag"] ne ""}
+        settle 300
+        lappend out [dict get [$c message own_read -chat $JULIET] unread]
     }
 
     # A warm-up message B saw and A read, so B's chat has a read point
@@ -243,23 +273,23 @@ namespace eval ::test::wake_unread {
 
     test wake-unread-offline-displayed \
         {B off while A reads (displayed) and answers 20 messages: after B's catch-up the chat is read to A's point, no alert} \
-        {*}$plain -body { ::test::wake_unread::offline 1 } -result {0 0 0 1}
+        {*}$plain -body { ::test::wake_unread::offline 1 } -result {0 0 0 a20 1 1}
 
     test wake-unread-offline-view \
         {as wake-unread-offline-displayed, A reading as the desktop does (chats show, chats view)} \
-        {*}$plain -body { ::test::wake_unread::offline view } -result {0 0 0 1}
+        {*}$plain -body { ::test::wake_unread::offline view } -result {0 0 0 a20 1 1}
 
     test wake-unread-inactive-displayed \
         {B connected and inactive while A reads (displayed) and answers: once B is active the chat is read to A's point, no alert} \
-        {*}$plain -body { ::test::wake_unread::inactive 1 } -result {0 0 0 1}
+        {*}$plain -body { ::test::wake_unread::inactive 1 } -result {0 0 0 a20 1 1}
 
     test wake-unread-offline-replies-only \
         {B off while A reads with mark_own_read alone and replies: A's replies publish the read point, B ends read, no alert} \
-        {*}$plain -body { ::test::wake_unread::offline 0 } -result {0 0 0 1}
+        {*}$plain -body { ::test::wake_unread::offline 0 } -result {0 0 0 a20 1 1}
 
     test wake-unread-inactive-replies-only \
         {B connected and inactive while A reads with mark_own_read alone and replies: B ends read, no alert} \
-        {*}$plain -body { ::test::wake_unread::inactive 0 } -result {0 0 0 1}
+        {*}$plain -body { ::test::wake_unread::inactive 0 } -result {0 0 0 a20 1 1}
 
     # A third device of romeo, its store empty, signing in after the
     # conversation: the node's item reads the chat for it.
@@ -276,14 +306,14 @@ namespace eval ::test::wake_unread {
             ::test::wake_unread::hear $C
             ::test::wake_unread::ready $C
             ::test::wake_unread::verdict $C $tag
-        } -result {0 0 0 1}
+        } -result {0 0 0 a20 1 1}
 
     test wake-unread-offline-displayed-omemo \
         {as wake-unread-offline-displayed, the chat OMEMO-encrypted} \
         -constraints {withServer notPlainOpenfire} \
         -setup { ::test::wake_unread::setup 1 } \
         -cleanup { ::test::wake_unread::cleanup } \
-        -body { ::test::wake_unread::offline 1 } -result {0 0 0 1}
+        -body { ::test::wake_unread::offline 1 } -result {0 0 0 a20 1 1}
 
     cleanupTests
 }
