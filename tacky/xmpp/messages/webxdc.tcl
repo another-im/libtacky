@@ -983,7 +983,7 @@ tacky::type tacky_webxdc {
         }
         set store [$client store]
         foreach appId [dict keys $threads] {
-            $self FileWaiting $chat $appId
+            $self FileWaiting $chat $appId [dict getdef $args -live 0]
             if {[$store module_get_text $acc webxdc "origin:$chat\n$appId"] eq ""} continue
             catch {$self Origin $chat $appId [$self WidgetRows $chat $appId]}
         }
@@ -1407,7 +1407,8 @@ tacky::type tacky_webxdc {
         set note [if {![dict get $sender is_own]} {
             $self NoteFor $chatJid [xsearch $msgNode -get @from] $originId $serverId [dict get $update notify]
         }]
-        set serial [$self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update $who $note]
+        set serial [$self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update $who $note \
+            [expr {![dict exists $msgNode archived]}]]
         if {$serial && $note ne "" && ($live || $arriving)} {
             $client notify AppNote -jid $chatJid -app_id $thread -serial $serial -timestamp $ts \
                 -late [dict exists $msgNode room_archived] {*}$note
@@ -1436,8 +1437,9 @@ tacky::type tacky_webxdc {
     # Write one update row and move webxdc_instance's document, summary and
     # max_serial; <Update> for a new one. One already filed (the same
     # message id from the same sender), one over the payload bound or past
-    # the instance's MAX_UPDATES is dropped. $who: Who's; $note: NoteFor's.
-    method StoreUpdate {chat appId from isOwn msgId ts update who {note ""}} {
+    # the instance's MAX_UPDATES is dropped. $who: Who's; $note: NoteFor's;
+    # $tell 0 for the archive's copy (InfoRow).
+    method StoreUpdate {chat appId from isOwn msgId ts update who {note ""} {tell 1}} {
         set payload [dict get $update payload]
         if {[string length [encoding convertto utf-8 $payload]] > $::webxdc::MAX_PAYLOAD} {
             jlog debug "webxdc: an update of $appId in $chat over the payload bound dropped"
@@ -1488,14 +1490,15 @@ tacky::type tacky_webxdc {
                 WHERE account_id = $acc AND chat_jid = $chat AND instance = $appId}
         }
         $client emit webxdc <Update> -jid $chat -app_id $appId -serial $serial
-        if {$notice ne ""} { $self InfoRow $chat $ts $notice }
+        if {$notice ne ""} { $self InfoRow $chat $ts $notice $tell }
         return $serial
     }
 
     # An update's info as a notice of the chat's history (messagestore's
     # `notice`, as message/callrows.tcl's), told as message <New>: one an
-    # update, for it is written with the update alone.
-    method InfoRow {chat ts notice} {
+    # update, for it is written with the update alone. With $tell 0, what an
+    # archive brought, nothing is told: no line of it is (archivepage.tcl).
+    method InfoRow {chat ts notice tell} {
         if {![$client has message]} return
         set row [dict create timestamp $ts chat_jid $chat from_jid "" body "" server_status "" \
             notice $notice]
@@ -1503,14 +1506,15 @@ tacky::type tacky_webxdc {
             jlog warn "webxdc: an update's info in $chat could not be filed: $inserted"
             return
         }
-        if {![llength $inserted]} return
+        if {!$tell || ![llength $inserted]} return
         $client emit message <New> -jid $chat \
             -message [lindex [$client message messagestore get ids $chat $inserted] 0]
     }
 
     # The instance has its app: the infos that waited for it (StoreUpdate)
-    # are rows now, each at its update's stamp.
-    method FileWaiting {chat appId} {
+    # are rows now, each at its update's stamp; told ($tell) when the app
+    # came live.
+    method FileWaiting {chat appId tell} {
         set acc [$client account_id]
         set db [$self Db]
         set waiting [$db eval {SELECT serial, timestamp, notice FROM webxdc_update
@@ -1519,7 +1523,7 @@ tacky::type tacky_webxdc {
         if {![llength $waiting] || ![llength [$self WidgetRows $chat $appId]]} return
         $db eval {UPDATE webxdc_update SET notice = ''
             WHERE account_id = $acc AND chat_jid = $chat AND instance = $appId AND notice != ''}
-        foreach {serial ts notice} $waiting { $self InfoRow $chat $ts $notice }
+        foreach {serial ts notice} $waiting { $self InfoRow $chat $ts $notice $tell }
     }
 
     # Who sent an update, for its info's row, by the names a message's row

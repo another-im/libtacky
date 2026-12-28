@@ -1402,6 +1402,26 @@ test webxdc-an-info-of-no-app-is-no-row \
         lappend out [lmap r [wx_whose juliet@capulet.lit] { lrange $r 0 2 }]
     } -result {{} 1 {} {{{Juliet began.} 0 juliet@capulet.lit} {{Juliet moved.} 0 juliet@capulet.lit} {{Admin made bob an owner} 0 juliet@capulet.lit}}}
 
+test webxdc-an-archives-info-is-not-told-as-new \
+    {the info rows a catch-up brings are in the history and told as no message <New>, as its other lines are not, those that waited for the app neither; a live one is, and what waited for an app that comes live} \
+    {*}$wx_common -body {
+        wx_floor [wx_ago 3600]
+        set ::wx_new {}
+        tacky listen -tag wx3 message <New> {apply {{ev} { lappend ::wx_new [dict getdef $ev -message content body [dict getdef $ev -message content type ""]] }}}
+        set app [list [j body -body https://up.example.com/a.xdc] [j x -ns jabber:x:oob { j url -body https://up.example.com/a.xdc }]]
+        wx_away [list [wx_archived w1 [wx_ago 90] $app] [wx_archived u1 [wx_ago 70] [wx_full "" "" "One."]]]
+        wx_away [list [wx_archived u2 [wx_ago 50] [wx_full "" "" "Two."]] [wx_archived m1 [wx_ago 40] [list [j body -body "a word"]] juliet@capulet.lit/phone 1]]
+        set out [list [llength [wx_infos juliet@capulet.lit]] $::wx_new]
+        wx_from_juliet u3 chat [wx_full "" "" "Three."]
+        lappend out $::wx_new
+        set ::wx_new {}
+        wx_join_room
+        wx_room_info bob occ-bob g1 "Early."
+        lappend out $::wx_new
+        wx_room_widget bob occ-bob $APP https://up.example.com/b.xdc w2
+        lappend out [lsort $::wx_new]
+    } -result {2 {} Three. {} {Early. media}}
+
 test webxdc-href-and-address-forms {clean_href keeps what stays in the app; jid_addr writes Android's Uri.encode with @/+ left alone; notify_text one line, bounded} -body {
     list [lmap h {index.html#about #a page.html?x=1:2 sub/p.html a%2fb
             /x //h/x http://x javascript:1 ../x a/../b %2e%2E/x a%2f..%2fb a\\b "a b" ""} { webxdc::clean_href $h }] \

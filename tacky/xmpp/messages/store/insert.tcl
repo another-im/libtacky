@@ -39,6 +39,7 @@ tacky::type tacky_messagestore_insert {
             set prevTs -1
             set expiring 0
             set threaded 0
+            set arrived 0
             foreach m $messages {
                 # The caller's word that the row is older than any row
                 # stored at its stamp (message.tcl CatchupPage: an archive
@@ -131,6 +132,7 @@ tacky::type tacky_messagestore_insert {
                 }
                 set prevTs $ts
                 lappend inserted $ts
+                if {$live} { set arrived 1 }
                 if {[dict getdef $m thread ""] ne ""} { set threaded 1 }
                 # A message a run counted as unreadable that another copy
                 # of it opened after all (message.tcl Open): out of the
@@ -150,9 +152,9 @@ tacky::type tacky_messagestore_insert {
             # -expiring: whether a row stored has a countdown running, the
             # only rows ephemeral's timer (Arm) has to look again for;
             # -threaded: whether one is in a XEP-0201 thread (message
-            # <Threads>).
+            # <Threads>); -live: whether one came live (ingestLive's word).
             $options(-client) bus publish messagestore:<Inserted> \
-                -jid $jid -timestamps $inserted -expiring $expiring -threaded $threaded
+                -jid $jid -timestamps $inserted -expiring $expiring -threaded $threaded -live $arrived
         }
         return [dict create confirmed $confirmed inserted $inserted]
     }
