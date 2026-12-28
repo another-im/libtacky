@@ -6129,7 +6129,11 @@ tacky::type tacky_message {
         if {![dict size [$self KeyWaitTable]]} return
         set ms [lindex $KeyWaitTriesMs [expr {min($KeyWaitTry, [llength $KeyWaitTriesMs] - 1)}]]
         if {![catch {$client conn connected_since} since] && $since > 0} {
-            dict for {- w} $KeyWaits { set ms [expr {min($ms, max(1, [$self KeyWaitActs $w $since]) * 1000)}] }
+            # (One whose time is over and which still waits: by the steps.)
+            dict for {- w} $KeyWaits {
+                set left [$self KeyWaitActs $w $since]
+                if {$left > 0} { set ms [expr {min($ms, $left * 1000)}] }
+            }
         }
         set KeyWaitTimer [tacky::clock after $ms [mymethod KeyWaitAgain]]
         incr KeyWaitTry

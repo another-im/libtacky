@@ -126,7 +126,7 @@
 #                            not the user's word; early P (since 1.5-rc7)
 #                            while no list has named the device, made known
 #                            by a key exchange or a bundle under P; marks
-#                            {T P} while lines it wrote, since T, are marked
+#                            {T P LEFT} while lines it wrote, since T, are marked
 #                            as of no listed device (strays.tcl)
 #   refused/<p>/<jid>/<dev>  {reason R at SECS}: the device's bundle under
 #                            p was refused (it does not verify, a :2 bundle

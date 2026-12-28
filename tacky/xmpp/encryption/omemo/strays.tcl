@@ -246,11 +246,15 @@ tacky::type tacky_omemo_strays {
     # list in names it, but it acts, and its lines count as any (`+` after the
     # key, messagestore ownChats).
     #
-    # `marks {T P}` in a device's row: lines of it have the mark, none of them
-    # sent before T (seconds), P the version it wrote under. It goes once the
-    # marks are taken back, so what failed is done at the next list. While the
-    # list is simply not in, the process that marked the first of them does
-    # not tell the host (Fresh); one that finds `marks` as it starts does.
+    # `marks {T P LEFT}` in a device's row: lines of it have the mark, none of
+    # them sent before T (seconds), P the version it wrote under; LEFT 1, or
+    # not there, whether a whole list has left the device out since. It goes
+    # once the marks are taken back, so what failed is done at the next list.
+    # The host is shown the mark of a device seen before only with LEFT: a
+    # list that is simply not in, as after each start, says nothing against
+    # it. That of one no list ever named it is not told while the process
+    # that marked the first of its lines waits (Fresh); one that finds `marks`
+    # as it starts tells it.
 
     # {jid device} -> 1.
     variable Fresh {}
@@ -283,24 +287,37 @@ tacky::type tacky_omemo_strays {
         if {$when <= 0} { set when [tacky::clock seconds] }
         set marks [dict getdef $row marks ""]
         if {$marks eq "" || $when < [lindex $marks 0]} {
-            if {[catch {$omemo PutRow $jid $dev [dict replace $row marks [list $when $p]]} err]} {
-                jlog warn "OMEMO $jid/$dev: its marked lines not noted, they stay marked: $err"
-            }
+            $self Mark $jid $dev [list $when $p {*}[lrange $marks 2 end]]
         }
     }
 
-    # A list leaves $dev out: the host is told of the marks its lines have.
+    # `marks` of $jid's $dev. The row in memory has it where the store failed:
+    # the next list goes by that, and the row's next write stores it.
+    method Mark {jid dev marks} {
+        set row [dict replace [$omemo Row $jid $dev] marks $marks]
+        if {[catch {$omemo PutRow $jid $dev $row} err]} {
+            jlog warn "OMEMO $jid/$dev: its marked lines not noted in the store: $err"
+            $omemo SetRow $jid $dev $row
+        }
+    }
+
+    # A list leaves $dev, seen before, out: the host is told of the marks its
+    # lines have, once.
     method left {jid dev} {
-        if {![dict exists $Fresh [list $jid $dev]]} return
         dict unset Fresh [list $jid $dev]
         set row [$omemo Row $jid $dev]
-        $self Lines show $jid [dict getdef $row key ""] [lindex [dict getdef $row marks 0] 0]
+        lassign [dict getdef $row marks ""] since p left
+        if {$since eq "" || $left eq "1"} return
+        $self Mark $jid $dev [list $since $p 1]
+        $self Lines show $jid [dict get $row key] $since
     }
 
     # The lines $jid wrote under $key since $since: the marks `lift`ed, or as
-    # they are (`show`); told where $tell. 0 where that failed.
+    # they are (`show`); told where $tell. 0 where that failed. A contact's are
+    # lifted in the whole chat: a correction marks a line of any age.
     method Lines {how jid key since {tell 1}} {
-        if {[catch {$client message UnlistedLines $how $jid $key [expr {$since - $MARKS_SLACK_S}] $tell} err]} {
+        set from [expr {$how eq "lift" && $jid ne [$omemo AccountJid] ? 0 : $since - $MARKS_SLACK_S}]
+        if {[catch {$client message UnlistedLines $how $jid $key $from $tell} err]} {
             jlog warn "OMEMO $jid: the marks of what a device wrote ($how) not done: $err"
             return 0
         }
@@ -345,7 +362,8 @@ tacky::type tacky_omemo_strays {
             dict unset Fresh [list $jid $dev]
             set new [dict remove $row {*}$out]
             if {$new ne $row} { $omemo PutRow $jid $dev $new }
-            if {$was && $says eq "left"} { $self Lines show $jid $key $since }
+            if {$says ne "left"} continue
+            if {![dict exists $row early]} { $self left $jid $dev } elseif {$was} { $self Lines show $jid $key $since }
         }
         if {$gone} { $omemo EmitTrustList $jid 1 }
     }
@@ -402,12 +420,14 @@ tacky::type tacky_omemo_strays {
     }
 
     # What untrusted_sender says of a row marked as from an unlisted device
-    # under $fp (message.tcl SenderUntrusted): 2, unlisted; but while this
-    # process waits for the list that says so (Fresh), as for any row of it.
+    # under $fp (message.tcl SenderUntrusted): 2, unlisted; but as for any row
+    # of a device seen before that no whole list has left out, or while this
+    # process waits for the list that says so (Fresh).
     method untrusted {jid fp} {
-        dict for {slot -} $Fresh {
-            lassign $slot j dev
-            if {$j eq $jid && [dict getdef [$omemo Row $jid $dev] key ""] eq $fp} {
+        dict for {dev row} [$omemo RowsOf $jid] {
+            if {[dict get $row key] ne $fp} continue
+            if {[dict exists $row early] ? [dict exists $Fresh [list $jid $dev]]
+                    : [lindex [dict getdef $row marks ""] 2] ne "1"} {
                 return [$omemo senderUntrusted $jid $fp]
             }
         }
