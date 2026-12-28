@@ -52,7 +52,8 @@ proc ::tacky::livekit::policy {sub args} {
 namespace eval ::tacky::livekit { namespace export session cryptor policy; namespace ensemble create }
 package provide tacky::livekit 0.1
 
-namespace eval ::vc::ws { variable Conns {}; variable Seq 0 }
+# Answer: what a dial comes to.
+namespace eval ::vc::ws { variable Conns {}; variable Seq 0; variable Answer {ok 1} }
 namespace eval ::tacky::core::net::ws {}
 proc ::tacky::core::net::ws::connect {url args} {
     # A refused dial says its URL, as tacky::core::net::ws's parse errors do.
@@ -60,7 +61,7 @@ proc ::tacky::core::net::ws::connect {url args} {
     set h ::vc::ws::h[incr ::vc::ws::Seq]
     lappend ::vc::ws::Conns [dict create url $url handle $h opts $args]
     proc $h {sub args} {}
-    after idle [list {*}[dict get $args -command] $h [dict create ok 1]]
+    after idle [list {*}[dict get $args -command] $h $::vc::ws::Answer]
     return $h
 }
 # The SFU's next frame: these LiveKit session events.
@@ -431,6 +432,27 @@ test muxvoice-a-full-channel-is-said-with-its-condition \
         list [dict get $w -code] [dict get $w -reason] [llength [emitted <StartFailed>]] [llength [emitted <Left>]] \
             [llength $::vc::ws::Conns]
     } -result {channel-full {The voice channel is full} 1 1 0}
+
+test muxvoice-a-refused-sfu-connection-has-a-code \
+    {a channel's media server that answers the dial with an HTTP status: <Warning> code sfu-refused with the status and <Left>; a server not reached has no code} \
+    {*}$vc_env -body {
+        set out {}
+        try {
+            foreach {kind why} {
+                handshake "the server answered 500 Internal Server Error"
+                io        "the browser could not open the WebSocket (1006)"
+                timeout   "no answer to the upgrade in time"
+            } {
+                set ::vc::ws::Answer [dict create ok 0 kind $kind error $why]
+                set ::_emitted {}
+                c groupcall join -jid $VC
+                pump
+                set w [lindex [emitted <Warning>] 0]
+                lappend out [list [dict getdef $w -code ""] [dict getdef $w -status ""] [dict get $w -kind] [llength [emitted <Left>]]]
+            }
+        } finally { set ::vc::ws::Answer {ok 1} }
+        set out
+    } -result {{sfu-refused 500 muxvoice 1} {sfu-refused {} muxvoice 1} {{} {} muxvoice 1}}
 
 test muxvoice-a-refusal-for-a-non-member-or-a-ban-says-so \
     {a <join/> refused forbidden with <not-member/> or <banned/> is a <Warning> whose code is the app condition, in words} \

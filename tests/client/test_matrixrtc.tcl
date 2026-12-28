@@ -127,7 +127,7 @@ namespace eval ::tacky::matrixrtc {
 }
 package provide tacky::matrixrtc 0.1
 
-namespace eval ::mxr::ws { variable Conns {}; variable Sent {}; variable Seq 0; variable Fail "" }
+namespace eval ::mxr::ws { variable Conns {}; variable Sent {}; variable Seq 0; variable Fail ""; variable Kind refused }
 namespace eval ::tacky::core::net::ws {}
 proc ::tacky::core::net::ws::connect {url args} {
     set h ::mxr::ws::h[incr ::mxr::ws::Seq]
@@ -141,7 +141,7 @@ proc ::tacky::core::net::ws::connect {url args} {
     # tacky::core::net::ws's shapes: CB H {ok 1 protocol P ...} or
     # {ok 0 kind K error E}; events EV H {type ...}.
     if {$::mxr::ws::Fail ne ""} {
-        after idle [list {*}[dict get $args -command] $h [dict create ok 0 kind refused error $::mxr::ws::Fail]]
+        after idle [list {*}[dict get $args -command] $h [dict create ok 0 kind $::mxr::ws::Kind error $::mxr::ws::Fail]]
     } else {
         after idle [list {*}[dict get $args -command] $h [dict create ok 1 protocol "" peer 192.0.2.1 port 443 tls 1 exception 0 pinned 0]]
     }
@@ -161,6 +161,7 @@ proc ::mxr::ws::reset {} {
     variable Conns {}
     variable Sent {}
     variable Fail ""
+    variable Kind refused
 }
 
 # The LiveKit session's events, fed in as the SFU's next frame.
@@ -1036,6 +1037,44 @@ test matrixrtc-a-dropped-socket-is-resumed-with-the-sid \
         while {![llength [::mxr::ev <Left>]] && [clock milliseconds] - $t0 < 2000} { ::mxr::wait 20 }
         lappend out [llength $::mxr::ws::Conns] [lmap e [::mxr::ev <Left>] { string match "*could not be reached again*" [dict get $e -reason] }]
     } -result {1 2 wss://sfu.example.org/rtc?access_token=JWT-1&protocol=17&reconnect=1 4 1}
+
+test matrixrtc-a-refused-sfu-connection-has-a-code \
+    {the SFU answering the first dial with an HTTP status: <Warning> code sfu-refused with the status, one with no status in a browser, which does not say why; no code for a server not reached or one that hung up; in a call whose resume runs out, the same} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {10 20}
+        set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 60
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        set out {}
+        foreach {in kind why} {
+            0 handshake "the server answered 500 Internal Server Error"
+            0 handshake "the server answered 401 Unauthorized"
+            0 io        "the browser could not open the WebSocket (1006)"
+            0 refused   "connection refused"
+            0 handshake "the server hung up before answering the upgrade"
+            1 handshake "the server answered 503 Service Unavailable"
+            1 refused   "connection refused"
+        } {
+            set ::mxr::ws::Kind $kind
+            if {!$in} { set ::mxr::ws::Fail $why }
+            c groupcall join -jid $::mxg::BOBJID
+            ::mxg::pump
+            if {$in} {
+                ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+                    ice_servers {} participants {}]
+                set ::mxr::ws::Fail $why
+                ::mxr::ws::event [dict create type close code 1006 reason gone]
+            }
+            set t0 [clock milliseconds]
+            while {![llength [::mxr::ev <Left>]] && [clock milliseconds] - $t0 < 2000} { ::mxr::wait 20 }
+            set w [lindex [::mxr::ev <Warning>] end]
+            lappend out [list [dict getdef $w -code ""] [dict getdef $w -status ""] [dict get $w -kind] \
+                [string match "*$why*" [dict get $w -reason]] [llength [::mxr::ev <Left>]]]
+            set ::mxr::ws::Fail ""
+            set ::_emitted {}
+        }
+        set out
+    } -result {{sfu-refused 500 matrixrtc 1 1} {sfu-refused 401 matrixrtc 1 1} {sfu-refused {} matrixrtc 1 1} {{} {} matrixrtc 1 1} {{} {} matrixrtc 1 1} {sfu-refused 503 matrixrtc 1 1} {{} {} matrixrtc 1 1}}
 
 test matrixrtc-a-resume-backs-off-until-the-sfu-is-back \
     {an SFU down for longer than the first tries (a restart) is tried again after growing delays, and the session's Reconnected puts the call back in joined with the back-off started over} \

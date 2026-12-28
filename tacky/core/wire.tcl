@@ -846,6 +846,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/<Joined>      {dict {focus {dict {}}}}
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}
         groupcall/<ScreenShare> {dict {enabled bool self bool}}
+        groupcall/<Warning>     {dict {status int}}
         groupcall/<StreamWatch> {dict {watching bool}}
         media/<HostCommand>     {dict {iceServers list on bool relayOnly bool e2ee bool volume double inputVolume double outputVolume double index int enabled bool ratchetWindowSize int failureTolerance int keyRingSize int sharedKey bool}}
         debugtap/<Stanza>       {dict {tap int stanza node}}

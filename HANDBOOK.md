@@ -3062,6 +3062,8 @@ screen turned on meanwhile is added when the path is back, unless it is
 turned off again first. A page or an app that holds the connection should
 do the same: a line libwebrtc is given while the connection state is
 `disconnected` or `failed` may never send, for as long as the line is there.
+The peer's own camera is answered after three seconds at most, the path back
+or not. Ours then goes on a second video content of the call.
 Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
 
@@ -3210,7 +3212,7 @@ Events:
                              watching: bool, kind?: string}
     groupcall <VideoPreview> {acc: jid, jid: jid, chat?: jid, id?: string, name?: string}
     groupcall <Warning> {acc: jid, jid: jid, reason: string, code?: string, kind?: string,
-                         nick?: string, pinned?: string, track?: string}
+                         nick?: string, pinned?: string, status?: int, track?: string}
 
 - `<AudioLevels>`: Who speaks, for a speaking indicator (since 1.3.0): while we are in the call, at most four a second and only when a level changed (at two decimals). A Muji call asks each leg's media (tacky::media audioLevel: the webrtc backend measures it, the host app and the page report it if they do, datachannel does not), a MatrixRTC call says what its server's speaker updates say. Nothing is said while nothing is known.
 - `<Changed>`: A room's call changed: someone came, went or finished preparing. Room-level, for every room we are in, in the call or not: what a "call in progress, join" banner watches.

@@ -4,6 +4,9 @@
 
 Changes since 1.5-rc6.
 
+For the host application
+- matrix, muxvoice: a call whose media server refused the connection is told with the `<Warning>` `code` `sfu-refused`, and `status`, the HTTP status it answered; it was in English words alone. A browser does not say why a connection did not open: there the code comes without a status, also for a server that could not be reached
+
 Fixes
 - groupcall: joining from an invitation whose `<invite/>` has no id of its own tells the caller so (`<accept/>`), and leaving does too (`<left/>`). They name the invitation's message, as `<reject/>` did already (#171)
 - message: a line of ours a room showed without a stanza-id (its archive off, or failing for a moment) is not sent again on the next new stream. It was, since 1.5-rc5, when the archive had other lines of ours: everybody saw it twice. That the room showed it is kept with the message (`chat_message.room_shown`, added to the store in place)

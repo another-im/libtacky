@@ -540,11 +540,26 @@ tacky::type::macro livekit_engine {ns} {
         if {![$self Current $jid $n] || [dict get $Sess $jid ws] ne $h} return
         if {![dict getdef $r ok 0]} {
             dict set Sess $jid ws ""
-            $self WsLost $jid [dict getdef $r error "no connection"]
+            $self WsLost $jid [dict getdef $r error "no connection"] [Refused $r]
             return
         }
         $self Flush $jid
         $self ArmTick $jid
+    }
+
+    # The <Warning> args a dial that failed so gives a call it ends, `code`
+    # and `status`: {} unless the server answered the Upgrade with an HTTP
+    # status. A browser says of no dial why it failed, so there the code goes
+    # alone, whatever it was. The words are tacky-core's (net/ws/session.rs
+    # handshake_failure, net/ws/browser.rs on_close).
+    proc Refused {r} {
+        set why [dict getdef $r error ""]
+        if {[dict getdef $r kind ""] eq "handshake"
+                && [regexp {^the server answered ([1-5][0-9][0-9])\M} $why -> status]} {
+            return [list code sfu-refused status $status]
+        }
+        if {[string match "the browser could not open the WebSocket*" $why]} { return {code sfu-refused} }
+        return {}
     }
 
     # The socket's events: binary frames for the session; `error` says what
@@ -611,8 +626,9 @@ tacky::type::macro livekit_engine {ns} {
 
     # A WebSocket gone: resumed with the session's sid after the next
     # back-off delay, while RESUME_BUDGET_MS since the drop allows it (an
-    # SFU restarting takes seconds; tries at once would all miss it).
-    method WsLost {jid why} {
+    # SFU restarting takes seconds; tries at once would all miss it). REFUSED:
+    # what Refused says of the dial.
+    method WsLost {jid why {refused {}}} {
         # The dial URL carries the token (?access_token=): never in a log
         # line or a <Warning>.
         set why [Redact $why]
@@ -623,7 +639,7 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict get $s ws] ne ""} { catch {[dict get $s ws] close} }
         if {[dict get $s state] eq "leaving"} return
         if {[dict get $s state] eq "connecting" && [dict get $s sid] eq ""} {
-            $self Fail $jid "" "the call's server dropped us ($why)"
+            $self Fail $jid [dict getdef $refused code ""] "the call's server dropped us ($why)" [dict getdef $refused status ""]
             return
         }
         if {[dict get $s resume] ne ""} return
@@ -638,7 +654,8 @@ tacky::type::macro livekit_engine {ns} {
         set delays [V RESUME_DELAYS_MS]
         set delay [lindex $delays [expr {min($tries, [llength $delays] - 1)}]]
         if {$now - $lost + $delay > [V RESUME_BUDGET_MS]} {
-            $self Fail $jid "" "the call's server could not be reached again ($why)"
+            $self Fail $jid [dict getdef $refused code ""] "the call's server could not be reached again ($why)" \
+                [dict getdef $refused status ""]
             return
         }
         dict set Sess $jid tries [expr {$tries + 1}]
@@ -2112,12 +2129,12 @@ tacky::type::macro livekit_engine {ns} {
 
     # A join or a call that cannot go on: a <Warning> (CODE the warning's
     # code, "" for none), then out.
-    method Fail {jid code why} {
+    method Fail {jid code why {status ""}} {
         if {![dict exists $Sess $jid]} return
         jlog inform "[$self LogTag]: $jid: $why"
         dict set Sess $jid warning $why
         $client emit groupcall <Warning> -jid $jid -reason $why -kind [$self Kind $jid] \
-            {*}[expr {$code eq "" ? {} : [list -code $code]}]
+            {*}[expr {$code eq "" ? {} : [list -code $code]}] {*}[expr {$status eq "" ? {} : [list -status $status]}]
         if {[dict get $Sess $jid ours] && [dict get $Sess $jid state] eq "joining"} {
             $client emit groupcall <StartFailed> -chat [$self ChatOf $jid] -reason $why -kind [$self Kind $jid]
         }

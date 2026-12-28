@@ -312,6 +312,8 @@ What `tacky/xmpp/networks/matrix/matrixrtc.tcl` does with the above (`proc` and
   address unless the installation setting `matrix_rtc_private_focus` is
   `1` (which allows private addresses, never plain `http` or `ws`). The
   SFU URL the JWT service answers must be `wss` under the same rule. No focus: `groupcall <Warning>` `no-focus` and no join.
+  An SFU that answers our WebSocket with an HTTP status (LiveKit over a limit of its own: a plain 500): `sfu-refused` with
+  `status`, and out of the call.
 - **Token** (`FetchToken`): generation A `<openid/>`, then `POST
   {livekit_service_url}/sfu/get` with `{"room", "openid_token":
   {access_token, token_type, matrix_server_name, expires_in}, "device_id"}`
