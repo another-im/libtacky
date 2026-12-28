@@ -172,6 +172,13 @@ tacky::type mock_conn {
         return $readyAt
     }
 
+    # As the real conn: when the session was bound, kept by a resume.
+    variable boundAt 0
+    method session_since {} {
+        if {$mockState ne "connected"} { return 0 }
+        return $boundAt
+    }
+
     # The XML console, as the real conn's (connection.tcl `console`): the
     # session's redaction and truncation are console.tcl's and are not
     # mimicked; the mock writes each stanza out with the stream's own writer
@@ -399,6 +406,7 @@ tacky::type mock_conn {
 
     method fire_ready {resumed} {
         set readyAt [clock milliseconds]
+        if {!$resumed || !$boundAt} { set boundAt [expr {max($readyAt, $boundAt + 1)}] }
         $self fire_state connected
         if {$options(-onready) ne ""} {
             {*}$options(-onready) $resumed

@@ -618,4 +618,183 @@ test tierkeep-a-first-sign-in-encrypted-at-once-hears-pep \
         list [[tacky client $A] tier] $readies [::test::tierkeep::until {$chat in $events} 10000]
     } -result {full 1 1}
 
+# What an unlock on the kept stream asks (2026-12-28: a phone's asked some
+# 370 requests and 0.9 MB each time, 300 of them the same as two minutes
+# before). A has two rooms with lines and one whose archive holds only
+# what makes no row (a line with a hint and no body), contacts, and read
+# points naming messages that made no row.
+namespace eval ::test::tierkeep {
+    variable asked {}
+    variable asking 0
+    variable gotBytes 0
+    variable gotResults 0
+
+    # One request as `type ADDRESS namespace node`, the shape of a mam query
+    # beside it.
+    proc askShape {node} {
+        variable A
+        set to [dict getdef [dict get $node attrs] to ""]
+        set child [lindex [dict get $node children] 0]
+        if {$child eq ""} { return "" }
+        set ns [dict getdef [dict get $child attrs] xmlns [dict getdef $child ns ""]]
+        set what [xsearch $child items -get @node]
+        if {$what eq ""} { set what [xsearch $child -get @node] }
+        set more {}
+        foreach v [xsearch $child x field -gather @var] { if {$v ne "FORM_TYPE"} { lappend more $v } }
+        foreach t {before after} {
+            if {[llength [xsearch $child set $t]]} { lappend more $t }
+        }
+        list [dict getdef [dict get $node attrs] type ""] $to $ns $what {*}$more
+    }
+    proc onAsk {cmd op} {
+        variable asking
+        variable asked
+        variable bHandle
+        variable T
+        if {!$asking} return
+        set h [lindex $cmd 1]
+        if {$h eq $bHandle || ($T ne "" && $h eq [$T conn Handle])} return
+        set node [lindex $cmd 2]
+        if {[dict get $node tag] ne "iq" || [dict getdef [dict get $node attrs] type ""] ni {get set}} return
+        lappend asked [askShape $node]
+    }
+    proc onGot {cmd op} {
+        variable asking
+        variable bHandle
+        variable T
+        variable gotBytes
+        variable gotResults
+        if {!$asking} return
+        set h [lindex $cmd end-1]
+        if {$h eq $bHandle || ($T ne "" && $h eq [$T conn Handle])} return
+        set ev [lindex $cmd end]
+        if {[dict get $ev type] ne "stanza"} return
+        incr gotBytes [string length [::tacky::core::xml::write [dict get $ev node]]]
+        incr gotResults [llength [xsearch [dict get $ev node] result -ns urn:xmpp:mam:2]]
+    }
+    # Lock, WHILE run, unlock; the requests of the unlock.
+    proc lockUnlock {{while {}} {ms 4000}} {
+        variable A
+        variable K2
+        variable asking
+        variable asked
+        variable gotBytes
+        variable gotResults
+        backend storage close_main
+        until {[[tacky client $A] conn state] eq "connected"} 20000
+        settle 2000
+        uplevel 1 $while
+        set asked {}
+        set gotBytes 0
+        set gotResults 0
+        set asking 1
+        backend storage unlock -mainKey $K2
+        until {[[tacky client $A] conn state] eq "connected"} 20000
+        settle $ms
+        set asking 0
+        return $asked
+    }
+    # The requests of LOG that match the glob patterns (type to ns node more).
+    proc asksOf {log args} {
+        set out {}
+        foreach shape $log {
+            set hit 1
+            foreach p $args v [lrange $shape 0 [llength $args]-1] {
+                if {![string match $p $v]} { set hit 0; break }
+            }
+            if {$hit} { lappend out $shape }
+        }
+        return $out
+    }
+    proc setupAsks {} {
+        setupMds
+        variable A
+        variable B
+        variable ROOM
+        variable asked {}
+        variable quiet tierkeepquiet@conference.example.local
+        set a [tacky client $A]
+        $a bookmarks item -jid $ROOM -autojoin 1 -nick phone
+        set v [namespace current]::_joined
+        ::tk_b write [j presence -to $quiet/bee { j x -ns http://jabber.org/protocol/muc }]
+        settle 1000
+        ::tk_b write [j iq -type set -to $quiet -id q1 {
+            j query -ns http://jabber.org/protocol/muc#owner { j x -ns jabber:x:data -type submit }
+        }]
+        settle 1000
+        for {set i 0} {$i < 3} {incr i} {
+            ::tk_b write [j message -to $quiet -type groupchat -id q$i[clock microseconds] {
+                j silent -ns urn:example:silent
+                j store -ns urn:xmpp:hints
+            }]
+        }
+        $a bookmarks item -jid $quiet -autojoin 1 -nick phone
+        until {[$a muc is_joined -jid $quiet]} 20000
+        set tag [clock milliseconds]
+        burst 12 $tag
+        for {set i 0} {$i < 5} {incr i} {
+            ::tk_b write [j message -to $A -type chat -id d$i$tag [list j body -body "direct $i $tag"]]
+        }
+        until {[row [tacky client $A] $B "direct 4 $tag"] ne ""} 20000
+        settle 2000
+        trace add execution ::tacky::xmpp::session::send enter ::test::tierkeep::onAsk
+        mock_trace add ::conn OnEvent enter ::test::tierkeep::onGot
+    }
+    proc cleanupAsks {} {
+        catch {trace remove execution ::tacky::xmpp::session::send enter ::test::tierkeep::onAsk}
+        catch {mock_trace remove ::conn OnEvent enter ::test::tierkeep::onGot}
+        cleanupMds
+    }
+    proc measureAsks {name log} {
+        variable gotBytes
+        variable gotResults
+        measure "$name asks [llength $log] bytes_in $gotBytes archive_results $gotResults"
+        foreach shape [lsort $log] { measure "  $name $shape" }
+    }
+}
+
+test tierkeep-an-unlock-asks-only-what-it-cannot-know \
+    {two locks and unlocks with nothing said between: no archive result comes again at the second} \
+    -constraints {withServer notMongoose} \
+    -setup ::test::tierkeep::setupAsks -cleanup ::test::tierkeep::cleanupAsks -body {
+        ::test::tierkeep::measureAsks first [::test::tierkeep::lockUnlock]
+        set log [::test::tierkeep::lockUnlock]
+        ::test::tierkeep::measureAsks second $log
+        set ::test::tierkeep::gotResults
+    } -result 0
+
+# How many of $chat's rows end in TAG, of the newest 300.
+proc ::test::tierkeep::rowsOf {chat tag} {
+    variable A
+    set n 0
+    foreach m [dict get [[tacky client $A] message messagestore get latest $chat 300] messages] {
+        if {[string match "* $tag" [::test::helpers::msgText $m]]} { incr n }
+    }
+    return $n
+}
+
+test tierkeep-what-was-said-during-a-lock-is-read-at-the-unlock \
+    {a second lock with lines in a room, one in the room whose archive made no row, and direct ones, then a third with more room lines than one page: every one is there once} \
+    -constraints {withServer notMongoose} \
+    -setup ::test::tierkeep::setupAsks -cleanup ::test::tierkeep::cleanupAsks -body {
+        namespace upvar ::test::tierkeep A A ROOM ROOM B B quiet quiet
+        ::test::tierkeep::lockUnlock
+        set t1 few[clock milliseconds]
+        ::test::tierkeep::lockUnlock {
+            ::test::tierkeep::burst 3 $t1
+            ::tk_b write [j message -to $quiet -type groupchat -id s$t1 {
+                j silent -ns urn:example:silent
+                j store -ns urn:xmpp:hints
+            }]
+            ::tk_b write [j message -to $quiet -type groupchat -id r$t1 [list j body -body "quiet $t1"]]
+            ::tk_b write [j message -to $A -type chat -id d$t1 [list j body -body "direct $t1"]]
+            ::test::tierkeep::settle 1500
+        }
+        set seen [list [::test::tierkeep::rowsOf $ROOM?join $t1] \
+            [::test::tierkeep::rowsOf $quiet?join $t1] [::test::tierkeep::rowsOf $B $t1]]
+        set t2 many[clock milliseconds]
+        ::test::tierkeep::lockUnlock { ::test::tierkeep::burst 70 $t2; ::test::tierkeep::settle 1500 } 8000
+        lappend seen [::test::tierkeep::rowsOf $ROOM?join $t2]
+    } -result {3 1 1 70}
+
 cleanupTests

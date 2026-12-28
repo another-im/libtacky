@@ -5461,6 +5461,46 @@ test closemain-a-full-inbox-still-tells-of-messages-and-reads \
             [closetest_inbox alice@example.com]
     } -result {bob@example.com bob@example.com 0}
 
+# Where the first question for the account's archive in $written reads from:
+# {after ID} on from a row, {peek} the newest page.
+proc keep_walk {written} {
+    foreach st $written {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne ""} continue
+        if {![llength [xsearch $st query -ns urn:xmpp:mam:2]]} continue
+        if {[llength [xsearch $st query set before]]} { return peek }
+        return [list after [xsearch $st query set after -get body]]
+    }
+    return none
+}
+
+test keep-an-unlock-reads-the-archive-on-from-where-it-was-read-to \
+    {the account's archive read through on this session up to s12, its newest row s9: the unlock asks after s12; read through on another session, or a message dropped by the call tier, it asks the newest page} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        $a conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m9 {
+            j body -body nine
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id s9
+        }]
+        set out {}
+        foreach case {same other dropped} {
+            set a [t client alice@example.com]
+            set since [$a sessionSince]
+            tacky::kept::put $a message read_to [list [expr {$case eq "other" ? $since - 1 : $since}] s9 s12]
+            t storage close_main
+            set c [t client alice@example.com]
+            if {$case eq "dropped"} {
+                fulltest_caps {MAX_ROWS 0} {
+                    $c conn feed [closetest_chat alice@example.com peer@example.com/phone m10 ten]
+                }
+            }
+            $c conn clear
+            t storage unlock -mainKey $K2
+            lappend out $case [keep_walk [[t client alice@example.com] conn get_written]]
+        }
+        set out
+    } -result {same {after s12} other peek dropped peek}
+
 test closemain-a-full-inbox-still-tells-of-the-archive-walks-messages \
     {with a full inbox the walk tells the messages of all its pages and keeps none; the next session goes on after them, and the cursor of what is kept stays} \
     {*}$tiers_env -body {

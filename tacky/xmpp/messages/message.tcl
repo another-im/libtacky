@@ -531,6 +531,10 @@ tacky::type tacky_message {
     # page is a round trip, which on a phone is the walk's cost as much as
     # the processing: 2,000 missed messages are 8 pages rather than 40.
     typevariable ForwardPageMax 250
+    # What an unlock's client asks for after the last id it holds, on the
+    # session it had (accountwalk.tcl OnwardFrom); more than that is peeked
+    # at first.
+    typevariable OnwardPageMax 50
     # How many stranger-dropped results one account run keeps for a later
     # page that may show we wrote to their sender (HoldStranger).
     typevariable StrangerHeldMax 500

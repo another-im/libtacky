@@ -537,6 +537,9 @@ tacky::type tacky_client {
     # question for one of them still on its way is answered here.
     variable AdoptSaid {}
 
+    # How many messages the call tier this stream comes from had to drop.
+    variable AdoptDropped 0
+
     # The constructor's half of an adoption: HANDOVER is what HandOver
     # returned; the conn's callbacks are pointed here.
     method Adopt {handover callbacks} {
@@ -548,6 +551,7 @@ tacky::type tacky_client {
         set WirePresence [dict get $handover wirepresence]
         set AdoptIqCounter [dict getdef $handover iqcounter ""]
         set AdoptSaid [dict getdef $handover said {}]
+        set AdoptDropped [dict getdef $handover dropped 0]
         if {[dict getdef $handover ackheld 0]} { $self HoldAcks }
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
@@ -615,7 +619,7 @@ tacky::type tacky_client {
         if {[$self has caps]} { set said [$caps said] }
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
             wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld \
-            said $said]
+            said $said dropped $CallTierDropped]
     }
 
     # Held, and not yet handled: the conn's count for it waits until the
@@ -674,6 +678,18 @@ tacky::type tacky_client {
     # the stream's, not this client's: it stays as the handover said until
     # a new connection's ready (OnReady), whose Connected rewound the count.
     method readyAdopted {} { return $ReadyAdopted }
+
+    # The server's session this client is on, by when it was bound (conn
+    # session_since), 0 while there is none. What a full client noted under
+    # it in the account's own store -- which a lock shuts, so nothing stays
+    # in memory -- holds for the full client after the lock too.
+    method sessionSince {} {
+        if {[catch {$conn session_since} since] || ![string is entier -strict $since]} { return 0 }
+        return $since
+    }
+
+    # Whether the call tier before this client had to drop a message.
+    method adoptDropped {} { return $AdoptDropped }
 
     method AdoptedReady {} {
         set ModulesFresh 0

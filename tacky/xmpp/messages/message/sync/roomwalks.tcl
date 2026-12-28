@@ -5,7 +5,9 @@ if 0 {
 
     At the join a room's newest page comes first (the peek, OnMucPeek), so
     it draws within one round trip; with nothing of the room stored that
-    page is all it gets. With a stored row the peek did not reach, the span
+    page is all it gets. A room joined again after a lock (an unlock's client,
+    on the session the room was read on before) is read on from there instead
+    (OnwardFrom). With a stored row the peek did not reach, the span
     between is unknown, a hole stands under the peek, and the room's walk
     fills it forward from that row (OnMucCatchupForward), in line behind the
     account's walk and at most MaxRoomWalks at once, the room with the
@@ -186,7 +188,8 @@ tacky::type tacky_message_roomwalks {
             # settled before the page came. Read now it opens or fails as
             # it would have before peeks; the room's own rows before it
             # are none.
-            $self MucCatchupPage $roomChatJid $run
+            set from [$self OnwardFrom $roomChatJid ""]
+            if {$from ne ""} { $self AskOnward $roomChatJid $run $from 0 } else { $self MucCatchupPage $roomChatJid $run }
             return
         }
         # What its walk tries should the archive not know the id, read before
@@ -208,9 +211,85 @@ tacky::type tacky_message_roomwalks {
         if {[$self RoomFrontier $roomChatJid get] eq ""} {
             $self RoomFrontier $roomChatJid set $start
         }
+        set from [if {$lost eq ""} { $self OnwardFrom $roomChatJid $start }]
+        if {$from ne ""} { $self AskOnward $roomChatJid $run $from 1 } else { $self AskPeek $roomChatJid $run $start }
+    }
+
+    method AskPeek {roomChatJid run start} {
         $client mam queryChat $roomChatJid -before {} -max 50 \
             -start [$self RoomPeekStart $start] \
             -command [list $message stanzaids afterRooms [mymethod OnMucPeek $roomChatJid $run]]
+    }
+
+    # ---- read on after a lock ----------------------------------------------
+
+    # A lock replaces the client and its call tier keeps no rooms, so each
+    # unlock joins them all again on the session it had. What the room said
+    # up to where its archive was read then is known: only what came since is
+    # asked for, one page after that id, in place of the peek, whose margin
+    # (RoomPeekStart) brought the same lines at every unlock. The page
+    # complete, there is no gap; one that is not (much was said) is left, and
+    # the peek and the walk run as at any join.
+    #
+    # Where it was read to is kept in the store, under the session
+    # (module_state room_read/<room chat>: {SESSION ROW ID}): the newest
+    # result ID as the read ended, and ROW, the room's newest stored row then
+    # ("" for none: a room whose lines make no row). While that row is still
+    # the newest the cursor is ID, past what made none; else the row. Another
+    # session knows nothing by it: what was said between the two came to
+    # nobody. Nor is it used where the room does not say whose its ids are,
+    # or for what the store lost.
+    method OnwardFrom {roomChatJid start} {
+        if {![$client readyAdopted] || [$message stanzaids unsaid [regsub {\?join$} $roomChatJid {}]] ne "0"} { return "" }
+        lassign [tacky::kept::get $client room_read $roomChatJid] since row id
+        if {$since eq "" || $since ne [$client sessionSince]} { return "" }
+        set at ""
+        if {$start ne ""} {
+            if {[dict get $start mode] ne "after"} { return "" }
+            set at [dict get $start value]
+        }
+        if {$at eq $row && $id ne ""} { return $id }
+        return $at
+    }
+
+    # The room's archive is read up to $id, "" for up to the newest row.
+    method ReadTo {roomChatJid id} {
+        set since [$client sessionSince]
+        if {!$since} return
+        set row [$self NewestId $roomChatJid]
+        if {$id eq ""} { set id $row }
+        set at [list $since $row $id]
+        if {$at eq [tacky::kept::get $client room_read $roomChatJid]} return
+        tacky::kept::put $client room_read $roomChatJid $at
+    }
+
+    method NewestId {roomChatJid} {
+        set ts [lindex [$store newestArchived $roomChatJid] 1]
+        if {$ts eq ""} { return "" }
+        $store cursorServerId $roomChatJid after $ts
+    }
+
+    method AskOnward {roomChatJid run from peek} {
+        $client mam queryChat $roomChatJid -after $from -max 50 \
+            -command [list $message stanzaids afterRooms [mymethod OnMucOnward $roomChatJid $run $from $peek]]
+    }
+
+    method OnMucOnward {roomChatJid run from peek mamResult} {
+        if {![$syncs current $roomChatJid $run]} return
+        # Left meanwhile: OnMucPeek closes it.
+        set in [dict exists $RoomWalkStart $roomChatJid]
+        if {[dict exists $mamResult error] || ![dict get $mamResult complete]} {
+            if {!$peek} {
+                $self MucCatchupPage $roomChatJid $run
+            } elseif {$in} {
+                $self AskPeek $roomChatJid $run [dict get $RoomWalkStart $roomChatJid]
+            } else {
+                $self OnMucPeek $roomChatJid $run $mamResult
+            }
+            return
+        }
+        if {[dict getdef $mamResult last ""] eq ""} { dict set mamResult last $from }
+        if {$peek} { $self OnMucPeek $roomChatJid $run $mamResult 1 } else { $self OnMucCatchup $roomChatJid $run $mamResult }
     }
 
     # A room left (OnMucLeft): $roomJid as muc named it.
@@ -505,7 +584,10 @@ tacky::type tacky_message_roomwalks {
     # no gap and no walk. Else an `older` hole
     # below it marks the span between, which paging fills on demand until
     # the room's walk, put in line here, comes through it.
-    method OnMucPeek {roomChatJid run mamResult} {
+    #
+    # $onward 1: no peek but all that followed where the room was read to
+    # (OnMucOnward).
+    method OnMucPeek {roomChatJid run mamResult {onward 0}} {
         if {![$syncs current $roomChatJid $run]} return
         if {![dict exists $RoomWalkStart $roomChatJid]} {
             # Left while the page was in flight (OnMucLeft): nothing to
@@ -549,7 +631,9 @@ tacky::type tacky_message_roomwalks {
             # server's, so the two say nothing of order between them --
             # nor does the server's `complete` under the page's start
             # bound, our clock's too (RoomPeekStart).
-            if {[dict get $start mode] eq "after"} {
+            if {$onward} {
+                set gap 0
+            } elseif {[dict get $start mode] eq "after"} {
                 set gap [expr {[dict get $start value] ni [ProvenIds $mamResult]}]
             } else {
                 # From a stamp (a pending send's, a wake's, a stored
@@ -564,6 +648,7 @@ tacky::type tacky_message_roomwalks {
             } else {
                 $self RoomPlace $roomChatJid [dict getdef $mamResult last ""] $top [dict getdef $mamResult place {}]
                 $walkstarts lostRead $roomChatJid [dict getdef $start lost ""]
+                $self ReadTo $roomChatJid [dict getdef $mamResult last ""]
             }
         }
         set n [dict getdef $perChatCount $roomChatJid 0]
@@ -814,6 +899,7 @@ tacky::type tacky_message_roomwalks {
         }
         $self RoomPlace $roomChatJid $last $top [dict getdef $mamResult place {}]
         $walkstarts lostRead $roomChatJid [dict getdef [dict getdef $RoomWalking $roomChatJid {}] lost ""]
+        $self ReadTo $roomChatJid [if {$last ne ""} {string cat $last} else {string cat $after}]
         $syncs settled $roomChatJid $count
     }
 
@@ -980,6 +1066,7 @@ tacky::type tacky_message_roomwalks {
         # Nothing in it yet: whatever it will say is news, by any clock.
         if {[lindex [$store newestArchived $roomChatJid] 1] eq ""} { $self Came $roomChatJid {0 1} }
         $self HistoryRead $roomChatJid
+        $self ReadTo $roomChatJid [dict getdef $mamResult last ""]
         $syncs settled $roomChatJid $n
     }
 }

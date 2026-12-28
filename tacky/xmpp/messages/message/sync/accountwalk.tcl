@@ -201,7 +201,9 @@ tacky::type tacky_message_accountwalk {
     method fresh {} {
         set BookmarksSeen 0
         $self gapReset
-        set PresenceSeen 0
+        # A stream kept across a lock is available all along: no initial
+        # presence goes out, and none comes back to wait for.
+        set PresenceSeen [expr {[$client readyAdopted] && [$client presenceSaid]}]
     }
 
     # The stream is gone: a settle waiting for the gap is the drop's to settle
@@ -414,7 +416,55 @@ tacky::type tacky_message_accountwalk {
         } else {
             set acc [$self CatchupFromStart $acc]
         }
+        set from [if {![dict exists $acc suspectTs] && $pendingTs eq "" && [dict get $acc lost] eq "" && !$safe} {
+            $self OnwardFrom $anchorSid }]
+        if {$from ne ""} {
+            $client mam query -after $from -max $::tacky_message::OnwardPageMax \
+                -command [list $message stanzaids afterRooms [mymethod OnOnward $acc]]
+            return
+        }
         $self CatchupQuery $acc 1 [mymethod OnPeek $acc 1]
+    }
+
+    # An unlock's client on the session the archive was read through on
+    # before the lock (module_state message/read_to: {SESSION ROW ID}, ID the
+    # newest result as that run ended, ROW the newest stored row's id then):
+    # what it stored since came live on that same session, so all it can lack
+    # lies after the anchor, or after ID while the anchor is still ROW, past
+    # the receipts that made no row. One page of that in place of the peek and
+    # its margin; a page that is not all of it is left and the peek asked.
+    # Not where the call tier had to drop a message (its inbox full, a
+    # stranger's): the archive alone has that one, and may have it before the
+    # anchor.
+    method OnwardFrom {anchorSid} {
+        if {$anchorSid eq "" || ![$client readyAdopted] || [$client adoptDropped]} { return "" }
+        lassign [tacky::kept::get $client message read_to] since row id
+        if {$since eq "" || $since ne [$client sessionSince]} { return "" }
+        return [if {$anchorSid eq $row && $id ne ""} {string cat $id} else {string cat $anchorSid}]
+    }
+
+    method OnOnward {acc mamResult} {
+        if {![$syncs current "" [dict get $acc run]]} return
+        if {[dict exists $mamResult error] || ![dict get $mamResult complete]} {
+            $self CatchupQuery $acc 1 [mymethod OnPeek $acc 1]
+            return
+        }
+        $self OnPeek $acc 1 $mamResult 1
+    }
+
+    # The archive is read through (SettleCatchup).
+    method ReadTo {} {
+        set since [$client sessionSince]
+        if {!$since || [$self IdsUnsaid]} return
+        set row [lindex [$self StoredAnchor] 1]
+        if {$row eq ""} return
+        set at [tacky::kept::get $client message read_to]
+        set id [lindex $RunLast 0]
+        if {$id eq ""} {
+            if {[lindex $at 0] eq $since && [lindex $at 1] eq $row} return
+            set id $row
+        }
+        $self Keep read_to [list $since $row $id]
     }
 
     # A line of $chatJid came live, to stand at $ts.
@@ -773,7 +823,10 @@ tacky::type tacky_message_accountwalk {
     # its own retry; the pages before it stand. Nothing of the peek judges a
     # pending send (RetryPending runs at the run's settle, over the walk's
     # floor, or the peek's when it closed the gap).
-    method OnPeek {acc page mamResult} {
+    #
+    # $onward 1: no peek but all that followed where the archive was read to
+    # (OnOnward), which closes the run whatever is on it.
+    method OnPeek {acc page mamResult {onward 0}} {
         if {![$syncs current "" [dict get $acc run]]} {
             jlog debug "catch-up: the peek of a settled run [dict get $acc run] dropped"
             return
@@ -809,7 +862,7 @@ tacky::type tacky_message_accountwalk {
             # bound and now was left out, and the bound is our clock's.
             # From a stored row below the anchor (CatchupFromStart) that
             # row's id on the page closes it the same way.
-            set closed [expr {[dict exists $acc after] && [dict get $acc after] ne ""
+            set closed [expr {$onward || [dict exists $acc after] && [dict get $acc after] ne ""
                 && [dict exists $ids [dict get $acc after]]}]
             if {!$closed} {
                 set standing [dict getdef $acc peekHoles {}]
@@ -1540,6 +1593,7 @@ tacky::type tacky_message_accountwalk {
         if {$complete && [dict exists $acc run]
                 && [$syncs current "" [dict get $acc run]]} {
             set WalkComplete 1
+            $self ReadTo
         }
         # The rows still sealed, opened now, are this run's arrivals too.
         set counts [dict get $acc counts]
