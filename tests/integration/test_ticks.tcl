@@ -83,6 +83,9 @@ namespace eval ::test::ticks_int {
             foreach c [clients $acc] {
                 foreach jid [list $A $B] {
                     set n [llength [clients $jid]]
+                    # Asked for, as a chat that is opened does: MongooseIM
+                    # does not send every new device a contact's list.
+                    $c omemo prepare_chat -jid $jid
                     waitUntil {[llength [$c omemo device_list -jid $jid]] >= $n} 30000
                     waitUntil {[known $c $jid] == $n} 30000
                 }

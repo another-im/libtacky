@@ -142,8 +142,10 @@ namespace eval ::test::album_int {
                     }
                 }
             }
+            # (A call of the suite before that ended less than a minute ago
+            # has its row at the end of the catch-up.)
             set rows [lmap m [dict get [[tacky client $JULIET] message messagestore get latest $ROMEO] messages] {
-                if {[dict get $m timestamp] <= $mark} continue
+                if {[dict get $m timestamp] <= $mark || [dict getdef $m content type ""] eq "call"} continue
                 set m
             }]
             list [llength $rows] [llength [dict get $r content attachments]] \
