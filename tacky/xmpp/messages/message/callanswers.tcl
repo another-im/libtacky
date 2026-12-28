@@ -166,7 +166,9 @@ tacky::type tacky_message_callanswers {
                 catch {$client calls OnInviteAnsweredElsewhere $chatJid $id}
             }
             set moved [expr {$tag ne "reject"}]
-            if {$moved && $room ne ""} { catch {$client groupcall ForgetLiveness $room} }
+            if {$moved && $room ne ""} {
+                catch {$client groupcall ForgetLiveness $room [if {$tag eq "accept"} {string cat in} else {string cat gone}]}
+            }
             if {$to ne "" && $state eq ""} {
                 $store setInviteState $chatJid $ts $to
                 set moved 1

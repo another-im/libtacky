@@ -265,7 +265,7 @@
 #
 # Held($room): sid -> {from timer}, the held initiates. Superseded: sids of
 # our own legs given up for a crossing initiate, whose ending is no news.
-# Live/Asking/Gen: whether a hosted call is still going (see there).
+# Live/Asking/Gen/Doubt: whether a hosted call is still going (see there).
 
 tacky::type tacky_groupcall {
     option -client -readonly yes
@@ -296,6 +296,9 @@ tacky::type tacky_groupcall {
     # in a row one that went unanswered is asked again (OnRoomInfo).
     typevariable ASK_TIMEOUT_MS 5000
     typevariable ASK_RETRIES 2
+    # When a room that still answered after someone left is asked once more
+    # (AskAgain).
+    typevariable RECHECK_MS 3000
     # How often in a row a leg that ended is dialled again (MaybeRedial).
     typevariable MAX_REDIALS 3
     # A sealed invite or answer whose keys are being fetched is tried again
@@ -341,6 +344,8 @@ tacky::type tacky_groupcall {
     variable Live -array {}
     variable Asking -array {}
     variable Gen -array {}
+    # room -> 1: someone left the call and its room has not answered since.
+    variable Doubt -array {}
     variable NotHosted -array {}
     # room -> the chat it came up for: a liveness question that came up
     # while the chat synced (message Quiet) -- a walk over a call's invite
@@ -1719,6 +1724,7 @@ tacky::type tacky_groupcall {
     # with it.
     method OnDisconnect {args} {
         array unset Live *
+        array unset Doubt *
         $self DropStarts disconnected
         foreach room [array names Rooms] {
             $self Leave $room "disconnected" 0
@@ -2254,16 +2260,15 @@ tacky::type tacky_groupcall {
                 }
             }
         }
+        # A hosted call's room is the call's alone: out of the call, out of it.
+        # Before anybody asks it who is there, or it would name us.
+        if {[info exists Calls($room)] && [$client muc IsKnown $room]} { $client muc leave -jid $room }
         # Others may still be in it.
-        $self ForgetLiveness $room
+        $self ForgetLiveness $room gone
         # Still preparing counts: a host showing "joining" waits for it.
         $client emit groupcall <Left> -jid $room -reason $reason {*}[$self ChatArgs $room]
         $client message PatchCallRows $room
-        # A hosted call's room is the call's alone: out of the call, out of it.
-        if {[info exists Calls($room)]} {
-            unset Calls($room)
-            if {[$client muc IsKnown $room]} { $client muc leave -jid $room }
-        }
+        unset -nocomplain Calls($room)
     }
 
     method EmitChanged {room} {
@@ -2655,11 +2660,22 @@ tacky::type tacky_groupcall {
               && "muc_nonanonymous" in $features && "muc_persistent" ni $features}
     }
 
-    # Someone went in or out of the call in $room.
-    method ForgetLiveness {room} {
+    # Someone went in ($what `in`) or out (`gone`) of the call in $room.
+    method ForgetLiveness {room {what in}} {
         set room [jid norm $room]
         unset -nocomplain Live($room)
         incr Gen($room)
+        if {$what eq "gone"} { set Doubt($room) 1 }
+    }
+
+    # A room that still answered after someone left it, asked once more: the
+    # chat hears of the leave in one room while it is on its way to another,
+    # and the last one's could still be missing there. Nobody would say so
+    # again. Not when somebody went in or out since (that asks by itself).
+    method AskAgain {room gen} {
+        if {[info exists Rooms($room)] || $gen != $Gen($room)
+                || ![info exists Live($room)] || !$Live($room)} return
+        $self AskRoom $room
     }
 
     # Ask $room, then call $cmd with the answer: 1, 0, or "" for an answer
@@ -2722,6 +2738,10 @@ tacky::type tacky_groupcall {
         if {$live ne ""} {
             set was [if {[info exists Live($room)]} {string cat $Live($room)}]
             set Live($room) $live
+            if {[info exists Doubt($room)]} {
+                unset Doubt($room)
+                if {$live} { tacky::clock after $RECHECK_MS [mymethod AskAgain $room $now] }
+            }
             if {$was ne $live} { $client message PatchCallRows $room }
         }
         foreach cmd $waiters { {*}$cmd $live }

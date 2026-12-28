@@ -2483,6 +2483,70 @@ foreach tag {accept left retract} {
         }] -result {2 0}
 }
 
+# The word that someone left can be here before they are out of the call's
+# room: the chat and the call are two rooms, and each takes its own time.
+foreach {how second} {gone item-not-found still-there there} {
+    test groupcall-live-asked-again-after-a-leave-$how "a room that still answers after someone's left is asked once more a little later: $how" \
+        {*}$groupcall_env -body [string map [list @SECOND@ $second] {
+            set ms $::tacky_groupcall::RECHECK_MS
+            set ::tacky_groupcall::RECHECK_MS 20
+            try {
+                gc_room [gc_presence bob -jid $BOB]
+                c.conn feed [gc_call_invite $ROOM/bob groupchat]
+                gc_answer_room call@muc.example.com there
+                c.conn feed [gc_call_answer $ROOM/bob groupchat left inv1]
+                # Bob's leave has not reached the call's room yet.
+                gc_answer_room call@muc.example.com there
+                set out [list [gc_live $ROOM?join]]
+                set ::_emitted {}
+                gc_wait 80
+                lappend out [llength [gc_disco_asks call@muc.example.com]] [gc_live $ROOM?join]
+                gc_answer_room call@muc.example.com @SECOND@
+                gc_wait 80
+                lappend out [llength [gc_disco_asks call@muc.example.com]] [gc_live $ROOM?join] \
+                    [llength [lsearch -all -index 1 $::_emitted <Edited>]]
+            } finally { set ::tacky_groupcall::RECHECK_MS $ms }
+        }] -result [list 1 3 1 3 {*}[if {$second eq "there"} {list 1 0} else {list 0 1}]]
+}
+
+test groupcall-live-asked-again-not-once-we-are-in {the later question after someone's left is not asked of a call we have joined meanwhile, nor after someone else's word had the room asked anew} \
+    {*}$groupcall_env -body {
+        set ms $::tacky_groupcall::RECHECK_MS
+        set ::tacky_groupcall::RECHECK_MS 40
+        try {
+            gc_room [gc_presence bob -jid $BOB] [gc_presence carol -jid $CAROL]
+            c.conn feed [gc_call_invite $ROOM/bob groupchat]
+            gc_answer_room call@muc.example.com there
+            c.conn feed [gc_call_answer $ROOM/bob groupchat left inv1]
+            gc_answer_room call@muc.example.com there
+            c.conn feed [gc_call_answer $ROOM/carol groupchat accept inv1]
+            gc_answer_room call@muc.example.com there
+            gc_wait 100
+            set out [llength [gc_disco_asks call@muc.example.com]]
+            c.conn feed [gc_call_answer $ROOM/carol groupchat left inv1]
+            gc_answer_room call@muc.example.com there
+            c.groupcall join -chat $ROOM?join -message_id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] 0 0]]
+            gc_in_hosted call@muc.example.com
+            gc_wait 100
+            lappend out [llength [gc_disco_asks call@muc.example.com]]
+        } finally { set ::tacky_groupcall::RECHECK_MS $ms }
+    } -result {3 4}
+
+test groupcall-live-asked-after-our-own-leave {our leave goes to the call's room before the question who is there: the last one out would be told of itself} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB]
+        c.conn feed [gc_call_invite $ROOM/bob groupchat -id inv5]
+        gc_answer_room call@muc.example.com there
+        c.groupcall join -chat $ROOM?join -message_id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] 0 0]]
+        gc_in_hosted call@muc.example.com
+        c.conn clear
+        c.groupcall leave -jid call@muc.example.com
+        lmap w [gc_written_to call@muc.example.com] {
+            if {[dict get $w tag] eq "presence" && [xsearch $w -get @type] ne "unavailable"} continue
+            if {[dict get $w tag] eq "iq"} { string cat asked } else { xsearch $w -get @type }
+        }
+    } -result {unavailable asked}
+
 test groupcall-live-reject-asks-nothing {someone declining is no news about the room} \
     {*}$groupcall_env -body {
         gc_room [gc_presence bob -jid $BOB] [gc_presence carol -jid $CAROL]
