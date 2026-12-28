@@ -153,15 +153,18 @@ namespace eval ::test::tierkeep {
         ::tk_b connect
         wait_value ::test::tierkeep::bReady 1 20000
         set bHandle [::tk_b Handle]
-        # Subscribed both ways: B asks and answers A's ask (onB).
+        # Subscribed both ways: B asks and answers A's ask (onB). B is
+        # available first: a server keeps A's ask back from an account with
+        # no available device (RFC 6121 3.1.3), and the wait below ran out.
+        ::tk_b write [j presence]
         set a [tacky client $A]
         $a roster subscribe -jid $B
         ::tk_b write [j presence -to $A -type subscribe]
         settle 1000
         $a roster approve -jid $B
-        until {[$a roster subscription -jid $B] eq "both"} 10000
+        if {![until {[$a roster subscription -jid $B] eq "both"} 10000]} { error "A and B are not subscribed both ways" }
         ::tk_b write [j presence]
-        until {[[tacky client $A] presence is_online -jid $B]} 10000
+        if {![until {[[tacky client $A] presence is_online -jid $B]} 10000]} { error "B's presence did not reach A" }
         $a omemo set_enabled -jid $B -value 0
         settle 500
 
