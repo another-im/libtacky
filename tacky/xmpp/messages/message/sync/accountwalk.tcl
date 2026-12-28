@@ -156,9 +156,14 @@ tacky::type tacky_message_accountwalk {
     variable RunFrom ""
     variable RunLast {}
     variable RunAgain 0
-    # The newest archived row of each chat as the last run began, chat -> stamp:
-    # older than all this stream's offline flush brings (storedBefore).
+    # The newest archived row of each chat up to the last run's anchor, chat ->
+    # stamp: older than all this stream's offline flush brings (storedBefore).
+    # Those above the anchor, or any while a first walk that read a page is
+    # unfinished, may be the newest page of a run cut short, and the offline
+    # store may hold what lies below it: of those only what came live counts.
     variable StoredBefore {}
+    # Where the last line that came live stands, chat -> stamp (readLive).
+    variable LiveAt {}
     # 1 once TidyRoomChats ran for this client (SettleCatchup).
     variable RoomChatsTidied 0
     # Whether our account has an archive (XEP-0313): "" not known yet, 1
@@ -313,7 +318,16 @@ tacky::type tacky_message_accountwalk {
             return
         }
         lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest provenFrom
-        set StoredBefore $newest
+        set StoredBefore {}
+        if {[lindex [$self FirstWalkCursor get] 0] eq ""} {
+            dict for {jid ts} $newest {
+                if {$ts > $anchorTs} { set ts [lindex [$walkstarts storedBelow [list $jid] $anchorTs] 2] }
+                if {$ts ne ""} { dict set StoredBefore $jid $ts }
+            }
+        }
+        dict for {jid ts} $LiveAt {
+            if {$ts > [dict getdef $StoredBefore $jid 0]} { dict set StoredBefore $jid $ts }
+        }
         set safe [$self IdsUnsaid]
         set RunFrom [expr {$safe ? "" : $anchorTs}]
         if {$anchorTs eq ""} {
@@ -393,6 +407,9 @@ tacky::type tacky_message_accountwalk {
         }
         $self CatchupQuery $acc 1 [mymethod OnPeek $acc 1]
     }
+
+    # A line of $chatJid came live, to stand at $ts.
+    method readLive {chatJid ts} { dict set LiveAt $chatJid $ts }
 
     # Where the newest archived row of $chatJid stood as this stream's run
     # began, or "".

@@ -82,6 +82,12 @@ test catchup-fuzz-refused-pages-lose-nothing {with an archive of whole seconds t
     ::catchupFuzz::losses {35 68 92 120} {-sec 1 -fail 0.4}
 } -result {}
 
+# A walk cut short, a line read live after it, the link gone again: what the
+# offline store held is newer than that line, though it stands above the anchor.
+test catchup-fuzz-offline-lines-after-a-live-one-keep-their-order {with queries refused and walks cut short, the seeds whose offline lines stood above the one read live before them show none so} -body {
+    lmap seed {76 142 195} { dict get [sim::seed $seed 80 {-sec 0 -fail 0.2}] inversions }
+} -result {0 0 0}
+
 # An archive that does not say whose its ids are, of whole seconds, and more
 # lines in one than its page holds: after one id it refused every page went by
 # the stamp, which does not get past such a second.

@@ -56,6 +56,8 @@ namespace eval ::stamps {
     variable who bob@example.com
     proc iso {us} { clock format [expr {$us / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1 }
     proc now {} { clock microseconds }
+    # A stamp of whole seconds with $ms put to it.
+    proc part {stamp ms} { string cat [string range $stamp 0 end-1] .$ms Z }
     # A line as it comes live, or with STAMP from the offline store.
     proc line {body {stamp ""}} {
         variable who
@@ -140,6 +142,29 @@ test catchup-stamps-offline-line-goes-below-the-line-read-live-before-it \
         tacky_mam_answer [tacky_account_query] [lmap b {one two three} { ::stamps::result $b $at }] true
         ::stamps::shown
     } -result {one two three}
+
+# A run the link cut after its peek (Openfire of anotherim-server, a burst while
+# we were away): the newest rows are the peek's, and the offline store's come
+# from before them.
+foreach {run first text} {
+    a-first-walk ""  "a new device's first walk"
+    a-walk       zero "a walk"
+} {
+test catchup-stamps-offline-line-goes-above-the-newest-page-of-$run-cut-short \
+    "$text: the newest page read and the link dropped before the walk; the offline store's lines from before that page come on the next stream: they stand above it" \
+    {*}$stampsEnv -body {
+        ::stamps::up
+        set at [::stamps::iso [expr {[::stamps::now] - 1000000}]]
+        if {$first ne ""} { $::_client conn feed [::stamps::line $first] }
+        ::stamps::again
+        tacky_mam_answer [tacky_account_query] [list [::stamps::result four [::stamps::part $at 500]] [::stamps::result five [::stamps::part $at 500]]] false
+        ::stamps::again
+        foreach b {one two three} { $::_client conn feed [::stamps::line $b [::stamps::part $at 400]] }
+        tacky_mam_answer [tacky_account_query] [list [::stamps::result five [::stamps::part $at 500]]] false
+        tacky_mam_answer [tacky_account_query] [lmap {b f} {one 4 two 4 three 4 four 5 five 5} { ::stamps::result $b [::stamps::part $at ${f}00] }] true
+        ::stamps::shown
+    } -result [list {*}$first one two three four five]
+}
 
 test catchup-stamps-page-goes-above-its-later-line-of-the-same-second \
     {the offline store brought the last line of a second and the page brings all of that second: they stand in the page's order} \

@@ -1457,6 +1457,7 @@ tacky::type tacky_message {
             # after them goes below them.
             set newest [$messagestore newestTsBetween $chatJid $ts [expr {$ts + $ArrivalLagUs}]]
             if {$newest ne ""} { set ts [expr {$newest + 1}] }
+            if {![IsRoomChatJid $chatJid]} { $accountwalk readLive $chatJid $ts }
         }
         set idArgs {}
         if {$isOwn} {
