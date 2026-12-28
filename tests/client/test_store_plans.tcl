@@ -69,7 +69,8 @@ namespace eval ::plans {
         newestOfOccupant        {1 "slow: a room's rows, at a take-over of a nick"}
         threads                 {1 "slow: General alone, 208 ms at 400,000"}
         search                  {1 "slow: a chat's search, 32 ms at 400,000"}
-        DropRow                 {1 "slow: a widget's row deleted, for another of its app"}
+        AppGone                 {1 "slow: a widget's row deleted, for another of its app"}
+        InfoRowsOf              {1 "slow: a widget's last row deleted, for what its updates said"}
         UnshownUrls             {1 "slow: one walk for the files of a deletion, 0.9 s at a million; media does not hold for restored rows"}
         showsUrl                {1 "slow: another account's row for a file dropped; media does not hold for restored rows"}
         attachmentLists         {1 "slow: an anonymous account removed"}
