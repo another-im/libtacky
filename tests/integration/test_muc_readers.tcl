@@ -224,4 +224,69 @@ namespace eval ::test::muc_readers_int {
                     [dict get $mine timestamp]] remote_status] \
                 [lmap r $readers { dict get $r nick }]
         } -result {{} read juliet}
+
+    # What messages/message/roomlost.tcl must not take for a refused line: the
+    # room showed it while its archive was off.
+    proc archiving {on} {
+        variable ROMEO
+        variable ROOM
+        set c [tacky client $ROMEO]
+        set form [wait_call $c muc get_config -jid $ROOM]
+        foreach f [dict get $form fields] {
+            if {[dict get $f var] in {mam muc#roomconfig_enablearchiving}} { set var [dict get $f var] }
+        }
+        wait_call $c muc set_config -jid $ROOM -form [::tacky::forms::apply $form [list $var $on]]
+    }
+    proc out {dir xml args} {
+        variable Out
+        if {$dir eq "out" && [regexp {<body[^>]*>(shown [a-z]+)<} $xml -> body]} { dict incr Out $body }
+    }
+    proc sent {body} {
+        variable ROMEO
+        variable CHAT
+        variable tick
+        [tacky client $ROMEO] message send -chat $CHAT -body $body
+        after 2000 { set ::test::muc_readers_int::tick 1 }
+        vwait ::test::muc_readers_int::tick
+        rowOfBody $ROMEO $body
+    }
+    test muc-readers-int-a-line-shown-while-the-archive-was-off-does-not-go-again \
+        {a line of romeo's the room reflected without a stanza-id, its archive off for a while, is not sent again on his next new stream, though the archive has his other lines and not that one (since 1.5-rc7)} \
+        -constraints {withServer notMongoose notOpenfire} \
+        -setup {
+            ::test::muc_readers_int::setup
+            set ::test::muc_readers_int::Out {}
+            set was $::tacky_message_roomlost::WaitMs
+            set ::tacky_message_roomlost::WaitMs 1500
+        } \
+        -cleanup {
+            set ::tacky_message_roomlost::WaitMs $was
+            ::test::muc_readers_int::cleanup
+        } -body {
+            variable ROMEO
+            variable CHAT
+            variable Out
+            set c [tacky client $ROMEO]
+            $c conn configure -onconsole [namespace current]::out
+            $c conn console 1
+            set ids [list [expr {[dict get [sent "shown first"] server_id] ne ""}]]
+            archiving 0
+            lappend ids [dict get [sent "shown off"] server_id]
+            archiving 1
+            lappend ids [expr {[dict get [sent "shown last"] server_id] ne ""}]
+            tacky account disable -acc $ROMEO
+            after 1000 { set ::test::muc_readers_int::tick 1 }
+            vwait ::test::muc_readers_int::tick
+            awaitEvent message <CatchupDone> -acc $ROMEO -jid $CHAT {
+                tacky account enable -acc $ROMEO
+                set c [tacky client $ROMEO]
+                $c conn configure -onconsole [namespace current]::out
+                $c conn console 1
+                awaitEvent message <CatchupDone> -acc $ROMEO -jid "" {}
+                catch { $c muc join -jid $::test::muc_readers_int::ROOM -nick romeo }
+            }
+            after 8000 { set ::test::muc_readers_int::tick 1 }
+            vwait ::test::muc_readers_int::tick
+            list $ids $Out [dict get [rowOfBody $ROMEO "shown off"] server_status]
+        } -result {{1 {} 1} {{shown first} 1 {shown off} 1 {shown last} 1} {}}
 }

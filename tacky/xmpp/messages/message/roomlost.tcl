@@ -18,7 +18,10 @@ if 0 {
 
     Only a sure absence counts: the archive read to its end from MarginUs
     before the oldest such row, in PagesMax pages at most, and another line of
-    ours in it under the id we gave it, as a room may give its own.
+    ours in it under the id we gave it, as a room may give its own. A line
+    the room has shown is in, whatever its archive has: one shown without a
+    stanza-id (the archive did not take it) is marked so on its row
+    (messagestore markRoomShown).
 
     The face:
       wrote ID          a copy of our line ID goes to a room on this stream
@@ -84,9 +87,10 @@ tacky::type tacky_message_roomlost {
     }
 
     # The room has not shown our row, and nothing else has settled it.
-    proc Unseen {row} {
+    method Unseen {row} {
         expr {$row ne "" && [dict get $row server_id] eq "" && [dict get $row server_status] in {pending ""}
-            && ![dict getdef $row retracted 0]}
+            && ![dict getdef $row retracted 0]
+            && ![$messagestore roomShown [dict get $row chat_jid] [dict get $row own_id]]}
     }
 
     # The rows to look for, oldest first.
@@ -94,7 +98,7 @@ tacky::type tacky_message_roomlost {
         set doubted [dict getdef $Doubted $chatJid {}]
         set rows [lmap id [dict keys $doubted] {
             set row [$messagestore rowByOwnId $chatJid $id]
-            if {[dict exists $Asked $id] || ![Unseen $row]} continue
+            if {[dict exists $Asked $id] || ![$self Unseen $row]} continue
             set row
         }]
         foreach row [$messagestore ackedUnseen $chatJid [expr {[tacky::clock microseconds] - $MaxAgeUs}]] {
@@ -150,7 +154,7 @@ tacky::type tacky_message_roomlost {
         foreach id $ids {
             if {[dict exists $seen $id] || ([dict exists $Written $id] && ![dict exists $doubted $id])} continue
             set row [$messagestore rowByOwnId $chatJid $id]
-            if {![Unseen $row]} continue
+            if {![$self Unseen $row]} continue
             jlog warn "$chatJid: our message $id was taken by the server and is not in the room's archive; it is sent again"
             $message RowWaits $chatJid $row
             $message AwaitRoom $chatJid $id

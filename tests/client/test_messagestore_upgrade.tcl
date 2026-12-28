@@ -528,4 +528,35 @@ test messagestore-upgrade-a-1.4.2-store-gains-the-live-unreadable-mark {a v5 sto
                 WHERE name IN ('chat_unreadable_msg_live', 'chat_message_unreadable_live')}]
     } -result {5 0 {} {} 1 run {alice@example.com {unread 1 mentions 0 again 0}} 2}
 
+test messagestore-upgrade-a-1.5-rc6-store-gains-the-mark-of-a-line-its-room-has-shown {a v5 store from before chat_message's room_shown gains it in place and stays at v5; a line acked before that is looked for as it was, and one marked since is not, in the next process too} \
+    -setup {
+        set path [file join $up_dir room-shown-old.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        tacky_messagestore create up_ms -store up_mk -account [up_mk account_id juliet@example.com]
+        foreach {id ts} {l1 1000000 l2 2000000} {
+            up_ms store [list [dict create chat_jid room@muc.example.com?join from_jid room@muc.example.com/me \
+                own_id $id raw_xml "" body $id timestamp $ts server_status ""]]
+        }
+        up_ms destroy
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {ALTER TABLE chat_message DROP COLUMN room_shown}
+        up_raw close
+        proc up_open {} {
+            upvar 1 path path
+            tacky_store create up_store -path $path
+            tacky_messagestore create up_ms -store up_store -account [up_store account_id juliet@example.com]
+        }
+        proc up_unseen {} { lmap r [up_ms ackedUnseen room@muc.example.com?join 0] { dict get $r own_id } }
+        up_open
+    } -cleanup { up_close; rename up_open {}; rename up_unseen {} } -body {
+        set out [list [[up_store db] onecolumn {PRAGMA user_version}] [up_unseen]]
+        up_ms markRoomShown room@muc.example.com?join l1
+        up_ms destroy
+        up_store destroy
+        up_open
+        lappend out [up_unseen]
+    } -result {5 {l1 l2} l2}
+
 file delete -force $up_dir

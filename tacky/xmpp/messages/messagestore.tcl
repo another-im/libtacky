@@ -167,7 +167,7 @@ tacky::type tacky_messagestore {
             markUploaded markUploadFailed setP2pRow clearFailReason failStaleP2pOffers
             markUploading failStaleUploads adoptScheduled pendingUploads confirmByOwnIds
             pendingChatsOf markRemoteStatus newestOwnTs newestReadOwnTs pendingSends
-            retryPending unsend ackedUnseen EarlierAttempt setFailText ownIdChats markFailed
+            retryPending unsend ackedUnseen markRoomShown roomShown EarlierAttempt setFailText ownIdChats markFailed
         }
         readpoints {
             hasReader noteReader readers markReadUpTo ownRead markOwnRead markTransferredRead

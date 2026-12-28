@@ -1443,6 +1443,9 @@ tacky::type tacky_message {
         }
         set ids [$stanzaids envelope $stanza $chatJid {*}$idArgs]
         $changes seen $ids
+        if {$isOwn && [lindex $ids 0] eq "" && [IsRoomChatJid $chatJid]} {
+            $messagestore markRoomShown $chatJid [lindex $ids 1]
+        }
         # Ours with no id (a carbon of another client of the account that
         # sends none): ours all the same, by its origin-id or its archive id
         # as the archive's copy is (ExtractEnvelopeIds), else by an id minted

@@ -3594,6 +3594,63 @@ test message-room-line-shown-failed-retracted-or-old-is-not-looked-for \
             [list l4 four timestamp [expr {[clock microseconds] - 3 * 86400 * 1000000}]]] {}
     } -result unasked
 
+# A room whose archive did not take a line (off for a while, or a write that
+# failed) reflects it without a stanza-id: everyone has seen it. Two lines
+# of ours, the first shown with an id, the second as $echo says; then a new
+# stream, and the room's archive has the first alone: how often the second
+# and the first went.
+proc msg_room_shown_without_id {echo} {
+    set room room@conf.example.com
+    set was $::tacky_message_roomlost::WaitMs
+    set ::tacky_message_roomlost::WaitMs 20
+    try {
+        $::_client omemo set_enabled -jid $room -value 0
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        msg_muc_there $room
+        msg_room_peek $room {} true
+        foreach b {one two} {
+            tacky message send -acc $::acc -chat $room?join -body $b
+            update
+            set id($b) [dict get [msg_row [list body $b]] own_id]
+            $::_client message ConfirmOwnIds $id($b)
+            if {$b eq "two" && !$echo} continue
+            $::_client conn feed [j message -type groupchat -from $room/me -id $id($b) {
+                j body -body $b
+                j origin-id -ns urn:xmpp:sid:0 -id $id($b)
+                if {$b eq "one"} { j stanza-id -ns urn:xmpp:sid:0 -by $room -id r-one }
+            }]
+            update
+        }
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join $room me
+        msg_muc_there $room
+        set ::_tick 0; after 80 {set ::_tick 1}; vwait ::_tick
+        set n 0
+        while {[incr n] < 6} {
+            foreach st [$::_client conn get_written] {
+                if {[xsearch $st query -ns urn:xmpp:mam:2] eq "" || [xsearch $st -get @to] ne $room || [tacky_mam_answered $st]} continue
+                msg_mam_finish $st [list [mam_result id r-one from $room/me type groupchat origin_id $id(one) body one \
+                    stamp [clock format [clock seconds] -gmt 1 -format %Y-%m-%dT%H:%M:%SZ]]] true
+            }
+            set ::_tick 0; after 40 {set ::_tick 1}; vwait ::_tick
+        }
+        list two [msg_sent_to $room two] one [msg_sent_to $room one] status [dict get [msg_row {body two}] server_status]
+    } finally {
+        set ::tacky_message_roomlost::WaitMs $was
+    }
+}
+
+test message-room-line-shown-without-a-stanza-id-does-not-go-again \
+    {a line of ours the room reflected without a stanza-id, and whose archive has our other line and not this one, is not sent again on the next new stream} \
+    {*}$msg_common -body { msg_room_shown_without_id 1 } -result {two 1 one 1 status {}}
+
+test message-room-line-acked-and-never-shown-goes-again-on-a-new-stream \
+    {the same line acked by the server and never shown is sent again} \
+    {*}$msg_common -body { msg_room_shown_without_id 0 } -result {two 2 one 1 status pending}
+
 # Where a line sent again after a restart stands (ROBOTS.md, "A line sent
 # again"): in a room where the room has it, for everyone; in a 1:1 chat where
 # its writer put it, until and unless the archive's copy confirms it.

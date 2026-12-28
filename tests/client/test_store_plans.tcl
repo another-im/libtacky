@@ -524,8 +524,9 @@ test store-plans-what-a-message-stores {a new message's row gives these columns,
 } -result {{account_id {$account} chat_jid {$jid} timestamp {$ts}} stored {occupant_id origin_id own_id} opened}
 
 # The columns that are in no list of store/sql.tcl: each written and read by
-# the methods it is for alone (the clocks a correction won by: PatchWins).
-set ::plans::Apart {edited_clock edited_after}
+# the methods it is for alone (the clocks a correction won by: PatchWins; a
+# line its room has shown: ackedUnseen).
+set ::plans::Apart {edited_clock edited_after room_shown}
 test store-plans-the-schemas-columns-are-in-the-lists {every column of the table is in the lists at the head of store/sql.tcl or named here; one MessageRow gives as a text is a TEXT, one no message brings has a default, and no list names a column that is not there} -body {
     tacky_store create ::plans_st
     try {

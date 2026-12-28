@@ -437,6 +437,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- 1 on an OMEMO placeholder that counts as unread
         -- (UNREADABLE_LIVE_COLUMNS, since 1.5.0); 0 on every other row.
         unreadable_live INTEGER NOT NULL DEFAULT 0,
+        -- 1 on a line of ours its room has shown with no stanza-id
+        -- (ROOM_SHOWN_COLUMNS, since 1.5-rc7); 0 on every other row.
+        room_shown     INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
     @UNREAD_AGAIN_INDEX@
@@ -781,6 +784,14 @@ set ::tacky::core::storage::UNREAD_AGAIN_INDEX {
 # tally reads; the second made once its column is there.
 set ::tacky::core::storage::UNREADABLE_LIVE_COLUMNS {
     unreadable_live {INTEGER NOT NULL DEFAULT 0}
+}
+# chat_message's room_shown (HISTORY_SQL), added in place (1.5-rc7): 1 on a
+# line of ours the room reflected without a stanza-id, as one does whose
+# archive did not take it. The room has shown it to everyone, so its absence
+# from the archive is no reason to send it again (messagestore ackedUnseen).
+# An older version opens the store as it is and writes the default.
+set ::tacky::core::storage::ROOM_SHOWN_COLUMNS {
+    room_shown {INTEGER NOT NULL DEFAULT 0}
 }
 set ::tacky::core::storage::UNREADABLE_LIVE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_unreadable_live
@@ -2050,6 +2061,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable REPLY_FALLBACK_COLUMNS; variable SPOILER_COLUMNS
         variable UNREAD_AGAIN_COLUMNS; variable UNREAD_AGAIN_INDEX
         variable UNREADABLE_LIVE_COLUMNS; variable UNREADABLE_LIVE_INDEX
+        variable ROOM_SHOWN_COLUMNS
         variable COUNTED_LIVE_INDEX
         # chat_message is STRICT, so each column added makes SQLite read the
         # whole table (ADD COLUMN's quick_check): as long as an index build
@@ -2062,7 +2074,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                                $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
                                $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
                                $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS $SPOILER_COLUMNS \
-                               $UNREAD_AGAIN_COLUMNS $UNREADABLE_LIVE_COLUMNS] {
+                               $UNREAD_AGAIN_COLUMNS $UNREADABLE_LIVE_COLUMNS $ROOM_SHOWN_COLUMNS] {
             if {$col ni $have} { lappend addCols $col $def }
         }
         set colTotal [expr {[llength $addCols] / 2}]

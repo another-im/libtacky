@@ -6,6 +6,7 @@ Changes since 1.5-rc6.
 
 Fixes
 - groupcall: joining from an invitation whose `<invite/>` has no id of its own tells the caller so (`<accept/>`), and leaving does too (`<left/>`). They name the invitation's message, as `<reject/>` did already (#171)
+- message: a line of ours a room showed without a stanza-id (its archive off, or failing for a moment) is not sent again on the next new stream. It was, since 1.5-rc5, when the archive had other lines of ours: everybody saw it twice. That the room showed it is kept with the message (`chat_message.room_shown`, added to the store in place)
 - message: what stands above a line we wrote from another device is not unread here, by that line alone: live, and in the archive. It counted as unread till that device's XEP-0490 item came, or for good when it sent none; XEP-0490 (section 5.1) would leave it so. Nothing is published or marked for it, and reading the chat here still marks what it passed
 - message: after a catch-up, lines with one stamp stand in the archive's order when the edge of a page falls between them, also on the first sync of a new device. The later ones could stand above the earlier, seen on servers whose archive stamps milliseconds (Openfire)
 

@@ -322,8 +322,23 @@ tacky::type tacky_messagestore_sendstates {
         Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp >= $sinceTs
               AND kind='message' AND own_id != '' AND server_id='' AND server_status=''
-              AND retracted=0
+              AND retracted=0 AND room_shown=0
             ORDER BY timestamp LIMIT 200}
+    }
+
+    # The room showed our line $ownId without a stanza-id, which would have
+    # said so on the row; and whether it did.
+    method markRoomShown {chatJid ownId} {
+        if {$ownId eq ""} return
+        $db eval {UPDATE chat_message SET room_shown=1
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId
+              AND kind='message' AND server_id='' AND room_shown=0}
+        return
+    }
+    method roomShown {chatJid ownId} {
+        Exists $db {SELECT 1 FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId
+              AND kind='message' AND room_shown=1}
     }
 
     # Back to pending with the failure cleared, for a retry.
