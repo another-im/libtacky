@@ -69,6 +69,12 @@ test catchup-fuzz-walks-from-a-stamp-lose-nothing {with sleeps, lost sends and r
     list $lost [expr {$walks > 0}]
 } -result {{} 1}
 
+# The archive's whole-second stamps beside our arrival times, the two clocks
+# up to two seconds apart: a line stood above the one before it.
+test catchup-fuzz-lines-of-one-second-keep-their-order {with an archive of whole seconds, the seeds whose chats showed a line above the one before it show none} -body {
+    lmap seed {3 8 18 21 23 27} { dict get [sim::seed $seed 80 {-sec 1}] inversions }
+} -result {0 0 0 0 0 0}
+
 # Queries refused with the link up, rushes of messages within a second across
 # a page's edge: a walk refused beside the peek's page was taken for complete
 # by its stamps, and what lay between them was asked for by nothing.

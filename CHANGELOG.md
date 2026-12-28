@@ -32,6 +32,7 @@ Fixes
 - omemo: a new device is on the account's lists sooner, so fewer messages of its first moment are unreadable on it. It asks for the lists before anything else and, where the server lets it, writes them right behind its keys. Before, each step waited for the server's answer, behind the first page of the archive
 - omemo: a new device puts itself on the lists once. It did so twice when the server told it the old list while its own was on the way
 - omemo: a message that starts a session, arriving just after the catch-up, opens when another one used the same one-time key during it. The key was thrown away as the catch-up ended, though the server still gave it out, and that contact's messages could not be read until the session was made anew
+- message: a one-to-one line that follows another within seconds stands below it also when the link dropped between them, or the server's clock is up to five seconds off ours. One read live stands at its arrival and one from the archive or the offline store at the server's stamp (whole seconds on Prosody with an SQL store other than SQLite), so the later could stand above the earlier, for good. A live line, in a room too, goes below what the archive has brought already, though that is stamped a little after now
 
 ## 1.5-rc6 — 2026-12-28
 

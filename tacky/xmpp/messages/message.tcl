@@ -668,7 +668,7 @@ tacky::type tacky_message {
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
     # How much later than the server a line that came live may be stamped
-    # (ParseResultNode).
+    # (ParseResultNode, ingestLive).
     typevariable ArrivalLagUs 10000000
     # Our latest attempt to send each row (WriteOrFail, PmReplay): own id ->
     # {when, on our clock; our full JID then}, memory-only. A refusal that
@@ -1439,9 +1439,21 @@ tacky::type tacky_message {
         if {$trusted ne ""} {
             set tsClock server
             set ts [$stamps withinSecond $chatJid $stanza $ts]
+            # What the server held for us came after all we had read before:
+            # a line of that stands at its arrival, by our clock, and the
+            # server's stamp may lie a little before it.
+            if {[$stamps held $stanza]} {
+                set read [$accountwalk storedBefore $chatJid]
+                if {$read ne "" && $read >= $ts && $read - $ts < $ArrivalLagUs} { set ts [expr {$read + 1}] }
+            }
             $messagestore noteArchiveTs $chatJid $ts
         } else {
             set tsClock local
+            # A server's clock a little ahead of ours (serverclock's deadband
+            # leaves that be) put the archive's rows after now: what comes
+            # after them goes below them.
+            set newest [$messagestore newestTsBetween $chatJid $ts [expr {$ts + $ArrivalLagUs}]]
+            if {$newest ne ""} { set ts [expr {$newest + 1}] }
         }
         set idArgs {}
         if {$isOwn} {

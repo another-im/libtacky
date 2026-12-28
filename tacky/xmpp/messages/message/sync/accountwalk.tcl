@@ -156,6 +156,9 @@ tacky::type tacky_message_accountwalk {
     variable RunFrom ""
     variable RunLast {}
     variable RunAgain 0
+    # The newest archived row of each chat as the last run began, chat -> stamp:
+    # older than all this stream's offline flush brings (storedBefore).
+    variable StoredBefore {}
     # 1 once TidyRoomChats ran for this client (SettleCatchup).
     variable RoomChatsTidied 0
     # Whether our account has an archive (XEP-0313): "" not known yet, 1
@@ -310,6 +313,7 @@ tacky::type tacky_message_accountwalk {
             return
         }
         lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest provenFrom
+        set StoredBefore $newest
         set safe [$self IdsUnsaid]
         set RunFrom [expr {$safe ? "" : $anchorTs}]
         if {$anchorTs eq ""} {
@@ -389,6 +393,10 @@ tacky::type tacky_message_accountwalk {
         }
         $self CatchupQuery $acc 1 [mymethod OnPeek $acc 1]
     }
+
+    # Where the newest archived row of $chatJid stood as this stream's run
+    # began, or "".
+    method storedBefore {chatJid} { dict getdef $StoredBefore $chatJid "" }
 
     # The anchor of a forward walk: the newest 1:1 citizen in the store, as
     # {chatJid serverId timestamp newest provenFrom}, newest the store's
@@ -763,7 +771,8 @@ tacky::type tacky_message_accountwalk {
         # write would anchor its next walk above the archive still to
         # read, with no hole to say so.
         $store transaction {
-            lassign [$archivepage fileAhead $mamResult "" "" [expr {$page == 1}] [dict getdef $acc peekFloor ""]] \
+            lassign [$archivepage fileAhead $mamResult "" "" [expr {$page == 1}] \
+                [dict getdef $acc peekFloor ""] 0 "" [if {$page == 1} {set newest}]] \
                 counts floor mins top peers
             # The anchor's id on the page closes the gap. The server's
             # `complete` alone does not: under the page's start
@@ -864,6 +873,15 @@ tacky::type tacky_message_accountwalk {
             dict set acc probes [concat [list [dict get $acc anchorSid] [dict get $acc anchorTs]] \
                 [dict getdef $acc probes {}]]
         }
+        # A chat's newest row at or below the one the walk goes on after is
+        # older than all it brings. Not from a walk's frontier: rows of a peek
+        # stand above that.
+        set newest [dict getdef $acc newest {}]
+        set newestTs [tcl::mathfunc::max 0 {*}[dict values $newest]]
+        set anchorTs [dict get $acc anchorTs]
+        if {[dict getdef $acc after ""] ne "" && $anchorTs == $newestTs} {
+            dict set acc last [dict filter $newest script {jid ts} { expr {$ts <= [dict get $acc sweepFloor]} }]
+        }
         $self CatchupQuery $acc 1
     }
 
@@ -958,7 +976,8 @@ tacky::type tacky_message_accountwalk {
         $store transaction {
             set acc [$self MergeCatchupPage $acc \
                 [$archivepage filePage $mamResult "" $sweepFloor 0 \
-                    [dict getdef $acc [expr {$mode eq "forward" ? "peekFloor" : "floor"}] ""]]]
+                    [dict getdef $acc [expr {$mode eq "forward" ? "peekFloor" : "floor"}] ""] \
+                    0 "" [if {$mode eq "forward"} {dict getdef $acc last {}}]]]
             if {$mode eq "forward" && [dict getdef $acc anchorTs ""] ne "" && $last ne ""
                     && [dict get $acc top] ne ""} {
                 $self WalkFrontier set "" $last [dict get $acc top] [dict getdef $acc provenFrom ""]
@@ -1095,7 +1114,8 @@ tacky::type tacky_message_accountwalk {
     }
 
     method MergeCatchupPage {acc pageResult} {
-        lassign $pageResult pageCounts pageFloor pageMin pageTop - pageFirst
+        lassign $pageResult pageCounts pageFloor pageMin pageTop - pageFirst pageLast
+        dict set acc last [dict merge [dict getdef $acc last {}] $pageLast]
         # (a walk back: the later page is the older)
         dict set acc firsts [dict merge [dict getdef $acc firsts {}] $pageFirst]
         set counts [dict get $acc counts]

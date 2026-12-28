@@ -9,8 +9,8 @@ if 0 {
     acked. Nothing is told as <New>: what an archive brings is no arrival.
 
     The face:
-      filePage MAMRESULT CHAT ?SWEEPFLOOR? ?TAIL? ?PEEKFLOOR? ?REPLAY? ?AFTER?
-                       {counts floor mins top peers firsts} of the page
+      filePage MAMRESULT CHAT ?SWEEPFLOOR? ?TAIL? ?PEEKFLOOR? ?REPLAY? ?AFTER? ?BEFORE?
+                       {counts floor mins top peers firsts last} of the page
       fileAhead ...    the same for a page read before the older ones (a peek)
       fileSealed RESULTS   a page the call tier sealed; the new rows per chat
       fileUnsaved STANZA   the row in place of a live message let go of
@@ -130,7 +130,11 @@ tacky::type tacky_message_archivepage {
     # bound and sweep nothing, their own page did, and are not held again.
     #
     # $after is the archive id the page was asked after, of $fixedChatJid.
-    method filePage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0} {after ""}} {
+    #
+    # $before is where the newest row of a chat stands that the archive has
+    # before all the page brings of it, chat -> stamp (Behind). The page's own
+    # `last` is that map for the page after it.
+    method filePage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0} {after ""} {before {}}} {
         set began [tacky::clock microseconds]
         set results [dict get $mamResult messages]
         set myBareJid [jid bare [$client cget -jid]]
@@ -140,7 +144,10 @@ tacky::type tacky_message_archivepage {
         # its sender.
         set wrote [if {$fixedChatJid eq ""} { $message strangers weWroteTo $results $myBareJid }]
         set how [dict create chat $fixedChatJid me $myBareJid wrote $wrote \
-            peekFloor $peekFloor replay $replay]
+            peekFloor $peekFloor replay $replay before $before ids [dict create]]
+        foreach m $results {
+            if {![catch {xsearch $m -get @id} sid] && $sid ne ""} { dict set how ids $sid 1 }
+        }
         set page [dict create floor "" top "" mins {} maxs {} firsts {} copies {} nicks {} counts {} peers 0 last {} ours {}]
         if {$after ne "" && [set at [$store serverIdTs $fixedChatJid $after]] ne ""} {
             dict set page last $fixedChatJid $at
@@ -187,7 +194,7 @@ tacky::type tacky_message_archivepage {
         }
         set n [llength $results]
         if {!$replay && $n >= 5} { set LineUs [expr {max(0, [tacky::clock microseconds] - $began) / $n}] }
-        lmap key {counts floor mins top peers firsts} { dict get $page $key }
+        lmap key {counts floor mins top peers firsts last} { dict get $page $key }
     }
 
     # The page memos on ($on 1, emptied) or off: IsKnownRoom's
@@ -419,7 +426,7 @@ tacky::type tacky_message_archivepage {
         upvar 1 $pageVar page
         set own [dict get $route own]
         set copy [dict get $route copy]
-        set r [$message ParseResultNode $resultNode $chatJid $copy 0 [dict getdef $page last $chatJid ""]]
+        set r [$message ParseResultNode $resultNode $chatJid $copy 0 [$self Behind $how $page $chatJid]]
         switch [dict get $r verdict] {
             confirmed { dict set page last $chatJid [dict get $r reconciled newtimestamp] }
             duplicate { dict set page last $chatJid [dict getdef $r stored_ts ""] }
@@ -527,15 +534,30 @@ tacky::type tacky_message_archivepage {
         }
     }
 
+    # Where the row of $chatJid stands that the archive has right before the
+    # page's next result of it: the page's last, else the newest from before the
+    # page (filePage's $before), unless the page brings that one yet. The rows
+    # of a peek leave room under them for what the walk puts between.
+    method Behind {how page chatJid} {
+        if {[dict exists $page last $chatJid]} { return [dict get $page last $chatJid] }
+        set at [dict getdef $how before $chatJid ""]
+        if {$at eq "" || [dict exists $how ids [$store cursorServerId $chatJid after $at]]} { return "" }
+        expr {$Ahead ? $at + $::tacky_messagestore::BelowRunUs : $at}
+    }
+
     # Whether the row of $chatJid at $ts is newer than one of that stamp this
-    # page brings now: stored from a page above this one (the peek's, or a walk
-    # back's), whose floor is `peekFloor`, and not brought by this page so far.
+    # page brings now: one the page itself brings later, or stored from a page
+    # above this one (the peek's, or a walk back's), whose floor is `peekFloor`,
+    # and not brought by this page so far.
     # Within a page the archive's order is the results' own.
     method NewerAt {how sids chatJid ts} {
-        set floor [dict get $how peekFloor]
-        if {$floor eq "" || $ts < $floor} { return 0 }
         set at [$store rowAt $chatJid $ts]
-        expr {$at ne "" && [dict getdef $at server_id ""] ne "" && ![dict exists $sids [dict get $at server_id]]}
+        if {$at eq ""} { return 0 }
+        set sid [dict getdef $at server_id ""]
+        if {$sid eq "" || [dict exists $sids $sid]} { return 0 }
+        if {[dict exists $how ids $sid]} { return 1 }
+        set floor [dict get $how peekFloor]
+        expr {$floor ne "" && $ts >= $floor}
     }
 
     # What the filing could not file leaves a row in its place in $chatJid
