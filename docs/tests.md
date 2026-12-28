@@ -10,6 +10,14 @@ Of 1.5-rc6's runs (the cases by name are in [rigs.md](rigs.md), Measured):
   head below, tests, the figures and the documents. With the mend the unit
   suites were run whole again, and against each of the four servers the suites
   of the account's store: all passed.
+- A run of the unit suites after that ended one of them with a crash (the
+  webrtc media library, a timer's task while its thread was being closed; as
+  old as the timer). Made to happen at once with the timer sped up, mended,
+  and 45,000 openings and closings without one after. The builds were made and
+  tested again with it, and the call suites run again on ejabberd.
+  There one case failed (`test_groupcall`: a row still read as live after all
+  three had left), as it had with rc1 and rc2; the suite passed three times
+  after. The cause is not known.
 - `test_chatlist_sync`, on ejabberd and on MongooseIM: a fault of the library,
   older than this version. The head of the account's store stayed unsent until
   the next change when another device's could not be read. Mended; the suite
