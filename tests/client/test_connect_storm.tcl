@@ -277,16 +277,46 @@ proc ::storm::own_nodes {stanzas} {
     return $out
 }
 
+# Whose first questions go ahead is said exactly: each of those IQs that is
+# no must-have, by its type and node (its namespace where it names none).
+proc ::storm::ahead {stanzas} {
+    set out {}
+    foreach st $stanzas {
+        if {[dict get $st tag] eq "presence" && [xsearch $st -get @to] eq ""} break
+        if {[dict get $st tag] ne "iq"} continue
+        set child [lindex [dict get $st children] 0]
+        set ns [dict get $child ns]
+        if {$ns in {jabber:iq:roster urn:xmpp:carbons:2 urn:xmpp:mam:2 urn:xmpp:blocking}} continue
+        set what [lindex [dict get $child children] 0]
+        lappend out [xsearch $st -get @type] \
+            [expr {$what eq "" ? $ns : "[dict get $what tag] [xsearch $what -get @node]"}]
+    }
+    return $out
+}
+
 test storm-presence-follows-the-must-haves-only \
-    {a fresh bind writes the roster, carbons, the blocklist and the archive's catch-up before its initial presence, and everything else the modules ask after it} \
+    {a fresh bind of a device that has its OMEMO identity writes the roster, carbons, the blocklist and the archive's catch-up before its initial presence, and everything else the modules ask after it} \
     {*}$storm_env -body {
+        ::storm::connect
+        ::storm::conn fire_disconnect "gone"
         set out [::storm::connect]
         ::storm::report "fresh bind, N=$::storm::N rooms, M=$::storm::M contacts" $out
-        set ns [::storm::before_presence_ns $out]
-        list [expr {[::storm::before_presence $out] >= 0}] \
-            [lsort -unique [lmap n $ns { expr {$n in {jabber:iq:roster urn:xmpp:carbons:2
-                urn:xmpp:mam:2 urn:xmpp:blocking} ? "must" : $n} }]]
-    } -result {1 must}
+        set must [lsort -unique [::storm::before_presence_ns $out]]
+        list [expr {[::storm::before_presence $out] >= 0}] [::storm::ahead $out] $must
+    } -result {1 {} {jabber:iq:roster urn:xmpp:carbons:2 urn:xmpp:mam:2}}
+
+test storm-a-new-device-asks-for-its-lists-before-its-presence-too \
+    {a device with no OMEMO identity yet asks three things more ahead of its presence, the configuration of our OMEMO 2 bundles node and our two device lists, and nothing else; the presence goes in the same turn, with not one answer in} \
+    {*}$storm_env -body {
+        ::storm::conn configure -bound-jid $::storm::ME
+        set from [llength [::storm::conn get_written]]
+        ::storm::conn fire_ready 0
+        set out [lrange [::storm::conn get_written] $from end]
+        set ::storm::Seen $from
+        ::storm::serve
+        list [expr {[::storm::before_presence $out] >= 0}] [::storm::ahead $out] \
+            [lsort -unique [lmap n [::storm::before_presence_ns $out] { expr {[string match *pubsub* $n] ? [continue] : $n} }]]
+    } -result {1 {get {configure urn:xmpp:omemo:2:bundles} get {items urn:xmpp:omemo:2:devices} get {items eu.siacs.conversations.axolotl.devicelist}} {jabber:iq:roster urn:xmpp:carbons:2 urn:xmpp:mam:2}}
 
 test storm-each-entity-is-asked-its-disco-info-once \
     {the server, our account, the conference service and the gateway are each asked once however many modules and rooms need them} \
