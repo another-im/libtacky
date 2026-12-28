@@ -92,27 +92,27 @@ test forward-author-jid-where-members-see-each-others \
     } -result [lrepeat 2 {alice@example.com {} orig {Alice R} 1}]
 
 test forward-author-a-name-that-tells-the-address-is-none \
-    {no name, or one that is a JID, a phone number or the JID's localpart: "someone", so that no reader takes the words for the forwarder's; a name with digits stays} \
+    {no name, or one that is a JID, a phone number or the JID's localpart in any case: "someone", so that no reader takes the words for the forwarder's; a name with digits stays} \
     {*}$common -body {
         fa_join muc_semianonymous
-        lmap name {{} alice@example.com "Al (alice@example.com)" {+372 5555 1234} alice {Alice 2}} {
+        lmap name {{} alice@example.com "Al (alice@example.com)" {+372 5555 1234} alice Alice " ALICE" {Alice 2}} {
             fa_name alice@example.com $name
             fa_row alice@example.com alice@example.com
             lrange [fa_told [fa_forward alice@example.com room@muc.example.com?join]] 0 3
         }
-    } -result [list {*}[lrepeat 5 {{} someone {} someone}] {{} {Alice 2} {} {Alice 2}}]
+    } -result [list {*}[lrepeat 7 {{} someone {} someone}] {{} {Alice 2} {} {Alice 2}}]
 
 test forward-author-a-forward-received-and-a-room-s-occupant \
     {a forward received, sent on into a semi-anonymous room, loses its author's JID and ids too; an occupant's room/nick is no person's JID and stays, with the id and stanza-id the room gave} \
     {*}$common -body {
         fa_join muc_semianonymous
         fa_row bob@example.com bob@example.com forward \
-            {name Alice from alice@example.com date 5 peer "" id "" orig_id tg-4455667-12}
+            {name "Alice R" from alice@example.com date 5 peer "" id "" orig_id tg-4455667-12}
         set out [list [fa_told [fa_forward bob@example.com room@muc.example.com?join]]]
         fa_row other@muc.example.com?join other@muc.example.com/nick server_id sid9
         set st [fa_forward other@muc.example.com?join room@muc.example.com?join]
         lappend out [fa_told $st] [xsearch $st forwarded message stanza-id -get @id]
-    } -result {{{} Alice {} Alice 0} {other@muc.example.com/nick {} orig nick 0} sid9}
+    } -result {{{} {Alice R} {} {Alice R} 0} {other@muc.example.com/nick {} orig nick 0} sid9}
 
 test forward-author-a-gateway-s-contact \
     {a gateway's contact, whose JID and message id hold their number there: neither goes into a semi-anonymous room, nor the id with a message of ours from that chat; into the gateway's own non-anonymous room both go, for its network's own forward} \

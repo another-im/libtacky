@@ -13,6 +13,7 @@ Fixes
 - webxdc: a `webxdc_info` row names who sent the update: `own`, `jid` in a one-to-one chat, `nick` and `occupant_id` in a room. Show the sender with the words; the row said nobody's name. A thread with no app in the chat gets no row, it did for anybody's words; the info of an app that is read after its updates comes with the app
 - webxdc: the info rows an archive brings are not told as message `<New>`, as none of its lines is; each was told, on a new device one for every update
 - message: deleting a WebXDC app's message takes the `webxdc_info` rows of that app with it (`<Deleted>` names them); they stayed and opened nothing
+- message: a forward into a room whose members do not see each other's addresses says `someone` also where the author's name is the first part of their address in other letter case ("Anna.Smith" for anna.smith@…); it gave the name, and so that part of the address
 - message: an album sent into a room that has not said yet whether it is encrypted, new here or its settings just changed, waits for the room and then goes as one album; it went as separate messages. A room that does not say fails it with a word, as a file
 - message: where an album goes into a room file by file, the files keep their order; the one that was up first went first
 - groupcall: joining from an invitation whose `<invite/>` has no id of its own tells the caller so (`<accept/>`), and leaving does too (`<left/>`). They name the invitation's message, as `<reject/>` did already (#171)

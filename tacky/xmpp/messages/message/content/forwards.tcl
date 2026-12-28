@@ -39,12 +39,12 @@ proc ForwardPlainBody {body shareUrl} {
 
 # The name a forward's author goes by where the JID $from stays out: $name,
 # unless it tells the address after all (a JID, a phone number, the JID's own
-# localpart). "someone" then, the word tackygram's hidden author has: with
+# localpart, in whatever case). "someone" then, the word tackygram's hidden author has: with
 # neither name nor JID a reader would take the words for the forwarder's.
 proc ForwardNameShown {name from} {
     if {[string trim $name] eq "" || [regexp {\S(?:@|\\40)\S} $name]
             || [regexp {^\s*\+?[\d\s().-]{6,}$} $name]
-            || ($from ne "" && $name eq [jid username $from])} { return someone }
+            || ($from ne "" && [string tolower [string trim $name]] eq [string tolower [jid username $from]])} { return someone }
     return $name
 }
 
