@@ -79,6 +79,7 @@ namespace eval ::test::push_wakes {
         {mongoose service-away}       {woken 0 lost 0 twice 0}
         {mongoose service-fails}      {woken 1 lost 0 twice 0}
     }
+    proc ofOurs {} { expr {[info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1"} }
     proc want {case n} {
         variable Known
         set k "[expr {[info exists ::env(TACKY_SERVER)] ? $::env(TACKY_SERVER) : ""}] $case"
@@ -100,7 +101,13 @@ namespace eval ::test::push_wakes {
                 default { set n }
             }] lost 0 twice 0]
         }
-        if {[info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1"} { set k ours }
+        # Since 2026.12-3 it wakes a phone whose account has nobody in the room
+        # for a room the account follows (room-followed-out), not for one it
+        # has bookmarked alone.
+        if {[ofOurs]} {
+            if {$case eq "room-out"} { return {woken 0 lost 0 twice 0} }
+            set k ours
+        }
         expr {[info exists Known($k)] ? $Known($k) : [list woken $n lost 0 twice 0]}
     }
 
@@ -219,6 +226,15 @@ namespace eval ::test::push_wakes {
             set b [uniq followed]
             cell room-followed gone $room?join [list $b] { tacky message send -acc $JULIET -chat $room?join -body $b }
         } -result [want room-followed-gone 1]
+
+    ::tcltest::testConstraint followRig [expr {[::tcltest::testConstraint ejabberdRig] || [ofOurs] || [apush]}]
+    test push-wakes-room-followed-out "the same room followed, out: its line wakes, on ejabberd and on anotherim-server's Prosody and Openfire" {*}$common \
+        -constraints {withServer followRig} -body {
+            set room [room]
+            wait_call [romeo] mucsub subscribe -jid $room -nick romeo
+            set b [uniq followed]
+            cell room-followed out $room?join [list $b] { tacky message send -acc $JULIET -chat $room?join -body $b }
+        } -result [want room-followed-out 1]
 
     # A link lost with the session held, as a wake is to follow it: on
     # MongooseIM with the app in the background (Known).
