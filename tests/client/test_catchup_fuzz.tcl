@@ -82,6 +82,14 @@ test catchup-fuzz-refused-pages-lose-nothing {with an archive of whole seconds t
     ::catchupFuzz::losses {35 68 92 120} {-sec 1 -fail 0.4}
 } -result {}
 
+# An archive that does not say whose its ids are, of whole seconds, and more
+# lines in one than its page holds: after one id it refused every page went by
+# the stamp, which does not get past such a second.
+test catchup-fuzz-refused-ids-of-whole-seconds-lose-nothing {with ids no archive vouches for, whole seconds and rushes, the seeds that lost messages lose none} -body {
+    concat [::catchupFuzz::losses {4 36 43} {-loose 1 -sec 1 -fail 0.4}] \
+        [::catchupFuzz::losses {47} {-loose 1 -sec 1 -fail 0.2}]
+} -result {}
+
 # A first walk that ends inside a second of which the offline store brought a
 # message: the hole lay on the wrong side of it (message.tcl AddSeam).
 test catchup-fuzz-first-walk-cut-in-a-second-loses-nothing {the first walk's end inside a second with an offline copy: the seed that lost messages loses none} -body {

@@ -21,6 +21,7 @@ namespace eval bt {
     variable Read 0     ;# of the client's stanzas, how many were looked at
     variable Knobs {}
     variable Counts whole ;# <count/>: the whole's, the page's `own` size, those `left` after it, `none`
+    variable Whole 0      ;# 1: it stamps whole seconds
     variable Done ""      ;# what every page says of `complete`, "" the truth
 
     # An archive of $n lines from an hour ago, $step apart; line $from is
@@ -28,7 +29,7 @@ namespace eval bt {
     proc setup {n step {room ""}} {
         variable Rows {}; variable Strays {}; variable Cap 5000; variable Asked {}
         variable Room $room; variable Knobs {}
-        variable Counts whole; variable Done ""
+        variable Counts whole; variable Done ""; variable Whole 0
         variable Read [llength [$::_client conn get_written]]
         foreach k {ForwardPageMax PeekPageMax} {
             lappend Knobs $k [set ::tacky_message::$k]
@@ -142,7 +143,7 @@ namespace eval bt {
             $::_client mam onResultMessage [j message -from [expr {$Room ne "" ? $Room : $::acc}] {
                 j result -ns urn:xmpp:mam:2 -queryid $qid -id $id {
                     j forwarded -ns urn:xmpp:forward:0 {
-                        j delay -ns urn:xmpp:delay -stamp [string range [FormatTimestampISO $us] 0 22]Z
+                        j delay -ns urn:xmpp:delay -stamp [string range [FormatTimestampISO $us] 0 [expr {$::bt::Whole ? 18 : 22}]]Z
                         if {$Room ne ""} {
                             j message -type groupchat -from $Room/bob { j body -body [body $id] }
                         } else {
@@ -281,6 +282,21 @@ test archive-by-time-a-stamp-that-does-not-move {60 lines of one millisecond and
         bt::cleanup
         set out
     } -result {1 0 1 0 1 0}
+
+test archive-by-time-a-refused-place-turns-no-later-page-to-the-stamp \
+    {the place kept is gone from an archive of whole seconds, which has more lines to a second than to a page: the page there is asked by the stamp, those after it from the ids it gave, and every line comes} \
+    {*}$bt_common -body {
+        bt::setup 120 20000
+        set bt::Whole 1
+        set bt::Cap 10
+        set bt::Strays {5 gone}
+        bt::features {urn:xmpp:mam:2}
+        bt::holds 8 5 0
+        bt::connect
+        set out [bt::verdict]
+        bt::cleanup
+        set out
+    } -result {0 0 0 0}
 
 test archive-by-time-a-page-of-copies {the lines by the stamp are held already, all of them: known as copies, and the walk ends} \
     {*}$bt_common -body {

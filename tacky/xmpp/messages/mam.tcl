@@ -1177,13 +1177,14 @@ tacky::type tacky_mam {
                 set errCond [dict get $condNode tag]
             }
             # (a cursor refused, whose archive does not vouch for its ids: by
-            # its stamp then, once, as a page that did not go on from it)
+            # its stamp then, this page alone. The id may only have expired, and
+            # those of this page are the archive's own: a second of more lines
+            # than its page holds is passed by them, never by the stamp.)
             if {$errCond eq "item-not-found" && [info exists Paged($queryId)]
                     && [lindex $Paged($queryId) 1] ne 1 && [$self unsaid $archive]} {
                 set opts [lindex $Paged($queryId) 2]
                 set again [$self Bound $archive $opts 1]
                 if {$again ne $opts} {
-                    set ByTime($archive) 1
                     $self Again $queryId $callback $archive $again
                     return
                 }
