@@ -116,19 +116,19 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results for 1.5-rc5, 2026-12-27, every suite on each server,
+Integration results for 1.5-rc6, 2026-12-28, every suite on each server,
 several rigs side by side, with anotherim-server's modules beside ejabberd and
 Prosody:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| ejabberd 26.12 | 926 | 2 | 124 |
-| Prosody 13 | 864 | 10 | 178 |
-| Openfire, anotherim-server's build | 783 | 2 | 267 |
-| MongooseIM 6.13.0 | 752 | 2 | 298 |
+| ejabberd 26.12 | 926 | 3 | 124 |
+| Prosody 13 | 874 | 1 | 178 |
+| Openfire, anotherim-server's build | 781 | 4 | 268 |
+| MongooseIM 6.13.0 | 751 | 3 | 299 |
 
-The two on Openfire are the server's own fault. The other fourteen passed when
-run again, one of them after the test was mended.
+Six of the eleven were tests that expected what is no longer so. Two were one
+fault of the library, mended after this run. The other three come now and then.
 
 [docs/tests.md](docs/tests.md) says more of these runs and has the figures by
 component: code, tests, coverage. [docs/rigs.md](docs/rigs.md) has the suites
@@ -140,18 +140,18 @@ hand. The others are tested by the suites above alone.
 <!-- stats:overview -->
 | language | what it is | code | share | tests | coverage |
 |---|---|---:|---:|---:|---:|
-| **Tcl** | the client: everything it does, over the parts below | **172,357** | **75 %** | 317,680 | 98.9 % |
-| | – messages, chats, files, notifications | 46,380 | 20 % | | 99.7 % |
-| | – encryption: devices, trust and keys, over the crates | 27,605 | 12 % | | 98.5 % |
+| **Tcl** | the client: everything it does, over the parts below | **172,568** | **75 %** | 318,081 | 98.9 % |
+| | – messages, chats, files, notifications | 46,543 | 20 % | | 99.7 % |
+| | – encryption: devices, trust and keys, over the crates | 27,619 | 12 % | | 98.5 % |
 | | – rooms, MUX | 16,667 | 7 % | | 96.9 % |
-| | – calls | 14,198 | 6 % | | 99.9 % |
+| | – calls | 14,223 | 6 % | | 99.9 % |
 | | – gateways and other networks | 10,181 | 4 % | | 98.0 % |
-| | – accounts, session, storage, contacts, the rest | 57,326 | 25 % | | 99.2 % |
-| **Rust: core** | `tacky-core`, `tacky-keyring`: network, TLS, the XML stream, the key vault | **16,854** | **7 %** | 9,084 | 98.1 % |
+| | – accounts, session, storage, contacts, the rest | 57,335 | 25 % | | 99.2 % |
+| **Rust: core** | `tacky-core`, `tacky-keyring`: network, TLS, the XML stream, the key vault | **16,854** | **7 %** | 9,084 | 98.2 % |
 | **Rust: separate crates** | `tacky-crypto`, `tacky-livekit`, `tacky-mtproto`, `tacky-olm`, `tacky-omemo`, `tacky-openpgp`, `tacky-otr`: a C ABI each, usable without libtacky | **10,830** | **5 %** | 11,940 | 98.9 % |
 | **C: bindings** | `ext/`: the core and the crates as Tcl commands | **10,704** | **5 %** | 6,179 | 97.4 % |
 | **C, C++: media** | `tacky-media`, `ext/media`: sound and video, over libwebrtc or libdatachannel | **17,905** | **8 %** | 14,382 | -- |
-| **total** | | **228,650** | | **359,265** | |
+| **total** | | **228,861** | | **359,666** | |
 <!-- /stats:overview -->
 
 Lines of code without blanks, comments and generated files. Coverage by the
@@ -159,7 +159,7 @@ tests: procedures called for Tcl, lines run for Rust and C; sound and video
 are not measured.
 
 <!-- stats:summary -->
-228,650 lines of code, 359,265 lines of tests (46,324 of them integration suites), 17,899 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-27 at commit `v1.5-rc4-22-gaaf10358b`).
+228,861 lines of code, 359,666 lines of tests (46,386 of them integration suites), 17,916 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-27 at commit `v1.5-rc5-11-g55551febf`).
 <!-- /stats:summary -->
 
 ## Building
