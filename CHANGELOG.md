@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+Changes since 1.5-rc6.
+
+Fixes
+- groupcall: joining from an invitation whose `<invite/>` has no id of its own tells the caller so (`<accept/>`), and leaving does too (`<left/>`). They name the invitation's message, as `<reject/>` did already (#171)
+
 ## 1.5-rc6 — 2026-12-28
 
 Changes since 1.5-rc5.

@@ -517,6 +517,9 @@ tacky::type tacky_groupcall {
             }
             set opts(-jid) [dict get $at invite room]
             set opts(-id) [dict getdef [dict get $at invite] id ""]
+            # Dino's <invite id/> where it gave one, else the message's, as
+            # in `decline`: our accept and left name it.
+            if {$opts(-id) eq ""} { set opts(-id) [$client message CallInviteRef $opts(-chat) $opts(-timestamp)] }
             # An invite to a voice channel (its <voice/>): its way asks the
             # channel's disco#info before anything is sent.
             if {[dict getdef [dict get $at invite] voice 0] && [set way [$self Way $opts(-jid) voice]] ne ""} {

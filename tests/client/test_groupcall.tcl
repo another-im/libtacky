@@ -1916,11 +1916,11 @@ test groupcall-decline-invite {declining the stored invite: the chat hears rejec
 
 # A XEP-0482 0.1.0 invite: no id on the <invite/>, only the message's.
 proc gc_bare_invite {from type id args} {
-    array set opts {-origin "" -sid ""}
+    array set opts {-origin "" -sid "" -room call@muc.example.com}
     array set opts $args
     j message -from $from -to user@test.example.com/res -type $type -id $id {
         j invite -ns urn:xmpp:call-invites:0 -video false -multi true {
-            j muji -ns urn:xmpp:jingle:muji:0 -room call@muc.example.com
+            j muji -ns urn:xmpp:jingle:muji:0 -room $opts(-room)
         }
         if {$opts(-origin) ne ""} { j origin-id -ns urn:xmpp:sid:0 -id $opts(-origin) }
         if {$opts(-sid) ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by [jid bare $from] -id $opts(-sid) }
@@ -1942,6 +1942,28 @@ test groupcall-decline-an-invite-with-no-id-names-its-message {declining an invi
         c.groupcall decline -chat $ROOM?join -id [row_id_of c $ROOM?join [lindex [gc_call_rows $ROOM?join] end 0]]
         lappend out [lrange [gc_invite_sent $ROOM reject] 0 1] [gc_call_state $ROOM?join]
     } -result {{chat o-a} {chat m-b} {groupchat S-c} declined}
+
+test groupcall-join-an-invite-with-no-id-names-its-message {joining from an invite with no <invite id/> and leaving: accept and left name its message as reject does (its origin-id, else its id; in a room the room's stanza-id)} \
+    {*}$groupcall_env -body {
+        set out {}
+        gc_clear_chats
+        gc_room [gc_presence bob -jid $BOB]
+        foreach {chat to invite} [list \
+                bob@example.com bob@example.com [gc_bare_invite $BOB chat m-a -origin o-a -room call1@muc.example.com] \
+                carol@example.com carol@example.com [gc_bare_invite carol@example.com/desk chat m-b -room call2@muc.example.com] \
+                $ROOM?join $ROOM [gc_bare_invite $ROOM/bob groupchat m-c -origin o-c -sid S-c -room call3@muc.example.com]] {
+            c.conn feed $invite
+            c.groupcall join -chat $chat -message_id [row_id_of c $chat [lindex [gc_call_rows $chat] end 0]]
+            set in [gc_last_join]
+            c.conn feed [gc_presence [jid resource $in] -room [jid bare $in] -self 1 \
+                -jid user@test.example.com/res]
+            set state [gc_call_state $chat]
+            c.groupcall leave -jid [jid bare $in]
+            lappend out [lrange [gc_invite_sent $to accept] 0 1] \
+                [lrange [gc_invite_sent $to left] 0 1] $state
+        }
+        set out
+    } -result {{chat o-a} {chat o-a} joined {chat m-b} {chat m-b} joined {groupchat S-c} {groupchat S-c} joined}
 
 test groupcall-answer-naming-the-message-moves-an-invite-with-no-id {another device of ours rejecting an invite with no <invite id/> by the room's stanza-id: declined} \
     {*}$groupcall_env -body {
