@@ -621,6 +621,8 @@ tacky::type tacky_message {
     # WebXDC app's realtime data is told then only, webxdc.tcl Observe, and
     # a meeting invitation rings then only, meetings.tcl Observe).
     variable LiveUndelayed 0
+    # 1 while it classifies any stanza, one the server held included.
+    variable Arriving 0
     # Chat -> the read point it had
     # before this device moved it (mark_own_read, a send of ours:
     # ReadBySend) and no mark_displayed has read since: the 1:1 marker then
@@ -1463,6 +1465,7 @@ tacky::type tacky_message {
         set held [llength [xsearch $stanza delay -ns urn:xmpp:delay]]
         set delayed [expr {$trusted ne "" && ![$stamps copyIsLive $stanza $trusted]}]
         set LiveUndelayed [expr {!$held && !($delayed && [dict exists $stanza room_stamp])}]
+        set Arriving 1
         # One that comes sealed is opened in there, and is filed unopened where
         # that fails (Unopened). So is one that fails once it was opened, as it is
         # parsed: nothing tells the two apart here, and nothing is lost by it; read
@@ -1473,16 +1476,18 @@ tacky::type tacky_message {
             if {[lrange [dict getdef $opts -errorcode ""] 0 2] eq {ASK CLOSED admits}} {
                 set LiveUndelayed 0
                 set stanza [$self AdmitFailed $stanza $verdict $opts]
-                if {$stanza eq ""} return
+                if {$stanza eq ""} { set Arriving 0; return }
             } elseif {[HasTag $stanza {encrypted openpgp event mail}]} {
                 set stanza [$self Unopened $stanza $verdict $opts]
             } else {
                 set LiveUndelayed 0
+                set Arriving 0
                 return -options $opts $verdict
             }
             set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         }
         set LiveUndelayed 0
+        set Arriving 0
         if {[dict get $verdict verdict] eq "new"} {
             set verdict [$self LiveCopyOf $chatJid $stanza $verdict $isOwn]
         }
@@ -2623,6 +2628,7 @@ tacky::type tacky_message {
         if {$rows || $ts eq ""} return
         $self ApplyPatchVerdict $chatJid \
             [$self Classify $chatJid $node $ts [$stanzaids envelope $node $chatJid]] 1
+        if {[$client has notify]} { $client notify AppNotes $chatJid }
     }
 
     # Whether a chat JID is the account's own bare JID: the chat with oneself.
@@ -6152,6 +6158,10 @@ tacky::type tacky_message {
             $self DropKeyWait $key
         }
         $self FlushRuns
+        # What an app's update among them says to us.
+        if {[llength $due] && [$client has notify]} {
+            foreach chatJid [lsort -unique [lmap d $due { lindex $d 1 0 }]] { $client notify AppNotes $chatJid }
+        }
     }
 
     # The row at $ts reads as a message now: the arrival it was not when it
@@ -6979,7 +6989,7 @@ tacky::type tacky_message {
                 && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed \
                     [expr {[dict exists $msgNode omemo_profile]
                         || [dict exists $msgNode matrix_decrypted]
-                        || [dict exists $msgNode openpgp_sealed]}]]} {
+                        || [dict exists $msgNode openpgp_sealed]}] $Arriving]} {
             return [dict create verdict drop timestamp $ts]
         }
         # Read ahead of its turn and not opened (omemo_sealed, the peek):

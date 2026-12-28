@@ -107,7 +107,8 @@
 #                       -file_duration MS (since 1.5.0: the message's first
 #                       file; never of a secret chat's or a spoiler's)
 #                       -app_id A (since 1.5: no message, a WebXDC app's
-#                       notify for us, AppNote; -timestamp has no row)
+#                       notify for us, AppNote; -timestamp has no row. Since
+#                       1.5-rc7 one missed is told after the catch-up)
 #                       -told name (since 1.5-rc3: the host showed it without
 #                       its words while the main tier was shut; -quiet is 1)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
@@ -204,7 +205,7 @@ tacky::type tacky_notify {
         $client bus subscribe $self calls:<Missed> [mymethod OnMissedCall]
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Active> [mymethod OnHere]
-        $client bus subscribe $self chats:<Shown> [mymethod OnHere]
+        $client bus subscribe $self chats:<Shown> [mymethod OnShown]
         $client bus subscribe $self message:<SentHere> [mymethod OnHere]
         $self Arm
     }
@@ -756,20 +757,84 @@ tacky::type tacky_notify {
             id [dict getdef $msg origin_id ""] server_id [dict getdef $msg server_id ""]]
     }
 
-    # A WebXDC app's update that came live says something to us (webxdc.tcl
-    # Alert): alerts by the chat's policy as a message from -from would, as a
-    # mention when it names us and not everybody. Nothing of it is unread,
-    # so nothing tells it later than now.
+    # A WebXDC app's update that came as a stanza says something to us
+    # (webxdc.tcl NoteFor): alerts by the chat's policy as a message from
+    # -from would, as a mention when it names us and not everybody. -late 1:
+    # from the archive, held as such a message is (OnNew).
+    #
+    # It is no row and never unread, so the store keeps that it is still to
+    # be told: until it is, or the chat's policy, a read past it or the chat
+    # looked at says it is not to be (AppDone). What the grace period holds
+    # back, and what this process did not live to tell, waits for the next
+    # catch-up, which tells it with the chat's messages (OnCatchupDone).
     method AppNote {args} {
-        array set opts $args
+        set jid [dict get $args -jid]
+        if {[dict get $args -late] && [$self ReadPointsPending]} {
+            dict set HeldChats $jid 1
+            $self ArmHeld
+            return
+        }
+        set alert [$self AppAlert $args]
+        if {$alert ne ""} { $self Schedule $alert }
+    }
+
+    # The alert of an app's word to us ($note, webxdc NotesPending's), or ""
+    # for one not to be told, which is noted.
+    method AppAlert {note} {
+        array set opts $note
         set jid $opts(-jid)
         set ts $opts(-timestamp)
-        if {$ts < [$self Floor] || $ts <= [$self Watermark $jid]} return
-        if {[$client chats looking -jid $jid] || ![$self ShouldNotify $jid $opts(-mention)]} return
+        set alert [dict create jid $jid ts $ts mention $opts(-mention) from $opts(-from) \
+            spoiler 0 silent 0 app_id $opts(-app_id) app_serial $opts(-serial) \
+            id $opts(-id) server_id $opts(-server_id)]
+        if {$ts < [$self Floor] || $ts <= [$self Watermark $jid] || [$client chats looking -jid $jid]
+                || ![$self ShouldNotify $jid $opts(-mention)]} {
+            $self AppDone $alert
+            return ""
+        }
         lassign [NoticeWords [$self IsSecret $jid] 0 "" $opts(-body)] body
-        $self Schedule [dict create jid $jid ts $ts mention $opts(-mention) from $opts(-from) \
-            body $body spoiler 0 silent 0 quiet [$self QuietFor $jid $opts(-mention)] \
-            app_id $opts(-app_id) id $opts(-id) server_id $opts(-server_id)]
+        dict set alert body $body
+        dict set alert quiet [$self QuietFor $jid $opts(-mention)]
+        return $alert
+    }
+
+    # The alerts of what apps said to us in the chat and nobody was told,
+    # the newest first.
+    method AppAlerts {chatJid} {
+        if {![$client has webxdc]} { return {} }
+        set out {}
+        foreach note [$client webxdc NotesPending $chatJid] {
+            set alert [$self AppAlert $note]
+            if {$alert eq ""} continue
+            if {[$self ToldBefore $alert]} { $self AppDone $alert; continue }
+            lappend out $alert
+        }
+        return $out
+    }
+
+    # Tells them now: of updates opened after they came (message
+    # ReadKeyWaits, SetSigner).
+    method AppNotes {chatJid} {
+        if {[$self ReadPointsPending]} {
+            dict set HeldChats $chatJid 1
+            $self ArmHeld
+            return
+        }
+        foreach alert [lreverse [$self AppAlerts $chatJid]] { $self Notify $alert }
+    }
+
+    # The alert's app has said its word, or is not to; nothing for a
+    # message's.
+    method AppDone {alert} {
+        if {![dict exists $alert app_serial]} return
+        $client webxdc NoteDone [dict get $alert jid] [dict get $alert app_id] [dict get $alert app_serial]
+    }
+
+    # The chat is shown: what its apps said to us is seen there.
+    method OnShown {args} {
+        $self OnHere
+        set jid [dict getdef $args -jid ""]
+        if {$jid ne "" && [$client has webxdc]} { $client webxdc NoteDone $jid }
     }
 
     # Whether the chat has such a message unread and none was told since it
@@ -852,13 +917,13 @@ tacky::type tacky_notify {
     method Fire {alert} {
         dict unset Pending [PendingKey $alert]
         set chatJid [dict get $alert jid]
-        if {[dict get $alert ts] <= [$self Watermark $chatJid]} return
+        if {[dict get $alert ts] <= [$self Watermark $chatJid]} { $self AppDone $alert; return }
         if {[dict exists $alert unreadable]} {
             # Read since, or readable by now, or told; the run may have moved.
             if {![$self UnreadableNews $chatJid]} return
             dict set alert ts [lindex [$self Store liveUnreadable $chatJid] 1]
         }
-        if {[$client chats looking -jid $chatJid]} return
+        if {[$client chats looking -jid $chatJid]} { $self AppDone $alert; return }
         $self Notify $alert
     }
 
@@ -899,11 +964,13 @@ tacky::type tacky_notify {
         set chatJid [dict get $alert jid]
         set ts [dict get $alert ts]
         set edited [dict getdef $alert edited 0]
-        if {!$edited && $ts <= [dict getdef $LastAlerted $chatJid 0]} return
+        # (an app's word is no row, so it may have a message's stamp)
+        set last [dict getdef $LastAlerted $chatJid 0]
+        if {!$edited && $ts <= $last && !($ts == $last && [dict exists $alert app_serial])} return
         if {[$self InGrace]} return
         set unreadable [dict getdef $alert unreadable ""]
         set byMessage [expr {!$edited && $unreadable eq ""}]
-        if {$byMessage && [$self ToldBefore $alert]} return
+        if {$byMessage && [$self ToldBefore $alert]} { $self AppDone $alert; return }
         set named [expr {$byMessage && [$self ToldNamed $alert]}]
         if {!$edited} { dict set LastAlerted $chatJid $ts }
         if {$unreadable ne ""} {
@@ -932,6 +999,7 @@ tacky::type tacky_notify {
             -server_id [dict getdef $alert server_id ""]
         # The host first: a kill in between has it told twice, never not at all.
         if {$byMessage || $edited} { $self ToldAdd $alert }
+        $self AppDone $alert
     }
 
     # -- what was told ----------------------------------------------------
@@ -1418,14 +1486,22 @@ tacky::type tacky_notify {
         array set opts {-jid "" -count 0}
         array set opts $args
         if {$opts(-jid) eq ""} {
-            # The account's run is over. A chat it brought a correction to
-            # and no message is told of by no <CatchupDone> of its own.
-            foreach jid [lsort -unique [lmap key [dict keys $EditLeft] {lindex $key 0}]] {
-                $self OnCatchupDone -jid $jid
+            # The account's run is over. A chat it brought a correction to,
+            # or an app's word to us, and no message is told of by no
+            # <CatchupDone> of its own. A room still being read has one.
+            set chats [lmap key [dict keys $EditLeft] {lindex $key 0}]
+            if {[$client has webxdc]} {
+                foreach jid [$client webxdc NoteChats] {
+                    if {![string match {*\?join} $jid] || ![$client message RoomSyncing $jid]} { lappend chats $jid }
+                }
             }
+            foreach jid [lsort -unique $chats] { $self OnCatchupDone -jid $jid }
             return
         }
-        if {[$client chats looking -jid $opts(-jid)]} return
+        if {[$client chats looking -jid $opts(-jid)]} {
+            if {[$client has webxdc]} { $client webxdc NoteDone $opts(-jid) }
+            return
+        }
         if {[$self ReadPointsPending]} {
             dict set HeldChats $opts(-jid) 1
             $self ArmHeld
@@ -1467,8 +1543,18 @@ tacky::type tacky_notify {
             if {!$edited && [$self ToldBefore $alert]} continue
             lappend alerts $alert
         }
+        # What the chat's apps said to us, among its messages by their time,
+        # after a message of the same one.
+        set notes [$self AppAlerts $opts(-jid)]
+        if {[llength $notes]} {
+            set alerts [lmap a [lsort -integer -decreasing -index 0 \
+                [lmap a [concat $notes $alerts] { list [dict get $a ts] $a }]] { lindex $a 1 }]
+        }
         if {![$self InGrace]} {
-            foreach alert [lrange $alerts $CatchupBurstMax end] { $self ToldAdd $alert }
+            foreach alert [lrange $alerts $CatchupBurstMax end] {
+                $self ToldAdd $alert
+                $self AppDone $alert
+            }
         }
         foreach alert [lreverse [lrange $alerts 0 $CatchupBurstMax-1]] { $self Notify $alert }
     }

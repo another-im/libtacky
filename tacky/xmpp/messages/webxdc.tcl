@@ -29,9 +29,13 @@ if 0 {
         unread, notified or the chat's preview (InfoRow).
       - its <notify/> (Monocles' form: a JSON object of address -> text,
         `*` for everybody, in the <x/>) alerts through the notify module,
-        notify <Notify> with app_id, when it came live, is not ours and
-        names us (our self_addr; in a 1:1 our bare JID too) or everybody.
-        No row and no unread count of its own (Alert).
+        notify <Notify> with app_id, when it is not ours and names us
+        (our self_addr; in a 1:1 our bare JID too) or everybody. No row
+        and no unread count of its own. What it says to us is kept with
+        the update (webxdc_update.notify, NoteFor) until it was told, or
+        judged not to be: one that comes as a stanza is told then, one the
+        archive brings (since 1.5-rc7) with its chat's catch-up, as a
+        missed message is (NotesPending, notify.tcl OnCatchupDone).
       - href, a place in the app its info opens (docs/protocol/webxdc-0.md:
         <href xmlns='https://ns.another.im/webxdc/0'/> in the <x/>).
 
@@ -1347,8 +1351,9 @@ tacky::type tacky_webxdc {
     # A message of the chat carrying <x xmlns='urn:xmpp:webxdc:0'/> or a
     # realtime <data/> (message.tcl Classify, after any decryption): 1 when
     # it is one (and so no row), else 0. $ids is Classify's {serverId ownId
-    # originId}; $live 1 for a stanza arriving now, undelayed.
-    method Observe {chatJid msgNode ts ids live {opened 0}} {
+    # originId}; $live 1 for a stanza arriving now, undelayed; $arriving 1
+    # for any stanza, one the server held included, 0 for an archive's page.
+    method Observe {chatJid msgNode ts ids live {opened 0} {arriving 0}} {
         set rt [webxdc::parse_realtime $msgNode]
         set update ""
         if {$rt eq ""} {
@@ -1389,9 +1394,13 @@ tacky::type tacky_webxdc {
         if {$thread eq ""} { return 1 }
         lassign $ids serverId ownId originId
         set key [if {$originId ne ""} {string cat $originId} else {string cat $serverId}]
-        set serial [$self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update]
-        if {$serial && $live && ![dict get $sender is_own] && [dict get $update notify] ne ""} {
-            $self Alert $chatJid $thread [xsearch $msgNode -get @from] $ts $originId $serverId $update
+        set note [if {![dict get $sender is_own]} {
+            $self NoteFor $chatJid [xsearch $msgNode -get @from] $originId $serverId [dict get $update notify]
+        }]
+        set serial [$self StoreUpdate $chatJid $thread $from [dict get $sender is_own] $key $ts $update $note]
+        if {$serial && $note ne "" && ($live || $arriving)} {
+            $client notify AppNote -jid $chatJid -app_id $thread -serial $serial -timestamp $ts \
+                -late [dict exists $msgNode room_archived] {*}$note
         }
         return 1
     }
@@ -1417,8 +1426,8 @@ tacky::type tacky_webxdc {
     # Write one update row and move webxdc_instance's document, summary and
     # max_serial; <Update> for a new one. One already filed (the same
     # message id from the same sender), one over the payload bound or past
-    # the instance's MAX_UPDATES is dropped.
-    method StoreUpdate {chat appId from isOwn msgId ts update} {
+    # the instance's MAX_UPDATES is dropped. $note: NoteFor's.
+    method StoreUpdate {chat appId from isOwn msgId ts update {note ""}} {
         set payload [dict get $update payload]
         if {[string length [encoding convertto utf-8 $payload]] > $::webxdc::MAX_PAYLOAD} {
             jlog debug "webxdc: an update of $appId in $chat over the payload bound dropped"
@@ -1451,9 +1460,9 @@ tacky::type tacky_webxdc {
             }
             set serial [expr {$max + 1}]
             $db eval {INSERT INTO webxdc_update (account_id, chat_jid, instance, serial,
-                    timestamp, msg_id, sender, is_own, payload, info, document, summary, href)
+                    timestamp, msg_id, sender, is_own, payload, info, document, summary, href, notify)
                 VALUES ($acc, $chat, $appId, $serial, $ts, $msgId, $from, $isOwn,
-                    $payload, $info, $document, $summary, $href)}
+                    $payload, $info, $document, $summary, $href, $note)}
             $db eval {UPDATE webxdc_instance SET max_serial = $serial,
                     document = CASE WHEN $document != '' THEN $document ELSE document END,
                     summary = CASE WHEN $summary != '' THEN $summary ELSE summary END
@@ -1480,17 +1489,48 @@ tacky::type tacky_webxdc {
             -message [lindex [$client message messagestore get ids $chat $inserted] 0]
     }
 
-    # An update's notify, live and somebody else's: the notify module's
-    # alert for us (AppNote), if it says anything to us.
-    method Alert {chat appId from ts id serverId update} {
-        if {![$client has notify]} return
-        set addrs [$self Addresses $chat]
-        lassign [webxdc::notify_text [dict get $update notify] $addrs] text mention
-        if {$text eq ""} return
+    # What the notify $json of an update FROM somebody else says to us, as
+    # the notify module's AppNote takes it, "" for nothing.
+    method NoteFor {chat from id serverId json} {
+        if {$json eq "" || ![$client has notify]} { return "" }
+        lassign [webxdc::notify_text $json [$self Addresses $chat]] text mention
+        if {$text eq ""} { return "" }
         # As a message's from_jid: the occupant in a room, else the contact.
         if {![IsMucChatJid $chat]} { set from [jid norm [jid bare $from]] }
-        $client notify AppNote -jid $chat -app_id $appId -from $from -body $text \
-            -mention $mention -timestamp $ts -id $id -server_id $serverId
+        dict create -from $from -body $text -mention $mention -id $id -server_id $serverId
+    }
+
+    # What the updates of $chat say to us that was neither told nor judged
+    # not to be, the newest first: AppNote's arguments each.
+    method NotesPending {chat} {
+        set acc [$client account_id]
+        set out {}
+        [$self Db] eval {SELECT instance, serial, timestamp, notify FROM webxdc_update
+                WHERE account_id = $acc AND chat_jid = $chat AND notify != ''
+                ORDER BY timestamp DESC} r {
+            lappend out [dict merge $r(notify) [dict create -jid $chat -app_id $r(instance) \
+                -serial $r(serial) -timestamp $r(timestamp)]]
+        }
+        return $out
+    }
+
+    # The chats that have any.
+    method NoteChats {} {
+        set acc [$client account_id]
+        [$self Db] eval {SELECT DISTINCT chat_jid FROM webxdc_update WHERE account_id = $acc AND notify != ''}
+    }
+
+    # An update's word to us is told, or is not to be; with no $appId all of
+    # the chat's.
+    method NoteDone {chat {appId ""} {serial ""}} {
+        set acc [$client account_id]
+        if {$appId eq ""} {
+            [$self Db] eval {UPDATE webxdc_update SET notify = ''
+                WHERE account_id = $acc AND chat_jid = $chat AND notify != ''}
+        } else {
+            [$self Db] eval {UPDATE webxdc_update SET notify = '' WHERE account_id = $acc
+                AND chat_jid = $chat AND instance = $appId AND serial = $serial AND notify != ''}
+        }
     }
 
     # What an app may name us by in $chat: the address Self gives it, the

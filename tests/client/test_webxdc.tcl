@@ -331,7 +331,7 @@ test webxdc-send-app-refuses-a-missing-file \
     } -result [list 1 {webxdc send_app: no such file: /nonexistent/x.xdc} 1 "webxdc send_app: not a .xdc file: wx-[pid]-notes.zip" 0 0]
 
 # Join room@muc.example.com as "me", the room vouching for occupant ids.
-proc wx_join_room {{features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0}}} {
+proc wx_join_room {{features {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0}} {clear 1}} {
     $::_client muc join -jid room@muc.example.com -nick me
     set q ""
     foreach st [$::_client conn get_written] {
@@ -355,7 +355,7 @@ proc wx_join_room {{features {http://jabber.org/protocol/muc urn:xmpp:occupant-i
         }]
     }
     update
-    $::_client conn clear
+    if {$clear} { $::_client conn clear }
 }
 
 test webxdc-an-occupant-id-that-reads-as-a-number {the sender a stored row of the room is taken for is its occupant id as it came, one that reads as a number too} \
@@ -1121,7 +1121,7 @@ test webxdc-send-update-refuses-a-bad-href-and-notify \
     } -result {{1 1 1 1 1 1} 0 {}}
 
 test webxdc-a-notify-alerts-by-who-it-names \
-    {an update's notify is a <Notify> with app_id: our own text as a mention, before everybody's; everybody's without one; our bare JID as Monocles takes it; nothing for one that names others, for no object, or for an old copy} \
+    {an update's notify is a <Notify> with app_id: our own text as a mention, before everybody's; everybody's without one; our bare JID as Monocles takes it; nothing for one that names others, for no object, or for a repeat; one the server held is told as such a message is} \
     {*}$wx_common -body {
         wx_notes
         wx_from_juliet n1 chat [wx_full {{"*":"all","xmpp:user@test.example.com":"you"}}]
@@ -1134,7 +1134,8 @@ test webxdc-a-notify-alerts-by-who-it-names \
         list [lmap s [wx_said] { lreplace $s 1 1 }] [llength [wx_rows juliet@capulet.lit]] \
             [$::_client message messagestore unreadCount juliet@capulet.lit]
     } -result [list [list [list juliet@capulet.lit you 1 $APP n1] [list juliet@capulet.lit {all of you} 0 $APP n2] \
-        [list juliet@capulet.lit bare 1 $APP n3]] 0 0]
+        [list juliet@capulet.lit bare 1 $APP n3] \
+        [list juliet@capulet.lit late 0 $APP n6]] 0 0]
 
 test webxdc-a-notify-goes-by-the-chats-mute \
     {in a muted chat, and in one looked at, an update's notify alerts nobody; in between it does} \
@@ -1186,6 +1187,140 @@ test webxdc-self-in-a-room-without-occupant-ids \
         lassign $out a b
         list [regexp {^[0-9a-f]{32}$} $a] [expr {$a eq $b}]
     } -result {1 1}
+
+# -- a notify that came while we were away (since 1.5-rc7) ------------------
+
+# The archive's answer: each of ITEMS {id stamp children ?from? ?plain?} a
+# result from juliet, or from BY, with the thread unless plain.
+proc wx_archived {id at kids {from juliet@capulet.lit/phone} {plain 0}} {
+    set stamp [clock format [expr {$at / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    set type [expr {[string match room@* $from] ? "groupchat" : "chat"}]
+    j result -ns urn:xmpp:mam:2 -id sid-$id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type $type -id $id -from $from -to user@test.example.com {
+                if {!$plain} { j thread -body $::APP }
+                foreach k $kids { j #as-is $k }
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                if {$type eq "groupchat"} { j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob }
+            }
+        }
+    }
+}
+# A new stream whose account walk brings ITEMS (wx_archived's), all on one page.
+proc wx_away {items} {
+    $::_client conn clear
+    $::_client conn fire_ready 0
+    tacky_mam_answer [tacky_account_query] $items true
+    tacky_mam_until_quiet tacky_account_query {apply {{iq} { tacky_mam_answer $iq {} true }}}
+    $::_client bus publish message:<ReadPointsIn>
+    update
+}
+# S seconds ago in microseconds, on a whole second as an archive may stamp.
+proc wx_ago {s} { expr {([clock seconds] - $s) * 1000000} }
+proc wx_bodies {} { lmap ev $::wx_notes { dict get $ev -body } }
+proc wx_waiting {} {
+    [[$::_client store] db] onecolumn {SELECT count(*) FROM webxdc_update WHERE notify != ''}
+}
+proc wx_floor {us} { tacky setting set -key notify_floor -value $us }
+
+test webxdc-a-notify-missed-is-told-after-the-catchup \
+    {an update that says something to us and came while we were away is one <Notify> once the archive was read, with its app_id and ids, among the chat's messages in their order, though the chat got no message; the next catch-up, bringing it again, tells nothing} \
+    {*}$wx_common -body {
+        wx_notes
+        wx_floor [wx_ago 3600]
+        wx_away [list \
+            [wx_archived n1 [wx_ago 50] [wx_full {{"*":"all","xmpp:user@test.example.com":"your move"}}]]]
+        set first [wx_said]
+        wx_away [list \
+            [wx_archived n1 [wx_ago 50] [wx_full {{"*":"all","xmpp:user@test.example.com":"your move"}}]] \
+            [wx_archived n2 [wx_ago 40] [wx_full {{"*":"second"}}]] \
+            [wx_archived n3 [wx_ago 40] [wx_full {{"*":"the same second"}}]] \
+            [wx_archived m1 [wx_ago 30] [list [j body -body "a word"]] juliet@capulet.lit/phone 1] \
+            [wx_archived n4 [wx_ago 20] [wx_full {{"*":"last"}}]] \
+            [wx_archived n5 [wx_ago 10] [wx_full {{"xmpp:nurse@capulet.lit":"not you"}}]]]
+        wx_away {}
+        list [lreplace [lindex $first 0] 1 1] [wx_bodies] [wx_waiting]
+    } -result [list [list juliet@capulet.lit {your move} 1 $APP n1] \
+        {{your move} second {the same second} {a word} last} 0]
+
+test webxdc-a-notify-missed-goes-by-the-rules-of-a-message \
+    {after a catch-up nothing is told of a notify in a muted chat (nor once it is unmuted), one from before the account was set up here, one below what was read, one the host showed itself, and our own; one past ten is passed over} \
+    {*}$wx_common -body {
+        set out {}
+        wx_notes
+        wx_floor [wx_ago 3600]
+        tacky notify set -acc $acc -chat juliet@capulet.lit -muted 1
+        wx_away [list [wx_archived n1 [wx_ago 500] [wx_full {{"*":"muted"}}]]]
+        tacky notify set -acc $acc -chat juliet@capulet.lit -muted 0
+        wx_away {}
+        lappend out [wx_bodies]
+        wx_away [list [wx_archived n2 [wx_ago 7200] [wx_full {{"*":"old"}}]] \
+            [wx_archived n3 [wx_ago 490] [wx_full {{"*":"ours"}}] user@test.example.com/other]]
+        lappend out [wx_bodies]
+        tacky notify told -acc $acc -chat juliet@capulet.lit -ids sid-n4
+        wx_away [list [wx_archived n4 [wx_ago 480] [wx_full {{"*":"pushed"}}]]]
+        lappend out [wx_bodies]
+        $::_client message messagestore markOwnRead juliet@capulet.lit [wx_ago 450]
+        wx_away [list [wx_archived n5 [wx_ago 460] [wx_full {{"*":"read"}}]]]
+        lappend out [wx_bodies]
+        set many {}
+        for {set i 0} {$i < 14} {incr i} {
+            lappend many [wx_archived b$i [wx_ago [expr {400 - $i}]] [wx_full "{\"*\":\"b$i\"}"]]
+        }
+        wx_away $many
+        wx_away {}
+        lappend out [wx_bodies] [wx_waiting]
+    } -result {{} {} {} {} {b4 b5 b6 b7 b8 b9 b10 b11 b12 b13} 0}
+
+test webxdc-a-notify-held-by-the-grace-waits \
+    {while we are busy on another device a notify, live or caught up, is not told and stays to be: the next catch-up after it tells it once; one whose chat was shown meanwhile is seen} \
+    {*}$wx_common -body {
+        wx_notes
+        wx_floor [wx_ago 3600]
+        $::_client notify OnElsewhere
+        wx_away [list [wx_archived n1 [wx_ago 50] [wx_full {{"*":"missed"}}]]]
+        wx_from_juliet n2 chat [wx_full {{"*":"live"}}]
+        set held [list [wx_bodies] [wx_waiting]]
+        $::_client notify OnHere
+        wx_away {}
+        wx_away {}
+        lappend held [wx_bodies]
+        $::_client notify OnElsewhere
+        wx_from_juliet n3 chat [wx_full {{"*":"seen"}}]
+        tacky chats show -acc $acc -jid juliet@capulet.lit
+        tacky chats hide -acc $acc -jid juliet@capulet.lit
+        wx_away {}
+        lappend held [wx_bodies] [wx_waiting]
+    } -result {{} 2 {missed live} {missed live} 0}
+
+test webxdc-a-held-stanzas-notify-is-told \
+    {an update the server kept for us and sends with its <delay/> is told as it comes, as such a message is} \
+    {*}$wx_common -body {
+        wx_notes
+        wx_floor [wx_ago 3600]
+        set stamp [clock format [expr {[wx_ago 60] / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        wx_from_juliet n1 chat [wx_full {{"*":"kept"}}] \
+            [list [j delay -ns urn:xmpp:delay -stamp $stamp -from test.example.com]]
+        wx_away {}
+        list [wx_bodies] [wx_waiting]
+    } -result {kept 0}
+
+test webxdc-a-notify-missed-in-a-room \
+    {in a room on mentions only the catch-up tells what an update said to our occupant id, with its author's nick, and not what it said to everybody} \
+    {*}$wx_common -body {
+        wx_notes
+        wx_floor [wx_ago 3600]
+        wx_away {}
+        wx_join_room {http://jabber.org/protocol/muc urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2} 0
+        tacky_mam_answer [tacky_room_query room@muc.example.com] [list \
+            [wx_archived g1 [wx_ago 50] [wx_full {{"*":"all"}}] room@muc.example.com/bob] \
+            [wx_archived g2 [wx_ago 40] [wx_full {{"occ-me":"your move","*":"all"}}] room@muc.example.com/bob]] true
+        tacky_mam_until_quiet {tacky_room_query room@muc.example.com} {apply {{iq} { tacky_mam_answer $iq {} true }}}
+        $::_client bus publish message:<ReadPointsIn>
+        update
+        list [lmap s [wx_said] { lrange $s 0 4 }] [wx_waiting]
+    } -result [list [list [list room@muc.example.com?join bob {your move} 1 $APP]] 0]
 
 test webxdc-href-and-address-forms {clean_href keeps what stays in the app; jid_addr writes Android's Uri.encode with @/+ left alone; notify_text one line, bounded} -body {
     list [lmap h {index.html#about #a page.html?x=1:2 sub/p.html a%2fb

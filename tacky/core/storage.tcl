@@ -554,8 +554,10 @@ set ::tacky::core::storage::HISTORY_SQL {
         document   TEXT    NOT NULL DEFAULT '',
         summary    TEXT    NOT NULL DEFAULT '',
         href       TEXT    NOT NULL DEFAULT '',
+        notify     TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, instance, serial)
     ) STRICT;
+    @WEBXDC_NOTIFY_INDEX@
 
     CREATE INDEX IF NOT EXISTS webxdc_update_msg_id
         ON webxdc_update (account_id, chat_jid, instance, msg_id) WHERE msg_id != '';
@@ -800,6 +802,12 @@ set ::tacky::core::storage::UNREADABLE_LIVE_INDEX {
 set ::tacky::core::storage::COUNTED_LIVE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_unreadable_msg_live
         ON chat_unreadable_msg (account_id, chat_jid, timestamp) WHERE live = 1;
+}
+# The app updates that say something to us and were not told yet, few and
+# seldom any (webxdc.tcl NotesPending).
+set ::tacky::core::storage::WEBXDC_NOTIFY_INDEX {
+    CREATE INDEX IF NOT EXISTS webxdc_update_notify
+        ON webxdc_update (account_id, chat_jid, timestamp) WHERE notify != '';
 }
 set ::tacky::core::storage::WIRE_ID_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_wire_id
@@ -1169,6 +1177,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @UNREAD_AGAIN_INDEX@ $::tacky::core::storage::UNREAD_AGAIN_INDEX \
     @UNREADABLE_LIVE_INDEX@ $::tacky::core::storage::UNREADABLE_LIVE_INDEX \
     @COUNTED_LIVE_INDEX@ $::tacky::core::storage::COUNTED_LIVE_INDEX \
+    @WEBXDC_NOTIFY_INDEX@ $::tacky::core::storage::WEBXDC_NOTIFY_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -2062,7 +2071,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable UNREAD_AGAIN_COLUMNS; variable UNREAD_AGAIN_INDEX
         variable UNREADABLE_LIVE_COLUMNS; variable UNREADABLE_LIVE_INDEX
         variable ROOM_SHOWN_COLUMNS
-        variable COUNTED_LIVE_INDEX
+        variable COUNTED_LIVE_INDEX; variable WEBXDC_NOTIFY_INDEX
         # chat_message is STRICT, so each column added makes SQLite read the
         # whole table (ADD COLUMN's quick_check): as long as an index build
         # on a big store. Told to PROGRESS as the step `columns`, a piece
@@ -2203,6 +2212,10 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             if {![HasColumn $db webxdc_update href]} {
                 $db eval {ALTER TABLE webxdc_update ADD COLUMN href TEXT NOT NULL DEFAULT ''}
             }
+            if {![HasColumn $db webxdc_update notify]} {
+                $db eval {ALTER TABLE webxdc_update ADD COLUMN notify TEXT NOT NULL DEFAULT ''}
+            }
+            $db eval $WEBXDC_NOTIFY_INDEX
             # The rows a build through 1.3.0-rc10 filed under the empty chat
             # JID (messagestore NeedChat says how), moved out once, with
             # every table it touches made by now: no chat shows them, and

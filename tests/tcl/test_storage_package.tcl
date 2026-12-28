@@ -545,6 +545,31 @@ check "  and opening it again changes nothing" \
      && [[F db] eval {SELECT count(*) FROM pragma_table_info('chat_message') WHERE name = 'omemo_profiles'}] == 1}
 F destroy
 
+# A store of 1.5-rc6: webxdc_update without `notify`. It gains the column and
+# its index in place, no update of it still to be told; the older build's own
+# write (which names its columns) still works beside them.
+set xdc [file join $dir webxdc-notify.db]
+file delete -force $xdc
+tacky_store create F -path $xdc
+set fa [F account_id alice@example.com]
+F destroy
+sqlite3 mk $xdc
+mk eval {DROP INDEX webxdc_update_notify; ALTER TABLE webxdc_update DROP COLUMN notify}
+set xdcOld {INSERT INTO webxdc_update (account_id, chat_jid, instance, serial, timestamp, msg_id, sender,
+    is_own, payload, info, document, summary, href) VALUES ($fa, 'b@x', 'app', $serial, 5, $serial, 'b@x', 0, '', '', '', '', '')}
+set serial 1
+mk eval $xdcOld
+mk close
+tacky_store create F -path $xdc
+set fdb [F db]
+set serial 2
+$fdb eval $xdcOld
+check "a store of before webxdc_update's notify gains it and its index, still at v5, nothing to be told" \
+    {[$fdb onecolumn {PRAGMA user_version}] == 5
+     && [$fdb eval {SELECT serial, notify FROM webxdc_update ORDER BY serial}] eq {1 {} 2 {}}
+     && [$fdb exists {SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'webxdc_update_notify'}]}
+F destroy
+
 # ---- v2 -> v3: the clock a correction's or reaction's time is on ------------------
 
 set v2 [file join $dir v2.db]
