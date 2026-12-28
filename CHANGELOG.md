@@ -13,6 +13,7 @@ For the host application
 Fixes
 - muxvoice: deafened right as a channel is joined, or moved to another one deafened, nobody is heard any more. The media server subscribed us after we had asked it not to (#168)
 - groupcall: started in a room that takes long to say whether it is encrypted, the call's invitation waits for the room, two minutes at most, instead of being dropped after ten seconds. It does not go once the call is over (#170)
+- sync: the list of what the account's store holds is put up again when the server refused it for the moment, and when another device's copy of it could not be read; it stayed unsent until the next change, and our other devices did not hear of the last one
 - webxdc: in a room without occupant ids `self_addr` is an opaque id of ours for that room, the same on all our devices and after a nick change, no longer xmpp:room/nick (XEP-0491)
 - webxdc: elsewhere `self_addr` writes our JID percent-encoded, as Cheogram and Monocles do, so an app takes the same person on two clients for one
 - omemo: a device of an account whose list names more than 128 devices no longer publishes the list over and over while it is connected, nor takes other devices off it. Our own list is read up to 512 devices; a device that finds it full leaves it alone, with a warning in the log

@@ -238,7 +238,12 @@ tacky::type omemo_fake_server {
     # Every set on $node (a publish, a retract, a delete) is answered with
     # the error $condition; and the owner deletes and retractions done, in
     # order: {jid delete node} or {jid retract node itemId}.
-    method refuse {node condition} { dict set Refused $node $condition }
+    # With an item's id, only what publishes that item.
+    method refuse {node condition {item ""}} {
+        dict set Refused $node $condition
+        dict set RefusedItem $node $item
+    }
+    variable RefusedItem {}
     # `refuse` undone: sets on $node are answered again.
     method accept {node} { dict unset Refused $node; dict unset RefusedRead $node }
     # A read of $node's items answered with error $condition (a server
@@ -417,7 +422,9 @@ tacky::type omemo_fake_server {
         }
         set setNode [lindex [concat [xsearch $s pubsub publish -get @node] \
             [xsearch $s pubsub retract -get @node] [xsearch $s pubsub delete -get @node]] 0]
-        if {$type_ eq "set" && [dict exists $Refused $setNode]} {
+        if {$type_ eq "set" && [dict exists $Refused $setNode]
+                && ([set only [dict getdef $RefusedItem $setNode ""]] eq ""
+                    || $only in [xsearch $s pubsub publish item -get @id])} {
             return [j iq {*}$from -type error -id $id {
                 j error -type auth {
                     j [dict get $Refused $setNode] -ns urn:ietf:params:xml:ns:xmpp-stanzas

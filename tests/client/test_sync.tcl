@@ -609,6 +609,54 @@ test sync-a-publish-refused-for-now-is-tried-again {a bucket publish refused for
         list $before $after $retried [dict get [$::_client sync status] pending]
     } -result {{} {{shared r v 0}} 0 1}
 
+test sync-a-head-refused-for-now-is-tried-again {the bucket goes up and the head after it is refused for a reason that may pass (resource-constraint): the head is tried again after a wait and nothing waits any more; one refused for good (not-allowed) is not} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set saved $::tacky_sync::RETRY_FIRST_MS
+        set ::tacky_sync::RETRY_FIRST_MS 300
+        set out {}
+        try {
+            foreach {cond key} {resource-constraint r not-allowed s} {
+                ::drafts_srv refuse $NS_SYNC $cond head
+                $::_client sync set -ns shared -key $key -value v
+                sync_settle
+                lappend out [llength [sync_entries [sync_open [sync_bid shared $key] $o]]] [$::_client sync quiet]
+                ::drafts_srv accept $NS_SYNC
+                for {set i 0} {$i < 12 && ![$::_client sync quiet]} {incr i} {
+                    after 100
+                    sync_settle
+                }
+                lappend out [$::_client sync quiet]
+            }
+        } finally { set ::tacky_sync::RETRY_FIRST_MS $saved }
+        set out
+    } -result {1 0 1 1 0 0}
+
+test sync-an-unreadable-head-holds-ours-back-for-the-grace-only {the head on the node is sealed to another device alone when a bucket of ours has gone up and nothing else waits: past the grace our head goes up over it with nothing more happening} \
+    {*}$sync_env -body {
+        set o [sync_other]
+        sync_up
+        set saved $::tacky_sync::UNREAD_GRACE_MS
+        set ::tacky_sync::UNREAD_GRACE_MS 500
+        try {
+            # The other's head comes while our bucket is on its way.
+            $::_client sync set -ns shared -key k -value v
+            for {set i 0} {$i < 200 && ![llength [lsearch -all -inline [$::_client conn get_written] *publish*[sync_bid shared k]*]]} {incr i} { after 2; update }
+            set xml [sync_head_xml {}]
+            set item [::xmpp::client::pte::wrap $acc https://ns.another.im/sealed/1 \
+                [::xmpp::client::pte_seal::seal [list $NS_SYNC head] 6 $xml [list [list 777 [dict get $o pub]]] \
+                    [dict get $o h] https://ns.another.im/sealed/1]]
+            ::drafts_srv put $acc $NS_SYNC head $item
+            sync_event head $item
+            sync_settle
+            set before [list [llength [sync_entries [sync_open [sync_bid shared k] $o]]] [$::_client sync quiet]]
+            for {set i 0} {$i < 15 && ![$::_client sync quiet]} {incr i} { after 100; sync_settle }
+            set head [::tacky::core::xml::parse [sync_open head $o]]
+            list $before [$::_client sync quiet] [expr {[sync_bid shared k] in [xsearch $head b -get @id]}]
+        } finally { set ::tacky_sync::UNREAD_GRACE_MS $saved }
+    } -result {{1 0} 1 1}
+
 # -- the unread grace across sessions ----------------------------------------
 
 # Bucket $bid on the node as device $o seals it to itself alone (not to

@@ -58,7 +58,7 @@
 # now less GC_US, give or take GC_SKEW_US (a device whose clock is far
 # ahead wrote it), is taken as that bound. A copy this device published
 # over an item of the bucket it could not read (below) is not compacted
-# and carries no gc for GC_US after (since 1.4.0). A bucket publish the server
+# and carries no gc for GC_US after (since 1.4.0). A publish the server
 # refuses for a reason that may pass (a wait, a timeout, an internal
 # error) is tried again after RETRY_FIRST_MS, doubling up to
 # RETRY_MAX_MS.
@@ -275,7 +275,7 @@ tacky::type tacky_sync {
     # now (TooFar, since 1.4.0).
     typevariable GC_US [expr {90 * 86400 * 1000000}]
     typevariable GC_SKEW_US [expr {86400 * 1000000}]
-    # A bucket publish refused for good: nothing is tried again until the
+    # A publish refused for good: nothing is tried again until the
     # next write, merge or connect.
     typevariable PUBLISH_FINAL {
         feature-not-implemented service-unavailable not-allowed forbidden not-authorized
@@ -2179,8 +2179,8 @@ tacky::type tacky_sync {
         }
     }
 
-    # A refused publish tried again: the bucket is still dirty, and Flush
-    # sends every dirty bucket.
+    # A refused publish tried again: the bucket or the head is still dirty,
+    # and Flush sends every dirty bucket, else the head.
     method ScheduleRetry {} {
         if {$RetryToken ne "" || $State ne "ready"} return
         set RetryMs [expr {$RetryMs == 0 ? $::tacky_sync::RETRY_FIRST_MS
@@ -2256,7 +2256,7 @@ tacky::type tacky_sync {
                 set next $left
             }
         }
-        if {$next ne "" && $GraceToken eq "" && [dict size $Dirty]} {
+        if {$next ne "" && $GraceToken eq "" && ([dict size $Dirty] || ($HeadDirty && $HeadUnread))} {
             set GraceToken [tacky::clock after $next [mymethod OnGrace]]
         }
         if {![dict size $UnreadBids] || [catch {$client omemo handle} h] || $h eq ""} return
@@ -2380,7 +2380,10 @@ tacky::type tacky_sync {
     method PublishHead {} {
         tacky::clock after cancel $HeadToken
         set HeadToken ""
-        if {$State ne "ready" || !$HeadDirty || $HeadUnread} return
+        if {$State ne "ready" || !$HeadDirty} return
+        # Ours waits for the end of the grace, also when no bucket does.
+        if {$HeadUnread} { $self ForgetGoneSigners }
+        if {$HeadUnread} return
         set xml [$self HeadXml]
         if {[catch {$client pte_seal sealFor "the sync store" $Node head [$self Tick] $xml $Recipients} sealed]} {
             jlog error "sync: the head of the $Tier tier was not sealed: $sealed"
@@ -2397,12 +2400,15 @@ tacky::type tacky_sync {
     method OnHeadPublished {serial stanza} {
         if {$serial == $ReadSerial} { set HeadOut 0 }
         if {[xsearch $stanza -get @type] ne "error"} {
+            if {$serial == $ReadSerial} { set RetryMs 0 }
             [$self tier open] OldRun
             return
         }
         set HeadDirty 1
         $self SaveState
-        jlog inform "sync: the store's head could not be published: [::xmpp::client::pte_seal::errorCondition $stanza]"
+        set cond [::xmpp::client::pte_seal::errorCondition $stanza]
+        jlog inform "sync: the store's head could not be published: $cond"
+        if {$cond ni $PUBLISH_FINAL} { $self ScheduleRetry }
     }
 
     # 1 when nothing is waiting to go up.
