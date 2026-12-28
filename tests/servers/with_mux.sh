@@ -8,7 +8,7 @@
 # Leading run.tcl options (-v, -skips, -slowest N, -j N, -match P) are passed
 # on before -integration; the rest are suite patterns.
 #
-#   MUX_IMAGE  the image (default dev.another.im/another-im/mux:0.2.1; the
+#   MUX_IMAGE  the image (default dev.another.im/another-im/mux:0.4-rc4; the
 #              suites follow the released service, so an older image fails
 #              cases on what it lacks, e.g. 0.2.0-rc2 admits an anonymous
 #              login to an OMEMO channel, test_mux_omemo's mux-omemo-6b)
@@ -29,7 +29,7 @@
 #   MUX_LOG    where the component's log is copied at the end
 set -euo pipefail
 name="mw-mux-$$"
-img="${MUX_IMAGE:-dev.another.im/another-im/mux:0.2.1}"
+img="${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}"
 voice="${MUX_VOICE:-builtin}"
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 engine=$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)
@@ -99,22 +99,17 @@ up || { echo "mux never connected"; logs; exit 1; }
 echo ">>> mux ($what) connected as $XMPP_COMPONENT_DOMAIN"
 
 suite_env="-e MUX_E2E=1"
-# The service from source runs on this tree's mucservice, which puts a
-# member's <permissions/> into its own presence (test_mux_perms.tcl); the
-# images are not assumed to. MUX_SELF_PERMS=1 by hand for an image that
-# does.
-if [ -n "${MUX_SRC:-}" ] || [ "${MUX_SELF_PERMS:-}" = 1 ]; then suite_env="$suite_env -e MUX_SELF_PERMS=1"; fi
-# A voice channel's chat (mux-voice-0 §12, test_mux_voice.tcl's chat
-# cases): the service from source has it, as images since 0.2.0-rc3 do;
-# MUX_VOICE_CHAT=1 by hand for such an image.
-if [ -n "${MUX_SRC:-}" ] || [ "${MUX_VOICE_CHAT:-}" = 1 ]; then suite_env="$suite_env -e MUX_VOICE_CHAT=1"; fi
-# The headline of an ended membership (MUX 0.4.0-beta1, mux-0 §5.1) and
-# <permissions affiliation='outcast'/> (0.4.0-beta3): test_mux_leave.tcl's
-# last cases. MUX_TELLS_END=1 and MUX_SAYS_BANNED=1 by hand for an image.
-if [ -n "${MUX_SRC:-}" ] || [ "${MUX_TELLS_END:-}" = 1 ]; then suite_env="$suite_env -e MUX_TELLS_END=1"; fi
+# What an older image lacks is switched off by hand, VAR=0: a member's
+# <permissions/> in its own presence (MUX_SELF_PERMS, test_mux_perms.tcl), a
+# voice channel's chat (MUX_VOICE_CHAT, mux-voice-0 §12; images since
+# 0.2.0-rc3), the headline of an ended membership (MUX_TELLS_END, 0.4.0-beta1,
+# mux-0 §5.1) and <permissions affiliation='outcast'/> (MUX_SAYS_BANNED,
+# 0.4.0-beta3), test_mux_leave.tcl's last cases.
+for v in MUX_SELF_PERMS MUX_VOICE_CHAT MUX_TELLS_END MUX_SAYS_BANNED; do
+  if [ "${!v:-1}" = 1 ]; then suite_env="$suite_env -e $v=1"; fi
+done
 # An image with unencrypted channels on (test_mux_mention.tcl): MUX_CLEAR=1.
 if [ -n "${MUX_SRC:-}" ] || [ "${MUX_CLEAR:-}" = 1 ]; then suite_env="$suite_env -e MUX_CLEAR=1"; fi
-if [ -n "${MUX_SRC:-}" ] || [ "${MUX_SAYS_BANNED:-}" = 1 ]; then suite_env="$suite_env -e MUX_SAYS_BANNED=1"; fi
 if [ "$voice" = builtin ]; then
   lines=$(secrets || true)
   secret() { printf '%s\n' "$lines" | sed -n "s/.*\"name\":\"$1\",\"value\":\"\([^\"]*\)\".*/\1/p"; }
