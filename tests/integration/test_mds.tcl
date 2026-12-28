@@ -453,14 +453,13 @@ namespace eval ::test::mds_int {
                 [expr {[ownRead $B $JULIET] == [dict get $rb timestamp]}]
         } -result {1 result 1 1}
 
-    # PA1 #2 and #6 of the r14 audit: a reply on A (a notification's Reply
+    # PA1 #6 of the r14 audit: a reply on A (a notification's Reply
     # is `message send`) reads juliet's message above it, so A publishes it
     # as the chat's read point; B, which holds A's reply as a sent carbon,
-    # takes its read point from that item, not from the carbon (XEP-0490
-    # §5.1): B is read up to juliet's message, not up to the reply.
+    # is read up to the reply by the carbon itself (message ReadByOwn).
     # Not on Openfire: as above.
     test mds-int-a-reply-on-a-reads-the-chat-for-b-and-a-foreign-client \
-        {a reply sent on A publishes the contact's message above it as the read point, which B takes; the reply's carbon does not move B past it} \
+        {a reply sent on A publishes the contact's message above it as the read point, and the reply's carbon reads B up to the reply} \
         {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
@@ -470,11 +469,11 @@ namespace eval ::test::mds_int {
             [tacky client $ROMEO] message send -chat $JULIET -body "reply $tag"
             set r [row [tacky client $ROMEO] $JULIET "six $tag"]
             set rb [row $B $JULIET "six $tag"]
-            waitUntil {[row $B $JULIET "reply $tag"] ne ""
-                && [ownRead $B $JULIET] == [dict get $rb timestamp]}
+            waitUntil {[row $B $JULIET "reply $tag"] ne ""}
             settle 500
             set items [foreignItemsNaming $JULIET [dict get $r server_id]]
-            list [expr {[ownRead $B $JULIET] == [dict get $rb timestamp]}] \
+            list [expr {[ownRead $B $JULIET] == [dict get [row $B $JULIET "reply $tag"] timestamp]
+                    && [dict get $rb timestamp] < [ownRead $B $JULIET]}] \
                 [expr {[dict exists $items $JULIET] && [lindex [dict get $items $JULIET] 1] eq [dict get $r server_id]}] \
                 [[tacky client $ROMEO] message messagestore unreadCount $JULIET]
         } -result {1 1 0}
