@@ -30,7 +30,9 @@ if 0 {
       - its <notify/> (Monocles' form: a JSON object of address -> text,
         `*` for everybody, in the <x/>) alerts through the notify module,
         notify <Notify> with app_id, when it is not ours and names us
-        (our self_addr; in a 1:1 our bare JID too) or everybody. No row
+        (our self_addr; in a 1:1 our bare JID too) or everybody. Naming us
+        is a mention in a room alone; in a 1:1 it alerts as any message of
+        that contact would. No row
         and no unread count of its own. What it says to us is kept with
         the update (webxdc_update.notify, NoteFor) until it was told, or
         judged not to be: one that comes as a stanza is told then, one the
@@ -1495,6 +1497,9 @@ tacky::type tacky_webxdc {
         if {$json eq "" || ![$client has notify]} { return "" }
         lassign [webxdc::notify_text $json [$self Addresses $chat]] text mention
         if {$text eq ""} { return "" }
+        # Rooms only, as message MentionsMe has it: a 1:1 or a private chat
+        # has nothing to mention, and a mention passes a mute.
+        if {![string match {*\?join} $chat]} { set mention 0 }
         # As a message's from_jid: the occupant in a room, else the contact.
         if {![IsMucChatJid $chat]} { set from [jid norm [jid bare $from]] }
         dict create -from $from -body $text -mention $mention -id $id -server_id $serverId

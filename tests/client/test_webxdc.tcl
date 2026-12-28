@@ -1121,7 +1121,7 @@ test webxdc-send-update-refuses-a-bad-href-and-notify \
     } -result {{1 1 1 1 1 1} 0 {}}
 
 test webxdc-a-notify-alerts-by-who-it-names \
-    {an update's notify is a <Notify> with app_id: our own text as a mention, before everybody's; everybody's without one; our bare JID as Monocles takes it; nothing for one that names others, for no object, or for a repeat; one the server held is told as such a message is} \
+    {an update's notify is a <Notify> with app_id: our own text before everybody's, no mention in a 1:1; our bare JID as Monocles takes it; nothing for one that names others, for no object, or for a repeat; one the server held is told as such a message is} \
     {*}$wx_common -body {
         wx_notes
         wx_from_juliet n1 chat [wx_full {{"*":"all","xmpp:user@test.example.com":"you"}}]
@@ -1133,8 +1133,8 @@ test webxdc-a-notify-alerts-by-who-it-names \
         wx_from_juliet n1 chat [wx_full {{"*":"again"}}]
         list [lmap s [wx_said] { lreplace $s 1 1 }] [llength [wx_rows juliet@capulet.lit]] \
             [$::_client message messagestore unreadCount juliet@capulet.lit]
-    } -result [list [list [list juliet@capulet.lit you 1 $APP n1] [list juliet@capulet.lit {all of you} 0 $APP n2] \
-        [list juliet@capulet.lit bare 1 $APP n3] \
+    } -result [list [list [list juliet@capulet.lit you 0 $APP n1] [list juliet@capulet.lit {all of you} 0 $APP n2] \
+        [list juliet@capulet.lit bare 0 $APP n3] \
         [list juliet@capulet.lit late 0 $APP n6]] 0 0]
 
 test webxdc-a-notify-goes-by-the-chats-mute \
@@ -1241,7 +1241,7 @@ test webxdc-a-notify-missed-is-told-after-the-catchup \
             [wx_archived n5 [wx_ago 10] [wx_full {{"xmpp:nurse@capulet.lit":"not you"}}]]]
         wx_away {}
         list [lreplace [lindex $first 0] 1 1] [wx_bodies] [wx_waiting]
-    } -result [list [list juliet@capulet.lit {your move} 1 $APP n1] \
+    } -result [list [list juliet@capulet.lit {your move} 0 $APP n1] \
         {{your move} second {the same second} {a word} last} 0]
 
 test webxdc-a-notify-missed-goes-by-the-rules-of-a-message \
@@ -1321,6 +1321,31 @@ test webxdc-a-notify-missed-in-a-room \
         update
         list [lmap s [wx_said] { lrange $s 0 4 }] [wx_waiting]
     } -result [list [list [list room@muc.example.com?join bob {your move} 1 $APP]] 0]
+
+test webxdc-a-notify-naming-us-goes-by-the-contacts-mute \
+    {in a 1:1 an update that names our address alerts as a message of that contact does: nothing while he is muted, live or after a catch-up, nor in a muted private chat of a room; quietly in a quiet chat; no mention} \
+    {*}$wx_common -body {
+        wx_notes
+        wx_floor [wx_ago 3600]
+        set us {{"user@test.example.com":"ring","xmpp:user@test.example.com":"ring"}}
+        tacky chats mute -acc $acc -jid juliet@capulet.lit -until never
+        wx_from_juliet n1 chat [wx_full $us]
+        wx_away [list [wx_archived n2 [wx_ago 50] [wx_full $us]]]
+        set muted [llength $::wx_notes]
+        tacky notify set -acc $acc -chat juliet@capulet.lit -muted 0 -quiet 1
+        wx_away [list [wx_archived n3 [wx_ago 40] [wx_full $us]]]
+        wx_from_juliet n4 chat [wx_full $us]
+        wx_join_room
+        tacky notify set -acc $acc -chat room@muc.example.com/bob -muted 1
+        $::_client conn feed [j message -type chat -id p1 -from room@muc.example.com/bob {
+            j thread -body $::APP
+            j x -ns $::NS_WX { j notify -ns $::NS_WX -body {{"occ-me":"ring"}} }
+            j x -ns http://jabber.org/protocol/muc#user
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-bob
+        }]
+        update
+        list $muted [lmap ev $::wx_notes { list [dict get $ev -id] [dict get $ev -mention] [dict getdef $ev -quiet 0] }] [wx_waiting]
+    } -result {0 {{n3 0 1} {n4 0 1}} 0}
 
 test webxdc-href-and-address-forms {clean_href keeps what stays in the app; jid_addr writes Android's Uri.encode with @/+ left alone; notify_text one line, bounded} -body {
     list [lmap h {index.html#about #a page.html?x=1:2 sub/p.html a%2fb

@@ -164,7 +164,7 @@ namespace eval ::test::apps_int {
                 settle 1000
                 eval $again
             } finally { tacky unlisten apps_int_note }
-            expr {$Notes eq [list [list $JULIET $ROMEO $app $text 1]] ? "once" : $Notes}
+            expr {$Notes eq [list [list $JULIET $ROMEO $app $text 0]] ? "once" : $Notes}
         } -result once
 
     test meetings-int-an-invitation-is-told-and-answered \
