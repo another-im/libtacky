@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 1.5-rc7 — 2026-12-28
 
 Changes since 1.5-rc6.
 
