@@ -394,7 +394,7 @@ tacky::type tacky_message_unreadspans {
             }
         }
         $self SeamDone $jid
-        catch {$message mds resolve $jid}
+        catch {$message mds resolve $jid 0}
         if {$count} { $client emit message <CatchupDone> -jid $jid -count $count }
     }
 

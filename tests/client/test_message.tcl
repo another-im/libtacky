@@ -12156,6 +12156,79 @@ test message-mds-an-archive-copy-of-another-chat-moves-nothing \
             [$::_client message messagestore serverIdTs alice@example.com 6855]
     } -result {0 {}}
 
+proc msg_mam_ids {iq} { xsearch $iq query -ns urn:xmpp:mam:2 x -ns jabber:x:data field @var ids value -gather body }
+
+# The next stream: its walk ends with nothing new and the node names $sids,
+# chat -> stanza-id. The archive has each as a receipt but for those in
+# $gone. Answers the ids it was asked for.
+proc msg_mds_next_stream {sids {gone {}}} {
+    $::_client conn fire_interrupted "connection reset"
+    $::_client conn clear
+    $::_client conn fire_ready 0
+    $::_client conn AnswerOwnInfo {http://jabber.org/protocol/pubsub#publish-options urn:xmpp:mam:2 urn:xmpp:mam:2#extended urn:xmpp:sid:0}
+    $::_client conn feed [j iq -type result -id [xsearch [lindex [msg_mds_fetches] end] -get @id] {
+        j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:mds:displayed:0 {
+                dict for {chat sid} $sids {
+                    j item -id $chat {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -by $::acc -id $sid
+                        }
+                    }
+                }
+            }
+        }
+    }]
+    while {[set q [tacky_account_query]] ne "" && ![tacky_mam_answered $q] && [msg_mam_ids $q] eq ""} {
+        tacky_mam_answer $q {}
+    }
+    set asked {}
+    foreach q [$::_client conn get_written] {
+        set id [msg_mam_ids $q]
+        if {$id eq ""} continue
+        lappend asked $id
+        tacky_mam_answer $q [if {$id ni $gone} { list [mam_result_with $id [msg_of_stamp] [j message -type chat -id r$id \
+            -from [lindex [dict keys [dict filter $sids value $id]] 0]/phone -to $::acc { j received -ns urn:xmpp:receipts -id x }]] }]
+    }
+    return $asked
+}
+
+test message-mds-an-id-the-archive-has-and-no-row-is-asked-once \
+    {40 read points naming receipts, one an id the archive lacks: a stream asks LOOKUP_MAX of them, the next one the others (the archive's nothing again, last), the one after that this alone; what was found is in the store for the next client; another point in a chat is asked} \
+    {*}$msg_emit_common \
+    -body {
+        msg_contact alice@example.com
+        msg_catchup [dict create complete 1 messages {}]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -to $acc/res -id oid1 {
+            j body -body hi
+            j stanza-id -ns urn:xmpp:sid:0 -id a1 -by $acc
+        }]
+        $::_client conn AnswerOwnInfo {http://jabber.org/protocol/pubsub#publish-options urn:xmpp:mam:2 urn:xmpp:mam:2#extended urn:xmpp:sid:0}
+        set sids {}
+        for {set i 10} {$i < 50} {incr i} { dict set sids c$i@example.com s$i }
+        set first [msg_mds_next_stream $sids s10]
+        set second [msg_mds_next_stream $sids s10]
+        set third [msg_mds_next_stream $sids s10]
+        dict set sids c11@example.com t11
+        list [llength $first] $second $third [llength [tacky::kept::rows $::_client mds_missed]] \
+            [dict getdef [tacky::kept::rows $::_client mds_missed] c11@example.com ""] [msg_mds_next_stream $sids s10]
+    } -result {32 {s42 s43 s44 s45 s46 s47 s48 s49 s10} s10 80 {s11 here} {t11 s10}}
+
+test message-mds-an-id-asked-once-resolves-with-the-row-that-lands-later \
+    {the archive's message was no row here when it was asked about: the live copy lands after, without a stanza-id, and the next stream asks again, gives it the id and moves the read point to it} \
+    {*}$msg_emit_common \
+    -body {
+        set features {http://jabber.org/protocol/pubsub#publish-options urn:xmpp:mam:2 urn:xmpp:mam:2#extended}
+        msg_mds_openfire_live $features oid1
+        tacky_mam_answer [tacky_mam_last] [list [msg_of_result 6855 oid9]]
+        set kept [tacky::kept::rows $::_client mds_missed]
+        $::_client conn feed [j message -type chat -from alice@example.com/phone -to $acc/res -id oid9 {
+            j body -body "see you at eight"
+        }]
+        set ts [dict get [lindex [msg_store_latest alice@example.com] end] timestamp]
+        list $kept [msg_mds_next_stream {alice@example.com 6855}]
+    } -result {{alice@example.com {6855 here}} 6855}
+
 test message-catchup-page-gives-a-live-row-without-a-stanza-id-the-archives \
     {a row stored live with no stanza-id (Openfire's 1:1) takes the archive's id when a catch-up page brings its copy, and stays one row} \
     {*}$msg_emit_common \

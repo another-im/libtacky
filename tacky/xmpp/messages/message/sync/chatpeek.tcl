@@ -375,7 +375,7 @@ tacky::type tacky_message_chatpeek {
         }
         dict set ChatPeeked $chat 1
         $message PlaceFarEdgeHole $chat [$message StoredSpan $chat $parsed] older
-        $message mds resolve $chat
+        $message mds resolve $chat 0
         if {[$message mds noPoint $chat]} {
             set own [$store newestOwnTs $chat]
             if {$own ne ""} {

@@ -2313,7 +2313,7 @@ tacky::type tacky_message {
         }
         # An XEP-0490 item that named this message before it got here (a
         # sibling read it first, or a server with no archive to walk).
-        $mds resolve $chatJid
+        $mds resolve $chatJid [expr {![dict get $dbMsg is_outgoing] && [dict get $dbMsg server_id] eq ""}]
         $client emit message <New> -jid $chatJid -message $dbMsg
         $self EmitTail $chatJid
     }

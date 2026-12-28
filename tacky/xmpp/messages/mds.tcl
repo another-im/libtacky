@@ -28,7 +28,8 @@ if 0 {
       catch-up alerts wait for it) and the call tier what it knows of the
       node (known).
 
-    Memory only: everything is asked again at the next stream.
+    Memory only: everything is asked again at the next stream, but for
+    what the archive has said of an item (Missed).
 }
 
 tacky::type tacky_mds {
@@ -108,6 +109,13 @@ tacky::type tacky_mds {
     # 1 once this stream's account walk has settled (walked).
     variable Looked {}
     variable Walked 0
+    # What a lookup found of an item no row here is: chat -> {stanza-id how},
+    # `here` when the archive has the message and it made no row of ours (a
+    # receipt, a reaction, one of another's), `gone` when the archive has
+    # none under that id. Kept in the store (module_state mds_missed): asked
+    # anew by each client, at each start and unlock, the same LOOKUP_MAX
+    # were asked every time and the chats past them never.
+    variable Missed {}
 
     typevariable NODE urn:xmpp:mds:displayed:0
     # How long a fetch of the node may go unanswered before it is asked
@@ -130,6 +138,7 @@ tacky::type tacky_mds {
         set client $options(-client)
         set message $options(-message)
         set messagestore $options(-messagestore)
+        set Missed [tacky::kept::rows $client mds_missed]
     }
 
     destructor {
@@ -437,6 +446,7 @@ tacky::type tacky_mds {
                 # A pending item of another id stays: it may be the newer
                 # one, landing later, and AdvanceOwnRead moves forward only.
                 if {[dict getdef $Pending $chatJid ""] eq $sid} { dict unset Pending $chatJid }
+                $self Miss $chatJid $sid ""
                 $message AdvanceOwnRead $chatJid $ts
             } else {
                 dict set Pending $chatJid $sid
@@ -452,10 +462,30 @@ tacky::type tacky_mds {
     # archive (Lookup); from now on so is each such item as it comes.
     method walked {} {
         set Walked 1
+        # Those the archive had nothing for go last, after all the others.
+        set last {}
         dict for {chatJid sid} $Pending {
             if {[IsMucChatJid $chatJid]} continue
+            if {[dict getdef $Missed $chatJid ""] eq [list $sid gone]} {
+                lappend last $chatJid $sid
+                continue
+            }
             $self Lookup $chatJid $sid
         }
+        foreach {chatJid sid} $last { $self Lookup $chatJid $sid }
+    }
+
+    # What the archive said of $chatJid's item $sid (Missed); $how "" forgets.
+    method Miss {chatJid sid how} {
+        if {$how eq ""} {
+            if {![dict exists $Missed $chatJid]} return
+            dict unset Missed $chatJid
+            tacky::kept::drop $client mds_missed $chatJid
+            return
+        }
+        if {[dict getdef $Missed $chatJid ""] eq [list $sid $how]} return
+        dict set Missed $chatJid [list $sid $how]
+        tacky::kept::put $client mds_missed $chatJid [list $sid $how]
     }
 
     # An item of a 1:1 chat naming stanza-id $sid, which no row here holds
@@ -466,9 +496,11 @@ tacky::type tacky_mds {
     # XEP-0313 `ids` field where it lists urn:xmpp:mam:2#extended, else as
     # the message after the one before it (RSM, a page of one each); the
     # row it is (Match) takes the id, and the item resolves. Once per chat
-    # and id a stream, LOOKUP_MAX a stream.
+    # and id a stream, LOOKUP_MAX a stream, and never again for a message
+    # the archive has and that is no row here (Missed).
     method Lookup {chatJid sid} {
-        if {[dict getdef $Looked $chatJid ""] eq $sid} return
+        if {[dict getdef $Looked $chatJid ""] eq $sid
+                || [dict getdef $Missed $chatJid ""] eq [list $sid here]} return
         if {[dict size $Looked] >= $LOOKUP_MAX} {
             jlog inform "XEP-0490: $chatJid's read point names '$sid', held by no message here; not asked ($LOOKUP_MAX lookups this stream)"
             return
@@ -491,9 +523,11 @@ tacky::type tacky_mds {
         foreach r [dict get $res messages] {
             if {[xsearch $r -get @id] eq $sid} {
                 $self Match $chatJid $sid $r
+                if {[dict getdef $Pending $chatJid ""] eq $sid} { $self Miss $chatJid $sid here }
                 return
             }
         }
+        $self Miss $chatJid $sid gone
         jlog inform "XEP-0490: the archive holds no message '$sid' ($chatJid's read point)"
     }
 
@@ -567,8 +601,10 @@ tacky::type tacky_mds {
     # each that resolves now moves the read point and is forgotten; one
     # that still does not waits for the next. A statement per 50 of them
     # (messagestore readPointTsMany, Ts's lookup), not a query per kept item
-    # after every page.
-    method resolve {{only ""}} {
+    # after every page. $noId 0: what landed in the chat has its archive id,
+    # so an item it leaves unresolved does not name it; a row stored without
+    # one may be the message, and the archive is asked again.
+    method resolve {{only ""} {noId 1}} {
         if {$only ne ""} {
             if {![dict exists $Pending $only]} return
             set pending [dict create $only [dict get $Pending $only]]
@@ -576,8 +612,12 @@ tacky::type tacky_mds {
             set pending $Pending
         }
         foreach {chatJid sid} $pending ts [$messagestore readPointTsMany $pending] {
-            if {$ts eq ""} continue
+            if {$ts eq ""} {
+                if {$only ne "" && $noId} { $self Miss $chatJid $sid "" }
+                continue
+            }
             dict unset Pending $chatJid
+            $self Miss $chatJid $sid ""
             $message AdvanceOwnRead $chatJid $ts
         }
     }
