@@ -328,6 +328,13 @@ tacky::type tacky_message_accountwalk {
                 run [$syncs run ""]]
             return
         }
+        # What the call tier dropped came to nobody: until this run has read the
+        # archive through, a note of what the session heard holds for no later
+        # client either, whose own call tier may have dropped nothing.
+        if {[$client adoptDropped]} {
+            $self Keep read_to ""
+            $message mds doubt
+        }
         lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest provenFrom
         set StoredBefore {}
         if {[lindex [$self FirstWalkCursor get] 0] eq ""} {

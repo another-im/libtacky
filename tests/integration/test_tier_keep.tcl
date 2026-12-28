@@ -626,6 +626,7 @@ test tierkeep-a-first-sign-in-encrypted-at-once-hears-pep \
 namespace eval ::test::tierkeep {
     variable asked {}
     variable asking 0
+    variable swallow ""
     variable gotBytes 0
     variable gotResults 0
 
@@ -651,12 +652,15 @@ namespace eval ::test::tierkeep {
         variable asked
         variable bHandle
         variable T
+        variable swallow
         if {!$asking} return
         set h [lindex $cmd 1]
         if {$h eq $bHandle || ($T ne "" && $h eq [$T conn Handle])} return
         set node [lindex $cmd 2]
         if {[dict get $node tag] ne "iq" || [dict getdef [dict get $node attrs] type ""] ni {get set}} return
         lappend asked [askShape $node]
+        # The archive question to $swallow never goes out: not answered yet.
+        if {$swallow ne "" && [lrange [lindex $asked end] 1 2] eq [list $swallow urn:xmpp:mam:2]} { error swallowed }
     }
     proc onGot {cmd op} {
         variable asking
@@ -796,5 +800,31 @@ test tierkeep-what-was-said-during-a-lock-is-read-at-the-unlock \
         ::test::tierkeep::lockUnlock { ::test::tierkeep::burst 70 $t2; ::test::tierkeep::settle 1500 } 8000
         lappend seen [::test::tierkeep::rowsOf $ROOM?join $t2]
     } -result {3 1 1 70}
+
+test tierkeep-a-lock-before-the-rooms-archive-is-read-loses-nothing \
+    {a room with no row here: two lines while locked, the unlock's archive question not answered when a line comes live and the next lock falls: the unlock after that has all three, once} \
+    -constraints {withServer notMongoose} \
+    -setup ::test::tierkeep::setupAsks -cleanup {
+        set ::test::tierkeep::swallow ""
+        ::test::tierkeep::cleanupAsks
+    } -body {
+        namespace upvar ::test::tierkeep A A quiet quiet swallow swallow
+        ::test::tierkeep::lockUnlock
+        set tag lost[clock milliseconds]
+        set say {{quiet n tag} { ::tk_b write [j message -to $quiet -type groupchat -id $n$tag [list j body -body "$n $tag"]] }}
+        set swallow $quiet
+        ::test::tierkeep::lockUnlock {
+            apply $say $quiet x1 $tag
+            apply $say $quiet x2 $tag
+            ::test::tierkeep::settle 1500
+        }
+        set swallow ""
+        set before [::test::tierkeep::rowsOf $quiet?join $tag]
+        apply $say $quiet y $tag
+        ::test::tierkeep::until {[::test::tierkeep::rowsOf $quiet?join $tag] > 0} 20000
+        set live [::test::tierkeep::rowsOf $quiet?join $tag]
+        ::test::tierkeep::lockUnlock
+        list $before $live [::test::tierkeep::rowsOf $quiet?join $tag]
+    } -result {0 1 3}
 
 cleanupTests

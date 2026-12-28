@@ -5501,6 +5501,140 @@ test keep-an-unlock-reads-the-archive-on-from-where-it-was-read-to \
         set out
     } -result {same {after s12} other peek dropped peek}
 
+set keep_room room@muc.example.com
+
+# $c in keep_room, which says it has an archive and whose its ids are.
+proc keep_join {c} {
+    global keep_room
+    $c muc join -jid $keep_room -nick Ann
+    foreach st [$c conn get_written] {
+        if {[xsearch $st -get @to] ne $keep_room || ![llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                || [xsearch $st query -get @node] ne ""} continue
+        $c conn feed [j iq -type result -from $keep_room -to alice@example.com/res -id [xsearch $st -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                foreach f {http://jabber.org/protocol/muc urn:xmpp:mam:2 urn:xmpp:sid:0} { j feature -var $f }
+            }
+        }]
+    }
+    $c conn feed [j presence -from $keep_room/Ann -to alice@example.com/res {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation member -role participant
+            j status -code 110
+        }
+    }]
+    update
+}
+proc keep_line {c id} {
+    global keep_room
+    $c conn feed [j message -from $keep_room/bob -to alice@example.com/res -type groupchat -id m$id {
+        j body -body "line $id"
+        j stanza-id -ns urn:xmpp:sid:0 -by $keep_room -id $id
+    }]
+}
+# The room's archive questions in $c's stream: where each reads from.
+proc keep_room_walks {c} {
+    global keep_room
+    set out {}
+    foreach st [$c conn get_written] {
+        if {[xsearch $st -get @to] ne $keep_room || ![llength [xsearch $st query -ns urn:xmpp:mam:2]]} continue
+        if {[llength [xsearch $st query set before]]} { lappend out peek } else { lappend out [xsearch $st query set after -get body] }
+    }
+    return $out
+}
+# The last of them answered with nothing more, the archive's last id LAST.
+proc keep_room_read {c last} {
+    global keep_room
+    foreach st [lreverse [$c conn get_written]] {
+        if {[xsearch $st -get @to] ne $keep_room || ![llength [xsearch $st query -ns urn:xmpp:mam:2]]} continue
+        set qid [xsearch $st query -get @queryid]
+        if {$last ne ""} {
+            $c conn feed [j message -from $keep_room -to alice@example.com/res {
+                j result -ns urn:xmpp:mam:2 -queryid $qid -id $last {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp 2024-01-01T00:00:00Z
+                        j message -from $keep_room/bob -type groupchat { j silent -ns urn:example:silent }
+                    }
+                }
+            }]
+        }
+        $c conn feed [j iq -type result -from $keep_room -to alice@example.com/res -id [xsearch $st -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true {
+                j set -ns http://jabber.org/protocol/rsm { if {$last ne ""} { j first -body $last; j last -body $last } }
+            }
+        }]
+        update
+        return
+    }
+    error "nothing asked of the room"
+}
+proc keep_relock {K2} {
+    t storage close_main
+    [t client alice@example.com] conn clear
+    t storage unlock -mainKey $K2
+    t client alice@example.com
+}
+
+foreach {what rows before} {
+    with-rows  1 0
+    without-rows  0 0
+    filed-before-the-join  1 1
+} {
+    test keep-a-room-is-read-on-from-where-it-was-read-to-$what \
+        {a room read up to r5; an unlock's page is not answered yet when a line comes live, then a lock: the next unlock still asks from r5, not from that line, and again once that is read, from the line} \
+        {*}$tiers_env -body {
+            global keep_room
+            closetest_open $K1 $K2
+            set a [callstate_ready alice@example.com]
+            keep_join $a
+            if {$rows} { keep_line $a r1 }
+            keep_room_read $a r5
+            # As a MUC/Sub event the call tier sealed leaves it: a row above
+            # the note, which no join vouches for.
+            set note [tacky::kept::get $a room_read $keep_room?join]
+            if {$before} { keep_line $a r9 }
+            set f [keep_relock $K2]
+            if {$before} { tacky::kept::put $f room_read $keep_room?join $note }
+            keep_join $f
+            set first [lindex [keep_room_walks $f] 0]
+            if {!$before} { keep_line $f r9 }
+            set f [keep_relock $K2]
+            keep_join $f
+            set second [lindex [keep_room_walks $f] 0]
+            keep_room_read $f r9
+            keep_line $f r10
+            set f [keep_relock $K2]
+            keep_join $f
+            list $first $second [lindex [keep_room_walks $f] 0]
+        } -result {r5 r5 r10}
+}
+
+test keep-a-message-dropped-in-one-lock-is-looked-for-after-the-next \
+    {the call tier dropped a message; the unlock's reading of the archive has not ended when the next lock comes: the unlock after that asks the newest page too, and looks again for a read point the archive had nothing for} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        $a conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m9 {
+            j body -body nine
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id s9
+        }]
+        tacky::kept::put $a message read_to [list [$a sessionSince] s9 s12]
+        tacky::kept::put $a mds_missed peer@example.com [list s11 gone [$a sessionSince]]
+        t storage close_main
+        set c [t client alice@example.com]
+        fulltest_caps {MAX_ROWS 0} { $c conn feed [closetest_chat alice@example.com peer@example.com/phone m10 ten] }
+        $c conn clear
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        set first [keep_walk [$f conn get_written]]
+        $f conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m11 {
+            j body -body eleven
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id s20
+        }]
+        set f [keep_relock $K2]
+        list $first [keep_walk [$f conn get_written]] [lindex [tacky::kept::get $f mds_missed peer@example.com] 2]
+    } -result {peek peek 0}
+
 # The disco#info questions without a node, and the avatar ones, $c wrote to $jid.
 proc keep_asked_of {c jid} {
     set out {}

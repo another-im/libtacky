@@ -729,6 +729,9 @@ tacky::type tacky_client {
     method SessionNotesLeave {} {
         set since [$self sessionSince]
         if {$options(-tier) ne "full" || $options(-store-throwaway) || !$since} return
+        if {[catch {$message roomwalks leaving} err]} {
+            jlog warn "where the rooms were read to was not kept: $err" -obj $self
+        }
         foreach mod $SESSION_NOTES {
             if {![$self has $mod]} continue
             if {[catch {

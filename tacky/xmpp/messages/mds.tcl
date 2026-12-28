@@ -112,9 +112,10 @@ tacky::type tacky_mds {
     # What a lookup found of an item no row here is: chat -> {stanza-id how},
     # `here` when the archive has the message and it made no row of ours (a
     # receipt, a reaction, one of another's), `gone` when the archive has
-    # none under that id, with the session it said so on (`walked`). Kept in the store (module_state mds_missed): asked
-    # anew by each client, at each start and unlock, the same LOOKUP_MAX
-    # were asked every time and the chats past them never.
+    # none under that id, with the session it said so on (`walked`). Kept in
+    # the store (module_state mds_missed): asked anew by each client, at each
+    # start and unlock, the same LOOKUP_MAX were asked every time and the
+    # chats past them never.
     variable Missed {}
 
     typevariable NODE urn:xmpp:mds:displayed:0
@@ -454,6 +455,17 @@ tacky::type tacky_mds {
                 # archive once the walk has had its say (Lookup).
                 if {!$full && $by eq $myBare && $Walked} { $self Lookup $chatJid $sid }
             }
+        }
+    }
+
+    # The session did not hear all that came (accountwalk.tcl catchUp): what
+    # the archive had nothing for is asked again.
+    method doubt {} {
+        dict for {chatJid said} $Missed {
+            lassign $said sid how since
+            if {$how ne "gone" || $since eq "0"} continue
+            dict set Missed $chatJid [list $sid gone 0]
+            tacky::kept::put $client mds_missed $chatJid [list $sid gone 0]
         }
     }
 

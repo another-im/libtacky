@@ -232,41 +232,75 @@ tacky::type tacky_message_roomwalks {
     # the peek and the walk run as at any join.
     #
     # Where it was read to is kept in the store, under the session
-    # (module_state room_read/<room chat>: {SESSION ROW ID}): the newest
-    # result ID as the read ended, and ROW, the room's newest stored row then
-    # ("" for none: a room whose lines make no row). While that row is still
-    # the newest the cursor is ID, past what made none; else the row. Another
-    # session knows nothing by it: what was said between the two came to
-    # nobody. Nor is it used where the room does not say whose its ids are,
-    # or for what the store lost.
+    # (module_state room_read/<room chat>: {SESSION ROW ID TS}): the newest
+    # result ID as the read ended ("" for an empty archive), ROW and TS the
+    # room's newest stored row then ("" and 0 for none: a room whose lines
+    # make no row). A row newer than that says nothing of what lies between:
+    # the room was left at each lock, and one that came after an unlock's
+    # join, or as a MUC/Sub event, stands above lines nobody heard. So the
+    # walk goes on from ID, not from the row (MucWalkStart), and what came
+    # live since comes once more; unless the room was read to its end in this
+    # join and heard ever since, when the lock moves the note up (leaving).
+    # Another session knows nothing by it. Nor is it used where the room does
+    # not say whose its ids are, or for what the store lost.
+    #
+    # The rooms read to their end by this client: 1 while still in, 0 since
+    # it was left (OnMucLeft knows from where then).
+    variable ReadHere {}
+
+    # {ROW ID TS} of the note, {} for none that holds.
+    method ReadNote {roomChatJid} {
+        if {![$client readyAdopted] || [dict exists $ReadHere $roomChatJid]} return
+        set note [tacky::kept::get $client room_read $roomChatJid]
+        if {[llength $note] != 4 || [lindex $note 0] ne [$client sessionSince]} return
+        lrange $note 1 end
+    }
+
     method OnwardFrom {roomChatJid start} {
-        if {![$client readyAdopted] || [$message stanzaids unsaid [regsub {\?join$} $roomChatJid {}]] ne "0"} { return "" }
-        lassign [tacky::kept::get $client room_read $roomChatJid] since row id
-        if {$since eq "" || $since ne [$client sessionSince]} { return "" }
-        set at ""
-        if {$start ne ""} {
-            if {[dict get $start mode] ne "after"} { return "" }
-            set at [dict get $start value]
-        }
-        if {$at eq $row && $id ne ""} { return $id }
-        return $at
+        if {[$message stanzaids unsaid [regsub {\?join$} $roomChatJid {}]] ne "0"} { return "" }
+        set note [$self ReadNote $roomChatJid]
+        if {![llength $note]} { return "" }
+        lassign $note row id
+        if {$start eq ""} { return $id }
+        if {[dict get $start mode] ne "after"} { return "" }
+        if {[dict get $start value] eq $row && $id ne ""} { return $id }
+        dict get $start value
     }
 
     # The room's archive is read up to $id, "" for up to the newest row.
     method ReadTo {roomChatJid id} {
-        set since [$client sessionSince]
-        if {!$since} return
-        set row [$self NewestId $roomChatJid]
-        if {$id eq ""} { set id $row }
-        set at [list $since $row $id]
-        if {$at eq [tacky::kept::get $client room_read $roomChatJid]} return
-        tacky::kept::put $client room_read $roomChatJid $at
+        dict set ReadHere $roomChatJid 1
+        set note [$self ReadToNote $roomChatJid $id]
+        if {[llength $note]} { tacky::kept::put $client room_read $roomChatJid $note }
     }
 
-    method NewestId {roomChatJid} {
+    # The note to write, {} for none or the one there.
+    method ReadToNote {roomChatJid id} {
+        set since [$client sessionSince]
+        if {!$since} return
         set ts [lindex [$store newestArchived $roomChatJid] 1]
-        if {$ts eq ""} { return "" }
-        $store cursorServerId $roomChatJid after $ts
+        set row [if {$ts ne ""} { $store cursorServerId $roomChatJid after $ts }]
+        if {$id eq ""} { set id $row }
+        set note [list $since $row $id [expr {$ts eq "" ? 0 : $ts}]]
+        if {$note eq [tacky::kept::get $client room_read $roomChatJid]} return
+        return $note
+    }
+
+    # The main tier closes: of the rooms still in and read, all up to the
+    # newest row was heard (client.tcl SessionNotesLeave). In one commit.
+    method leaving {} {
+        set ops {}
+        dict for {chat in} $ReadHere {
+            if {!$in || [$self syncing $chat] || [$message stanzaids unsaid [regsub {\?join$} $chat {}]] ne "0"} continue
+            set was [tacky::kept::get $client room_read $chat]
+            set note [$self ReadToNote $chat ""]
+            if {![llength $note] || [lindex $note 1] eq [lindex $was 1]} continue
+            # A room that lost us unnoticed, its MUC/Sub events going on (left).
+            if {[catch {$client muc HeardAt [regsub {\?join$} $chat {}]} heard] || ![string is wide -strict $heard]
+                    || [lindex $note 3] > $heard + $::tacky_message::OutSlackUs} continue
+            lappend ops [::tacky::core::storage::op_module_put_text [$client account_id] room_read $chat $note]
+        }
+        if {[llength $ops]} { [$client store] commit $ops }
     }
 
     method AskOnward {roomChatJid run from peek} {
@@ -279,7 +313,12 @@ tacky::type tacky_message_roomwalks {
         # Left meanwhile: OnMucPeek closes it.
         set in [dict exists $RoomWalkStart $roomChatJid]
         if {[dict exists $mamResult error] || ![dict get $mamResult complete]} {
-            if {!$peek} {
+            if {!$peek && ![dict exists $mamResult error]} {
+                # More than a page, and no row to walk on from: from there.
+                set start [dict create mode after value $from sweepFloor 0 probes {}]
+                dict set RoomWalkStart $roomChatJid $start
+                $self AskPeek $roomChatJid $run $start
+            } elseif {!$peek} {
                 $self MucCatchupPage $roomChatJid $run
             } elseif {$in} {
                 $self AskPeek $roomChatJid $run [dict get $RoomWalkStart $roomChatJid]
@@ -298,6 +337,7 @@ tacky::type tacky_message_roomwalks {
         dict unset RoomWalkQueue $chatJid
         dict unset RoomWalkTs $chatJid
         dict unset PeekKept $chatJid
+        if {[dict exists $ReadHere $chatJid]} { dict set ReadHere $chatJid 0 }
         if {[dict exists $RoomWalkStart $chatJid]} {
             # Its peek is out and no longer holds the line (PumpRoomWalks).
             dict unset RoomWalkStart $chatJid
@@ -361,6 +401,17 @@ tacky::type tacky_message_roomwalks {
         set frontier [$self RoomFrontier $roomChatJid get]
         set anchorTs $newestTs
         set unsaid [$self IdsUnsaid $roomChatJid]
+        # Nor does a row above where the room was read to before a lock stand
+        # for what is below it (ReadNote).
+        set note [if {$frontier eq "" && $newestTs ne "" && !$unsaid} { $self ReadNote $roomChatJid }]
+        if {[llength $note] && $newestTs > [lindex $note 2]} {
+            lassign $note _ readId readTs
+            set frontier [if {$readId ne ""} {
+                dict create mode after value $readId sweepFloor $readTs
+            } else {
+                dict create mode start value $readTs sweepFloor $readTs
+            }]
+        }
         # What was lost of the room lies above this (walkstarts.tcl lostStart).
         lassign [$walkstarts lostStart $roomChatJid] _ lSid lTs
         if {$lTs ne "" && ($frontier eq "" || $lTs <= [dict get $frontier sweepFloor])} {
