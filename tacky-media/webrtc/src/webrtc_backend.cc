@@ -675,7 +675,9 @@ void AudioStatsTick() {
             });
         }
     }
-    e->signaling->PostDelayedTask(AudioStatsTick, TimeDelta::Millis(kAudioStatsMs));
+    // Not e->signaling: StopEngine empties that before it waits for this
+    // thread, and a tick running then found none.
+    TaskQueueBase::Current()->PostDelayedTask(AudioStatsTick, TimeDelta::Millis(kAudioStatsMs));
 }
 
 // libwebrtc terminates the device module when its last peer connection goes,
