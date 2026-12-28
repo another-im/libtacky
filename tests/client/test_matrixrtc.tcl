@@ -1178,6 +1178,42 @@ test matrixrtc-a-chat-moved-to-another-room-during-the-call-is-left \
             [c groupcall in_call -jid $::mxg::BOBJID]
     } -result {0 1 {{the chat is another room now}} 0 send 0}
 
+# Bob's call and ring in the DM's new room during our call in the old one, the
+# gateway failing to say which room it is.
+foreach {mxr_name mxr_then mxr_res} {
+    asked-again { set ::mxr::roomFails 0; c matrixrtc LookAtRoom $::mxg::BOBJID; ::mxg::pump } {{the chat is another room now}}
+    call-over-first { c groupcall leave -jid $::mxg::BOBJID; ::mxr::wait 20 } left
+} {
+    test matrixrtc-events-of-a-new-room-outlast-the-gateways-error-$mxr_name \
+        {call events of another room, held while the gateway is asked and answered with an error: they are taken once it names the new room, or once our call is over, and the ring in them rings} \
+        {*}$::mxr::env -body [string map [list @THEN@ $mxr_then] {
+            ::mxr::joined
+            set was $::tacky::xmpp::client::matrixrtc::ROOM_WAIT_MS
+            set ::tacky::xmpp::client::matrixrtc::ROOM_WAIT_MS 0
+            ::mxr::movesTo 1
+            set ::mxr::roomFails 1
+            rename ::mxg::gw::room-info ::mxr::roomInfoWas
+            proc ::mxg::gw::room-info {cl s q to} {
+                if {$::mxr::roomFails} { ::mxg::refuse $cl $s remote-server-timeout; return }
+                ::mxr::roomInfoWas $cl $s $q $to
+            }
+            try {
+                ::mxr::bobJoins $::mxg::BOBJID
+                ::mxr::bobRings $::mxg::BOBJID
+                ::mxg::pump
+                set out [list [llength [::mxr::ev <Invited>]] [c groupcall in_call -jid $::mxg::BOBJID]]
+                @THEN@
+                lappend out [lmap e [::mxr::ev <Left>] { dict get $e -reason }] [llength [::mxr::ev <Invited>]] \
+                    [llength [lsearch -all -glob [c matrixrtc LiveKeys $::mxg::BOBJID] $::mxg::BOB*]]
+            } finally {
+                rename ::mxg::gw::room-info {}
+                rename ::mxr::roomInfoWas ::mxg::gw::room-info
+                set ::tacky::xmpp::client::matrixrtc::ROOM_WAIT_MS $was
+            }
+            set out
+        }] -result [list 0 1 $mxr_res 1 1]
+}
+
 test matrixrtc-a-membership-is-not-written-again-into-another-room \
     {the delayed leave fired while we were away and the chat is another room by now: our membership is not written there, the call is left} \
     {*}$::mxr::env -body {

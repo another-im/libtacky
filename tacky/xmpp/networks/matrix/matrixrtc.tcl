@@ -396,6 +396,8 @@ tacky::type tacky_matrixrtc {
             catch {$client message log_call -chat [$self ChatOf $jid] -call $call}
         }
         $self ForgetRow $jid
+        # Once the session is gone.
+        if {[dict exists $RoomHeld $jid]} { tacky::clock after 0 [mymethod TakeHeld $jid] }
     }
 
     method GetKeys {} { dict keys $Ev }
@@ -1150,37 +1152,41 @@ tacky::type tacky_matrixrtc {
     # where no call is, one without encryption perhaps. Seen by the room its
     # messages name (a second's tick) or a call event of another room;
     # neither is proof, one of an old room may come late, so the gateway is
-    # asked, once at a time, and the events wait for its answer. Asked too
-    # before our membership is written again (Again, Refresh: THEN goes on
-    # in the same room).
+    # asked, once at a time, and the events wait for its answer (RoomHeld).
+    # Asked too before our membership is written again (Again, Refresh: THEN
+    # goes on in the same room).
     method LookAtRoom {jid} {
         if {![dict exists $Sess $jid]} return
+        if {[tacky::clock milliseconds] < [dict getdef [dict get $Sess $jid] room_again 0]} return
+        if {[dict exists $RoomHeld $jid]} { $self AskRoomNow $jid; return }
         set m [$self Matrix]
         if {$m eq "" || [catch {$m RoomOf $jid} room] || $room eq ""} return
-        if {[tacky::clock milliseconds] < [dict getdef [dict get $Sess $jid] room_again 0]} return
         if {[$self OtherRooms $jid [dict create room $room]]} { $self AskRoomNow $jid }
     }
 
+    # bare chat -> {EV CTX}s of a room that may be the chat's now. No answer,
+    # or an error, says nothing of them: they wait for the next one, or for
+    # the end of our call (TakeHeld), which was all that kept them out.
+    variable RoomHeld {}
+
     method AskRoomNow {jid {held ""} {then ""}} {
-        set asked [dict exists $Sess $jid room_held]
-        if {!$asked} {
-            dict set Sess $jid room_held {}
-            dict set Sess $jid room_then {}
-        }
+        set asked [dict exists $Sess $jid room_then]
+        if {!$asked} { dict set Sess $jid room_then {} }
         if {$then ne ""} { dict update Sess $jid s { dict lappend s room_then $then } }
-        if {$held ne "" && [llength [dict get $Sess $jid room_held]] < [V EV_MAX]} {
-            dict update Sess $jid s { dict lappend s room_held $held }
+        if {$held ne "" && [llength [dict getdef $RoomHeld $jid {}]] < [V EV_MAX]} {
+            dict lappend RoomHeld $jid $held
         }
         if {!$asked} { [$self GwModule] RoomFacts $jid [mymethod OnRoomNow $jid [dict get $Sess $jid gen_n]] }
     }
 
     method OnRoomNow {jid n verdict {room ""}} {
         if {![$self Current $jid $n]} return
-        set held [dict getdef [dict get $Sess $jid] room_held {}]
         set then [dict getdef [dict get $Sess $jid] room_then {}]
-        dict unset Sess $jid room_held
+        dict unset Sess $jid room_then
         # (Not said: asked again, not every second.)
         dict set Sess $jid room_again [expr {[tacky::clock milliseconds] + [V ROOM_WAIT_MS]}]
+        set held [dict getdef $RoomHeld $jid {}]
+        if {$verdict eq "ok"} { dict unset RoomHeld $jid }
         if {$verdict ne "ok" || $room eq [dict get $Sess $jid room]} {
             foreach cmd $then { if {[$self Current $jid $n]} { {*}$cmd } }
             return
@@ -1189,6 +1195,12 @@ tacky::type tacky_matrixrtc {
         dict set Sess $jid room_left 1
         $self Leave $jid "the chat is another room now"
         $self ForgetOtherRooms $jid $room
+        foreach h $held { $self TakeEvent $jid {*}$h }
+    }
+
+    method TakeHeld {jid} {
+        set held [dict getdef $RoomHeld $jid {}]
+        dict unset RoomHeld $jid
         foreach h $held { $self TakeEvent $jid {*}$h }
     }
 

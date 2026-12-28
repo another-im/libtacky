@@ -16,6 +16,7 @@ Fixes
 - calls, webrtc: when the other side turned its camera on while our connection was lost for more than 3 seconds, our own camera was never seen by it in that call. It is now, as a second video content of the call
 - matrix, muxvoice: one offer of the media server that our side could not answer no longer keeps back the answers to those after it. In a busy call whoever joined from then on was neither heard nor seen
 - matrix, muxvoice: a media server that comes and goes no longer has the account's own server dialled at once each time; that is done once until the account is connected again, and a connection that is up is checked once a drop, not twice
+- matrix: a call begun in a chat's new room while we are in one in its old room still rings when the gateway could not say at once which room it is, or when our call ended first
 
 ## 1.5-rc6 — 2026-12-28
 
