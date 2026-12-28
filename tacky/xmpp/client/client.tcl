@@ -619,7 +619,7 @@ tacky::type tacky_client {
         if {[$self has caps]} { set said [$caps said] }
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
             wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld \
-            said $said dropped $CallTierDropped]
+            said $said dropped [expr {$CallTierDropped + ($AdoptLooked ? 0 : $AdoptDropped)}]]
     }
 
     # Held, and not yet handled: the conn's count for it waits until the
@@ -688,8 +688,12 @@ tacky::type tacky_client {
         return $since
     }
 
-    # Whether the call tier before this client had to drop a message.
+    # Whether the call tier before this client had to drop a message, or one
+    # before it whose full client never got to look for it.
     method adoptDropped {} { return $AdoptDropped }
+    # This client's account run looks for it (accountwalk.tcl catchUp).
+    variable AdoptLooked 0
+    method adoptLooked {} { set AdoptLooked 1 }
 
     method AdoptedReady {} {
         set ModulesFresh 0

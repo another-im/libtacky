@@ -5809,6 +5809,29 @@ test closemain-a-strangers-share-holds-in-the-archive-walk \
         set out
     } -result {4 w4 {e1 e2} b1}
 
+test keep-a-message-dropped-is-looked-for-by-the-client-that-can \
+    {the call tier dropped a message and the link went; the unlock's client never got the stream, another lock comes, the link is resumed: the next unlock asks the newest page} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        $a conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m9 {
+            j body -body nine
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id s9
+        }]
+        tacky::kept::put $a message read_to [list [$a sessionSince] s9 s12]
+        t storage close_main
+        set c [t client alice@example.com]
+        fulltest_caps {MAX_ROWS 0} { $c conn feed [closetest_chat alice@example.com peer@example.com/phone m10 ten] }
+        $c conn fire_state waiting
+        t storage unlock -mainKey $K2
+        t storage close_main
+        set c [t client alice@example.com]
+        $c conn fire_ready 1
+        $c conn clear
+        t storage unlock -mainKey $K2
+        keep_walk [[t client alice@example.com] conn get_written]
+    } -result peek
+
 test keep-an-answer-to-the-join-before-a-lock-is-not-the-next-joins \
     {a link so slow that a room answers the first unlock's join, and the leave at the lock after it, once the second unlock has joined: that join's own answer has us in the room} \
     {*}$tiers_env -body {

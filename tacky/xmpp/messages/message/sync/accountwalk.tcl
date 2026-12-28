@@ -334,6 +334,7 @@ tacky::type tacky_message_accountwalk {
         if {[$client adoptDropped]} {
             $self Keep read_to ""
             $message mds doubt
+            $client adoptLooked
         }
         lassign [$self CatchupAnchor] anchorJid anchorSid anchorTs newest provenFrom
         set StoredBefore {}
