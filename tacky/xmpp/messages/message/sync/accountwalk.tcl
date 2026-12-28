@@ -14,8 +14,11 @@ if 0 {
     contiguous and the run is over. Else the WALK (OnCatchup): the archive
     forward from the anchor, page after page until the server says complete,
     with no cap: nothing between the last stored message and now is left to
-    the server's queue. The peek's rows come again as duplicates, in order,
-    and each page's sweep proves the holes false.
+    the server's queue. Where the walk comes up to the peek, the peek's results
+    are read again from memory (PeekKept), in order, as the server would send
+    them: what the peek kept sealed opens, a correction finds its message, and
+    each page's sweep proves the holes false. Then the archive is asked for what
+    came since the peek.
 
     Without a stored message, a new account, it is the FIRST WALK: the last
     30 days newest first, MaxCatchupPages of 50 at most, `older` holes
@@ -54,6 +57,7 @@ if 0 {
       mins       chat -> its oldest row's stamp; firsts its archive id
       floor, top the oldest and the newest stamp of any result; peekFloor
                  the peek's floor
+      left       how many results lie below the peek still (LeftBelow)
       peekHoles  chat -> the stamp the peek's hole was placed below
       peekIds    the archive ids the peek read; peekMet 1 once the walk has
                  met one of them, and so read all there is (MeetsPeek)
@@ -95,6 +99,9 @@ tacky::type tacky_message_accountwalk {
     # from here (syncs.tcl settled), so what its early pages stored is still
     # alerted on, though the next run starts past it.
     variable RunCounts {}
+    # The results of the run's peek, archive id -> result (archivepage.tcl
+    # KeptOf), until the walk has read them in their turn.
+    variable PeekKept {}
     # Whether the bookmarks fetch has answered this session
     # (bookmarks:<Fetched>, or a <Changed>).
     variable BookmarksSeen 0
@@ -237,6 +244,7 @@ tacky::type tacky_message_accountwalk {
     # A run of the account's begins (syncs.tcl start).
     method runStarts {} {
         set RunCounts {}
+        set PeekKept {}
         set WalkComplete 0
         set RunLast {}
         set RunAgain 0
@@ -247,6 +255,7 @@ tacky::type tacky_message_accountwalk {
 
     # The account's run is over (syncs.tcl settled), first of all.
     method runOver {} {
+        set PeekKept {}
         # The 1:1 read points naming ids no row holds after the walk
         # are asked of the archive (mds walked).
         if {[catch {$message mds walked} err]} { jlog error "XEP-0490: the archive lookups after the walk failed: $err" }
@@ -694,6 +703,9 @@ tacky::type tacky_message_accountwalk {
             return
         }
         set max [$archivepage walkMax [expr {[$self CatchupMode $acc] eq "forward" ? $::tacky_message::ForwardPageMax : 50}]]
+        if {[dict size $PeekKept] && [$self CatchupMode $acc] eq "forward" && [$client mam ordered ""]} {
+            set max [UpToPeek $max [dict getdef $acc left -1]]
+        }
         dict set acc asked $max
         set q [list -max $max]
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
@@ -824,6 +836,17 @@ tacky::type tacky_message_accountwalk {
         dict set acc peekCounts $peekCounts
         if {$floor ne ""} { dict set acc peekFloor $floor }
         dict set acc peekIds [dict merge [dict getdef $acc peekIds {}] $ids]
+        # (a page before one kept goes in front of it; one that is not whole
+        # leaves the walk to the server)
+        if {!$closed} {
+            set kept [KeptOf $mamResult]
+            if {![dict size $kept] || ($page > 1 && ![dict size $PeekKept])} {
+                set PeekKept {}
+            } else {
+                set PeekKept [dict merge $kept $PeekKept]
+            }
+            dict set acc left [LeftBelow $mamResult $PeekKept]
+        }
         if {$closed} {
             dict set acc mode forward
             dict set acc floor [dict getdef $acc peekFloor ""]
@@ -973,10 +996,10 @@ tacky::type tacky_message_accountwalk {
                 if {$stop eq ""} {
                     dict set acc seen $last 1
                     dict set acc after $last
+                    dict incr acc left -[llength [dict get $mamResult messages]]
                     set ahead 1
                     if {[dict exists $acc run]} {
-                        $self CatchupQuery $acc [expr {$page + 1}] \
-                            [mymethod OnCatchupAhead [dict get $acc run] [expr {$page + 1}]]
+                        $self NextPage $acc [expr {$page + 1}]
                     }
                 }
             }
@@ -1102,6 +1125,23 @@ tacky::type tacky_message_accountwalk {
         # page's range is unknown. An error on the first page leaves no
         # evidence at all, so RetryPending judges nothing.
         $self SettleCatchup $acc 0
+    }
+
+    # A forward walk's page $page, asked ahead: from what the peek kept where
+    # the walk has come up to it, else of the archive. The peek's is filed on
+    # its own, once the page before it is.
+    method NextPage {acc page} {
+        set run [dict get $acc run]
+        set kept {}
+        if {[dict size $PeekKept] && [$client mam ordered ""]} {
+            set kept [KeptAfter $PeekKept [dict get $acc after] [$archivepage walkMax $::tacky_message::ForwardPageMax]]
+        }
+        if {[dict size $kept]} {
+            $client after 0 [list $client asKept [mymethod OnCatchupAhead $run $page $kept]]
+            return
+        }
+        if {[dict exists $PeekKept [dict get $acc after]]} { set PeekKept {} }
+        $self CatchupQuery $acc $page [mymethod OnCatchupAhead $run $page]
     }
 
     # The answer to a page a forward walk asked ahead (OnCatchup): the

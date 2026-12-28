@@ -486,6 +486,14 @@ tacky::type tacky_mam {
         return $opts
     }
 
+    # Whether an id of $archive ("" ours) is one place in one order, whichever
+    # way its pages are read: not where they overlap for their stamps' sake
+    # (PageEdge), nor where it does not vouch for its ids.
+    method ordered {archive} {
+        if {$archive ne ""} { set archive [jid norm [jid bare $archive]] }
+        expr {![info exists Coarse($archive)] && ![info exists ByTime($archive)] && ![$self unsaid $archive]}
+    }
+
     # From now on the pages of $archive go by the stamp: 1, or 0 where they do
     # already or $id's stamp is not known. A walk whose archive goes round in
     # circles asks its page again then, once (syncs.tcl forwardStop).

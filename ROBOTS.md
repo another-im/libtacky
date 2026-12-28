@@ -933,6 +933,19 @@ never built (NeverBuilt) takes its correction in and is not sent once taken
 back. Matrix, Delta Chat, OTR and mtproto chats go by their modules, OpenPGP
 by this. Unit: test_offline_changes.tcl, test_room_out.tcl.
 
+**The newest page is asked once (since 1.5-rc7).** The catch-up's peek and
+the walk that comes up to it cover the same results. The walk's second copy
+is needed (sealed rows open in the archive's order, a correction finds its
+line, the sweep proves the holes false), but not from the server: accountwalk
+and roomwalks keep the peek's results (`PeekKept`, archivepage.tcl KeptOf), and
+where a page of the walk ends on one of them NextPage files those after it from
+memory, down the same road as an answer. The page before the peek is asked no
+longer than the peek's `<count/>` says is left (UpToPeek). The archive always
+has the last word: the walk asks once more after the peek's last id, for what
+came since. An archive whose ids are not one order (`mam ordered`: coarse
+stamps, ids not vouched for, pages by time) is walked to the end as before.
+Unit: test_catchup_meets_peek.tcl.
+
 **A room's history torn after an absence (the report of 2026-12-09, since
 1.3.8).** discuss@conference.another.im on a PC back after eight hours:
 the phone's own messages and what was said around them missing, others

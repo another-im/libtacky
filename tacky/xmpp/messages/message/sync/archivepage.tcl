@@ -686,3 +686,43 @@ proc ProvenIds {mamResult} {
     set ids [lmap r [dict get $mamResult messages] { xsearch $r -get @id }]
     lrange $ids [expr {max(0, [lsearch -exact $ids [dict getdef $mamResult first ""]])}] end
 }
+
+# A peek's page kept for the walk that comes up to it, archive id -> result in
+# the archive's order: what the server would send again. {} for a page that
+# does not hold all it speaks for, up to its `last`, or a result with no id.
+proc KeptOf {mamResult} {
+    set proven [ProvenIds $mamResult]
+    set kept [dict create]
+    foreach id $proven r [lrange [dict get $mamResult messages] end-[expr {[llength $proven] - 1}] end] {
+        dict set kept $id $r
+    }
+    if {![llength $proven] || "" in $proven || [dict size $kept] != [llength $proven]
+            || [lindex $proven end] ne [dict getdef $mamResult last ""]} { return {} }
+    return $kept
+}
+
+# How many results lie between where a walk goes on from and what the peek kept
+# of the archive ($kept), by the count the archive gave with the peek's page:
+# -1 where it gave none. A guess: it counts from the peek's `start`.
+proc LeftBelow {mamResult kept} {
+    set count [dict getdef $mamResult count ""]
+    if {![::tacky::xmpp::isint $count] || ![dict size $kept]} { return -1 }
+    expr {max($count - [dict size $kept], -1)}
+}
+
+# A walk's page of $max, no longer than to where the peek begins, $left results
+# on (LeftBelow; less than none: not known). Ten at the least, as it is a guess:
+# one too short is followed by a whole page, one too long brings a few again.
+proc UpToPeek {max left} { expr {$left < 0 ? $max : min($max, max($left + 1, 10))} }
+
+# The page of at most $max results that follows $after in what a peek kept
+# (KeptOf), as the archive answers one, never its last: what came since the
+# peek is the archive's to say. {} where $after is not in it, or is its end.
+proc KeptAfter {kept after max} {
+    if {![dict exists $kept $after]} return
+    set ids [dict keys $kept]
+    set at [lsearch -exact $ids $after]
+    set ids [lrange $ids $at+1 [expr {$at + $max}]]
+    if {![llength $ids]} return
+    dict create messages [lmap id $ids { dict get $kept $id }] complete 0 first [lindex $ids 0] last [lindex $ids end]
+}

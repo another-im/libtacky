@@ -2462,6 +2462,20 @@ tacky::type tacky_client {
         return
     }
 
+    # What the server sent before and the client kept, filed now ($cmd) as the
+    # stanza it came in would be. Where the store fails it for the moment, the
+    # stream is held and begun again as for a stanza (HoldAcks), and what was
+    # under way with it: nobody else would hear of it.
+    method asKept {cmd} {
+        if {![catch { $self asOne $cmd } err opts]} return
+        if {[::tacky_messagestore::StorageError $err $opts] && [::tacky_messagestore::StoragePasses $err $opts]} {
+            jlog error "the store failed a page kept, nothing more acked on this stream: $err" -obj $self
+            $self HoldAcks
+            return
+        }
+        return -options $opts $err
+    }
+
     # The store failed while STANZA was handled (OnStanza), $err its words. An
     # ack would have the server drop a stanza that is stored nowhere, so for a
     # failure that passes (a locked file, a full disk) it goes as with a commit

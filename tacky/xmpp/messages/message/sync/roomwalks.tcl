@@ -36,6 +36,7 @@ if 0 {
       sweepFloor    the stamp of it: how far down a page's sweep may reach
       probes        what to try should the archive not know the id
       peeked        1 when a peek is above the gap; peekFloor its floor
+      left          how many results lie below that peek still (LeftBelow)
 }
 
 tacky::type tacky_message_roomwalks {
@@ -76,6 +77,12 @@ tacky::type tacky_message_roomwalks {
     # (MucWalkStart) rather than after those rows.
     variable RoomOutFrom {}
     variable RoomWalking {}
+    # What the peeks of the rooms in line or walking brought, room chat jid ->
+    # archive id -> result (archivepage.tcl KeptOf), at most KeptMax of them
+    # in all: the walk reads them from here where it comes up to them, not from
+    # the room once more.
+    variable PeekKept {}
+    typevariable KeptMax 500
     # Set while a resumed stream settles the account run it is about to
     # start again: no room walk starts in between.
     variable RoomWalksHeld 0
@@ -211,6 +218,7 @@ tacky::type tacky_message_roomwalks {
         set chatJid $roomJid?join
         dict unset RoomWalkQueue $chatJid
         dict unset RoomWalkTs $chatJid
+        dict unset PeekKept $chatJid
         if {[dict exists $RoomWalkStart $chatJid]} {
             # Its peek is out and no longer holds the line (PumpRoomWalks).
             dict unset RoomWalkStart $chatJid
@@ -568,6 +576,11 @@ tacky::type tacky_message_roomwalks {
             dict set start peekFloor $floor
             # In line before the bracket closes: what RetryPending marked
             # for the room waits for the walk (FlushRoomRetry).
+            set kept [KeptOf $mamResult]
+            if {[tcl::mathop::+ [dict size $kept] {*}[lmap k [dict values $PeekKept] { dict size $k }]] <= $KeptMax} {
+                dict set PeekKept $roomChatJid $kept
+                dict set start left [LeftBelow $mamResult $kept]
+            }
             dict set RoomWalkQueue $roomChatJid $start
         } elseif {[$syncs run ""] eq ""} {
             # No walk follows, and the account's archive -- where the
@@ -627,6 +640,7 @@ tacky::type tacky_message_roomwalks {
         if {[dict exists $OnTrust $jid] && [$self IdsUnsaid $jid]} { tacky::clock after idle [mymethod ReadAgain $jid] }
         if {$jid ne "" && ![dict exists $RoomWalking $jid]} return
         dict unset RoomWalking $jid
+        dict unset PeekKept $jid
         $self PumpRoomWalks
     }
 
@@ -640,6 +654,7 @@ tacky::type tacky_message_roomwalks {
         set RoomWalkStart {}
         set RoomWalkQueue {}
         set RoomWalkTs {}
+        set PeekKept {}
     }
 
     # ---- a walk ------------------------------------------------------------
@@ -653,7 +668,7 @@ tacky::type tacky_message_roomwalks {
         set run [$syncs run $roomChatJid]
         if {[dict get $start mode] eq "start"} {
             $client mam queryChat $roomChatJid \
-                -start [FormatTimestampISO [dict get $start value]] -max [$archivepage walkMax $::tacky_message::ForwardPageMax] \
+                -start [FormatTimestampISO [dict get $start value]] -max [$self WalkMax $roomChatJid] \
                 -command [list $message stanzaids afterRooms [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
             return
         }
@@ -661,7 +676,7 @@ tacky::type tacky_message_roomwalks {
         $client mam place [regsub {\?join$} $roomChatJid {}] newer $sid \
             [$walkstarts serverBound [expr {[dict get $start sweepFloor] - $::tacky_message::AnchorMarginUs}]] \
             [tacky::kept::get $client message walk_past/$roomChatJid]
-        $client mam queryChat $roomChatJid -after $sid -max [$archivepage walkMax $::tacky_message::ForwardPageMax] \
+        $client mam queryChat $roomChatJid -after $sid -max [$self WalkMax $roomChatJid] \
             -command [list $message stanzaids afterRooms [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
     }
 
@@ -705,13 +720,13 @@ tacky::type tacky_message_roomwalks {
                         jlog debug "catch-up $roomChatJid: the archive does not know [dict get $start value]; walking after the stored $sid"
                         dict set RoomWalking $roomChatJid [dict replace $start \
                             value $sid sweepFloor $ts probes [lrange $probes 2 end]]
-                        $client mam queryChat $roomChatJid -after $sid -max [$archivepage walkMax $::tacky_message::ForwardPageMax] \
+                        $client mam queryChat $roomChatJid -after $sid -max [$self WalkMax $roomChatJid] \
                             -command [list $message stanzaids afterRooms [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
                         return
                     }
                     dict set RoomWalking $roomChatJid [dict replace $start \
                         mode start value 0 sweepFloor 0]
-                    $client mam queryChat $roomChatJid -max [$archivepage walkMax $::tacky_message::ForwardPageMax] \
+                    $client mam queryChat $roomChatJid -max [$self WalkMax $roomChatJid] \
                         -command [list $message stanzaids afterRooms [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
                     return
                 }
@@ -735,16 +750,18 @@ tacky::type tacky_message_roomwalks {
         if {![dict get $mamResult complete] && $last ne ""} {
             set stop [$syncs forwardStop $seen $after $last $page [dict getdef $mamResult moved 0]]
             if {$stop eq "repeating-last" && [$client mam goByTime [regsub {\?join$} $roomChatJid {}] $after]} {
-                $client mam queryChat $roomChatJid -after $after -max [$archivepage walkMax $::tacky_message::ForwardPageMax] \
+                $client mam queryChat $roomChatJid -after $after -max [$self WalkMax $roomChatJid] \
                     -command [list $message stanzaids afterRooms [mymethod OnMucCatchupForward $roomChatJid $run $page $count $after {}]]
                 return
             }
             if {$stop eq ""} {
                 dict set seen $after 1
                 set ahead 1
-                $client mam queryChat $roomChatJid -after $last -max [$archivepage walkMax $::tacky_message::ForwardPageMax] \
-                    -command [list $message stanzaids afterRooms [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] \
-                        $last $seen]]
+                if {[dict exists $RoomWalking $roomChatJid left]} {
+                    dict set RoomWalking $roomChatJid left [expr {[dict get $RoomWalking $roomChatJid left]
+                        - [llength [dict get $mamResult messages]]}]
+                }
+                $self NextPage $roomChatJid $last [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] $last $seen]
             }
         }
         set sweepFloor ""
@@ -798,6 +815,29 @@ tacky::type tacky_message_roomwalks {
         $self RoomPlace $roomChatJid $last $top [dict getdef $mamResult place {}]
         $walkstarts lostRead $roomChatJid [dict getdef [dict getdef $RoomWalking $roomChatJid {}] lost ""]
         $syncs settled $roomChatJid $count
+    }
+
+    # How many lines the walk's next page asks for.
+    method WalkMax {roomChatJid} {
+        set max [$archivepage walkMax $::tacky_message::ForwardPageMax]
+        if {![dict exists $PeekKept $roomChatJid] || ![$client mam ordered [regsub {\?join$} $roomChatJid {}]]} { return $max }
+        UpToPeek $max [dict getdef [dict getdef $RoomWalking $roomChatJid {}] left -1]
+    }
+
+    # The page after $last, for $command: from what the peek kept, else of the
+    # room (accountwalk.tcl NextPage).
+    method NextPage {roomChatJid last command} {
+        set kept {}
+        if {[dict exists $PeekKept $roomChatJid] && [$client mam ordered [regsub {\?join$} $roomChatJid {}]]} {
+            set kept [KeptAfter [dict get $PeekKept $roomChatJid] $last [$archivepage walkMax $::tacky_message::ForwardPageMax]]
+        }
+        if {[dict size $kept]} {
+            $client after 0 [list $client asKept [list {*}$command $kept]]
+            return
+        }
+        if {[dict exists $PeekKept $roomChatJid $last]} { dict unset PeekKept $roomChatJid }
+        $client mam queryChat $roomChatJid -after $last -max [$self WalkMax $roomChatJid] \
+            -command [list $message stanzaids afterRooms $command]
     }
 
     # The answer to a page a room's forward walk asked ahead: the count is

@@ -45,6 +45,7 @@ Fixes
 - account: a device signed in by its token stays connected after `change_password` on a server that ends the account's streams then, as ejabberd does. It signed in again with what it had before, was refused, and asked to be linked anew until the next start
 - message: far fewer encrypted receipts in the archive. In a one-to-one OMEMO 2 chat a device waits a moment (under two seconds) before it says "delivered", and does not when another device of the account has said it, or when a read mark says it to a contact whose devices online are all on libtacky. Read marks made within half a second are one, for the newest message. Every device answered every message, so a contact with three devices put three receipts for each into the archive, and a catch-up had to open them all. Receipts and marks in the clear are as they were
 - log: at level debug a stanza costs a quarter to a seventh of the time it did, 0.5 ms for an encrypted message instead of 3.5. Its secrets were looked for twice, and by every rule in texts that can hold none. The same is blanked as before
+- message: after an absence the newest page of the archive, 250 messages, and that of a room, 50, are fetched once. The catch-up reads the newest first and then everything from where the last one ended, and fetched them a second time as it came up to them. Not where the archive's order is not certain (Openfire, an archive without stanza ids): there it goes as before
 
 ## 1.5-rc6 — 2026-12-28
 
