@@ -1378,4 +1378,22 @@ foreach p {legacy v2} { foreach who {contact own} { foreach road {live archived}
         } -result [list 0 [list [list one 1unlisted [expr {$who eq "own"}]]]]
 }}}
 
+foreach p {legacy v2} { foreach named {0 1} {
+    test omemo-unlisted-$p-held-live-and-waiting-from-the-archive-named-$named "OMEMO $p: a message the offline store and the archive both bring while the list is read again (it names the device then: $named) is shown once, with its words" \
+        {*}$::ul::common -body {
+            ::ul::up
+            ::ul::known $::ul::ROMEO $p 4242
+            set h [::ul::device $::ul::ROMEO 5151 $p]
+            set one [::ul::says $h $p one]
+            set two [::ul::says $h $p two]
+            if {$named} { ::ul::lists $::ul::ROMEO $p {4242 5151} }
+            foreach s [list $one $two] { ::ul::live $s }
+            ::ul::archived $one $two
+            set out [llength [lsearch -all -index 0 [::ul::rows] *Waiting*]]
+            ::ul::settle
+            ::ul::pause
+            lappend out [::ul::rows] [dict size [c message KeyWaitTable]]
+        } -result [list 2 [lmap t {one two} { list $t [if {$named} {string cat 0-} else {string cat 1unlisted}] 0 }] 0]
+}}
+
 cleanupTests

@@ -1879,7 +1879,10 @@ tacky::type tacky_message {
                 $self OnUnreadable $chatJid $verdict
             }
             opened {
-                $self ApplyOpened $chatJid $verdict
+                set ts [dict get $verdict stored_ts]
+                set row [$messagestore rowAt $chatJid $ts]
+                set waited [expr {$row ne "" && [$self KeyWaitOf $chatJid $row] ne ""}]
+                if {[$self ApplyOpened $chatJid $verdict] && $waited} { $self KeyWaitOpened $chatJid $ts }
                 $self FlushRuns
             }
             confirmed {
@@ -6921,7 +6924,10 @@ tacky::type tacky_message {
                     timestamp $ts reconciled $v]
             }
             duplicate {
-                if {$sealed && [dict getdef $v sealed 0]} {
+                # (Or one opened on its way here: a live copy that was held for
+                # its sender's device list while the archive's waited in a row
+                # for the same. Its key is spent: no later copy opens.)
+                if {[dict getdef $v sealed 0] && ($sealed || [dict exists $msgNode omemo_opened])} {
                     # The peek's placeholder (Open) met again: opened in its
                     # turn by the walk's copy, or tried once more ahead of
                     # it by a later page; one still sealed is a duplicate.
