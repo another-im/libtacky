@@ -3458,6 +3458,39 @@ test matrixrtc-a-screen-watched-before-its-track-came-plays-when-it-comes \
             [lrange [lindex [::mxr::lk::calls session subscribe] end] 1 end] [dict get [::mxr::row] screen]
     } -result {1 1 1 {1 0} {TR_7 0} {}}
 
+# At the call's own SFU and at another one's subscriber.
+foreach {mxr_name mxr_setup mxr_offer} {
+    own { ::mxr::joined; set sub [lindex [mockmedia::calls CreatePeer] 0 0] }
+        { ::mxr::sfu [dict create type SubscriberOffer sdp "v=0 sub"] }
+    another { ::mxr::subsUp; set sub [dict get [c matrixrtc SubPcs $::mxg::BOBJID] https://sfu.bob.example/livekit/jwt] }
+        { ::mxr::sfuAt 1 type SubscriberOffer sdp "v=0 sub" }
+} {
+    test matrixrtc-an-answer-that-never-comes-withholds-no-later-one-$mxr_name \
+        {an offer of the SFU the pc never answers, more offers following in less than PubWaitMs each: their answers go again once the first is that old; the pc's error for it lets the very next answer go, and of two offers with one refused no answer goes for the wrong one} \
+        {*}$::mxr::env -body [string map [list @SETUP@ $mxr_setup @OFFER@ $mxr_offer] {
+            @SETUP@
+            set ::tacky::xmpp::client::matrixrtc::PUB_WAIT_MS 200
+            @OFFER@
+            foreach a {a2 a3 a4 a5} {
+                ::mxr::wait 120
+                @OFFER@
+                mockmedia::drive localDescription $sub $a answer; ::mxg::pump
+            }
+            set out [list [lmap a [::mxr::lk::calls session answer] { lindex $a end }]]
+            set ::tacky::xmpp::client::matrixrtc::PUB_WAIT_MS 60000
+            foreach s {o e o b1 o o b2 e o b3} {
+                switch -- $s {
+                    o { @OFFER@ }
+                    e { ::tacky::media::emit $sub error op setRemoteDescription reason bad fatal 0 sdpType offer
+                        ::tacky::media::emit $sub error op setLocalDescription reason "no remote offer to answer" fatal 0
+                        ::mxg::pump }
+                    default { mockmedia::drive localDescription $sub $s answer; ::mxg::pump }
+                }
+            }
+            lappend out [lmap a [lrange [::mxr::lk::calls session answer] [llength [lindex $out 0]] end] { lindex $a end }]
+        }] -result {{a3 a4 a5} {b1 b3}}
+}
+
 test matrixrtc-multi-sfu-a-video-channel-at-bobs-sfu-is-named-by-that-pcs-offer \
     {a frame channel on the subscriber pc at bob's SFU for a track not played yet (a screen not watched: the backend's channel came first) is bob's, named by that pc's offer (its mid), not the call's own pc's: his screen's stream once watched} \
     {*}$::mxr::env -body {

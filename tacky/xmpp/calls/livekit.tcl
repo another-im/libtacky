@@ -1227,24 +1227,34 @@ tacky::type::macro livekit_engine {ns} {
         if {$pc eq ""} return
         if {[$self MediaCatch $jid setRemoteDescription $pc -sdp $sdp -type offer]} {
             dict set Sess $jid answers_due [AnswerAsked [dict getdef [dict get $Sess $jid] answers_due {}]]
-            $self MediaCatch $jid setLocalDescription $pc -type answer
+            if {![$self MediaCatch $jid setLocalDescription $pc -type answer] && [dict exists $Sess $jid]} {
+                dict set Sess $jid answers_due [AnswerMade [dict getdef [dict get $Sess $jid] answers_due {}]]
+            }
         }
     }
 
     # The answers a pc of the SFU's offers has yet to make, {N SINCE}: of two
     # offers in a row (two resumes that reached the SFU together, a socket
     # we had given up and the next) only the last one's answer goes out. The
-    # SFU takes one, and closes the session on a second. An answer that never
-    # came holds none back for longer than PubWaitMs.
+    # SFU takes one, and closes the session on a second. An offer the pc could
+    # not answer (its error, AnswerFailed) is off the count; an answer that
+    # never came holds none back for longer than PubWaitMs since SINCE, the
+    # first offer of those that are due, however many came after it.
     proc AnswerAsked {due} {
         set now [tacky::clock milliseconds]
         lassign $due n since
-        if {$n eq "" || $now - $since >= [PubWaitMs]} { set n 0 }
-        list [incr n] $now
+        if {$n in {"" 0} || $now - $since >= [PubWaitMs]} { return [list 1 $now] }
+        list [incr n] $since
     }
     proc AnswerMade {due} {
         lassign $due n since
         list [expr {$n eq "" ? 0 : max(0, $n - 1)}] $since
+    }
+    # Whether the event EV of a pc of the SFU's offers says that an answer
+    # asked for will not come. A description that did not apply says so twice,
+    # of the offer and then of the answer: the second counts.
+    proc AnswerFailed {ev} {
+        expr {[dict get $ev type] eq "error" && [dict getdef $ev op ""] eq "setLocalDescription"}
     }
 
     method OnTrickle {jid e} {
@@ -1309,6 +1319,9 @@ tacky::type::macro livekit_engine {ns} {
                 }
             }
             error {
+                if {$which eq "sub" && [AnswerFailed $ev]} {
+                    dict set Sess $jid answers_due [AnswerMade [dict getdef [dict get $Sess $jid] answers_due {}]]
+                }
                 if {$which eq "pub" && [$self ScreenInstead $jid]
                         && [dict getdef $ev op ""] in {attachVideoSender setVideoDevice}} {
                     $self ScreenEnded $jid [dict getdef $ev reason ""]
@@ -2421,7 +2434,10 @@ tacky::type::macro livekit_engine {ns} {
                 set pc [dict get $c pc]
                 if {$pc ne "" && [$self MediaCatch $jid setRemoteDescription $pc -sdp [dict get $e sdp] -type offer]} {
                     $self SubSet $jid $key answers_due [AnswerAsked [dict getdef $c answers_due {}]]
-                    $self MediaCatch $jid setLocalDescription $pc -type answer
+                    if {![$self MediaCatch $jid setLocalDescription $pc -type answer]
+                            && [dict exists $Sess $jid] && [dict exists [$self SubsOf $jid] $key]} {
+                        $self SubSet $jid $key answers_due [AnswerMade [dict getdef [dict get [$self SubsOf $jid] $key] answers_due {}]]
+                    }
                 }
             }
             Trickle {
@@ -2461,6 +2477,11 @@ tacky::type::macro livekit_engine {ns} {
                 if {[dict get $ev state] eq "failed"} { $self SubLost $jid $key "its media connection failed" }
             }
             frameCryptorState { catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] $ev} }
+            error {
+                if {[AnswerFailed $ev]} {
+                    $self SubSet $jid $key answers_due [AnswerMade [dict getdef [dict get [$self SubsOf $jid] $key] answers_due {}]]
+                }
+            }
         }
         if {[dict exists $Sess $jid] && [dict exists [$self SubsOf $jid] $key]} { $self SubFlush $jid $key }
     }
