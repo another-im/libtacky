@@ -83,12 +83,12 @@ tacky::type tacky_muc_incoming {
         return 0
     }
 
-    # An error to an invitation of ours. Or from a room we are in: a failed
+    # An error to an invitation or a subject of ours. Or from a room we are in: a failed
     # delivery, not a message. Claimed: falling through reaches message.tcl,
     # which files anything from a bare jid into a 1:1 chat - a phantom
     # conversation with the room, holding whatever body the error echoed back.
     method TakeError {from stanza} {
-        if {[$muc InviteBounced $from $stanza]} { return 1 }
+        if {[$muc InviteBounced $from $stanza] || [$muc SubjectRefused $from $stanza]} { return 1 }
         set room [jid norm [jid bare $from]]
         if {![$muc IsKnown $room]} { return 0 }
         $self OnRoomError $room $stanza [expr {[jid resource $from] ne ""}]

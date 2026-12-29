@@ -423,7 +423,7 @@ tacky::type iq {
                 j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
             }
         }]
-        ::tacky::xmpp::refusal::during $answer {*}$handler $answer
+        ::tacky::xmpp::refusal::ours $answer {*}$handler $answer
     }
 
     # Use: $client iq defer NSLIST ... $client iq release
@@ -532,7 +532,7 @@ tacky::type iq {
                     j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not sent: $err"
                 }
             }]
-            tacky::clock after idle [list ::tacky::xmpp::refusal::during $answer {*}$command $answer]
+            tacky::clock after idle [list ::tacky::xmpp::refusal::ours $answer {*}$command $answer]
             return
         }
     }

@@ -36,6 +36,12 @@
 #       message). A request that fails there failed on that refusal.
 #       With an error of the library's own it is {code W}, W its errorcode's
 #       words (`code` below); a refusal passed on with a code has all three.
+#       With them `text`, the error's <text/> as whoever refused wrote it, cut
+#       to TextMax characters, absent when there was none: a stranger's
+#       words, for the host to show and never for a log.
+#   ::tacky::xmpp::refusal::ours STANZA CMD ?ARG ..?
+#       the same for an error stanza libtacky made itself for a request
+#       nobody answered (iq.tcl): no text, its words are the message's.
 #   ::tacky::xmpp::refusal::thrown OPTS CMD ?ARG ..?
 #       CMD for an error a call itself threw (OPTS its return options), with
 #       that error's code and outside any refusal: thrown while the refusal
@@ -219,6 +225,8 @@ proc ::tacky::xmpp::stanza_error {stanza} {
 
 namespace eval ::tacky::xmpp::refusal {
     variable Current {}
+    # The most characters of a refusal's <text/> handed on.
+    variable TextMax 500
     variable Families {TACKY TACKY_MESSAGE TACKY_OMEMO TACKY_OMEMO_TERMINAL
         TACKY_OMEMO_NOT_READY TACKY_PTE TACKY_PTE_SEAL CHATMAIL CHATS MATRIX
         MEETINGS MEGOLM MESSAGE MTPROTO OMEMO OTR OX VERIFY WEBXDC}
@@ -235,6 +243,26 @@ proc ::tacky::xmpp::refusal::current {} {
 }
 
 proc ::tacky::xmpp::refusal::during {stanza args} {
+    variable TextMax
+    set refusal {}
+    if {[dict getdef [dict getdef $stanza attrs {}] type ""] eq "error"} {
+        set refusal [::tacky::xmpp::stanza_error $stanza]
+        set text [string trim [string range [string trim [dict get $refusal text]] 0 $TextMax-1]]
+        if {$text eq ""} { dict unset refusal text } else { dict set refusal text $text }
+    }
+    Under $refusal {*}$args
+}
+
+# -error (the condition) and -text of an error stanza, the text cut as above,
+# "" for none: for an event that has both (muc <SubjectFailed>).
+proc ::tacky::xmpp::refusal::told {stanza} {
+    during $stanza ::apply {{} {
+        set refusal [::tacky::xmpp::refusal::current]
+        list -error [dict get $refusal condition] -text [dict getdef $refusal text ""]
+    }}
+}
+
+proc ::tacky::xmpp::refusal::ours {stanza args} {
     set refusal {}
     if {[dict getdef [dict getdef $stanza attrs {}] type ""] eq "error"} {
         set refusal [dict remove [::tacky::xmpp::stanza_error $stanza] text]

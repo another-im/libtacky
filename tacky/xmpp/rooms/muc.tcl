@@ -58,6 +58,8 @@
 # tacky listen muc <InviteFailed> $cmd        ;# -jid $room -to $jid -error $condition -text $t
 #   The room refused a mediated invite of ours (an error message with its id),
 #   direct_invite's into a private MUX room included, or a direct one bounced.
+# tacky listen muc <SubjectFailed> $cmd       ;# -jid $room -error $condition -text $t
+#   The room did not take a subject of ours (muc subject): its error message.
 # tacky listen muc <Invite> $cmd             ;# -jid $room -from $inviterJid -reason $t -password $pw -continue $thread
 #   Fires for both XEP-0045 mediated invites and XEP-0249 direct ones (jabber:x:conference) -- identical event either way.
 # tacky listen muc <Decline> $cmd            ;# -jid $room -from $declinerJid -reason $text
@@ -188,6 +190,8 @@ tacky::type tacky_muc {
     # status $st occupant_id $id}, occupant_id as the stanza had it (Shown
     # withholds it where the room does not vouch)
     variable Rooms -array {}
+    # Subjects we sent, by their message's id: {room sent-ms}; ten minutes.
+    variable SentSubjects {}
 
     # room -> the same of a room we follow over MUC/Sub (muc/followed.tcl) and
     # are not in: subject, occupants, myOccupantId (learnt from the echo of our
@@ -1304,9 +1308,26 @@ tacky::type tacky_muc {
 
     method subject {args} {
         array set opts $args
-        $client write [j message -to $opts(-jid) -type groupchat {
+        # The room's only word on one it does not take is an error message
+        # with its id: told as <SubjectFailed> (SubjectRefused).
+        set now [tacky::clock milliseconds]
+        set SentSubjects [dict filter $SentSubjects script {- v} { expr {$now - [lindex $v 1] <= 600000} }]
+        set id [new_wire_id]
+        dict set SentSubjects $id [list [jid norm $opts(-jid)] $now]
+        $client write [j message -to $opts(-jid) -type groupchat -id $id {
             j subject -body $opts(-body)
         }]
+    }
+
+    # An error to a subject of ours, from the room itself: told, and 1. (An
+    # occupant's comes from an address with a resource.)
+    method SubjectRefused {from stanza} {
+        set id [xsearch $stanza -get @id]
+        if {$id eq "" || ![dict exists $SentSubjects $id] || [jid resource $from] ne ""
+                || [jid norm $from] ne [lindex [dict get $SentSubjects $id] 0]} { return 0 }
+        dict unset SentSubjects $id
+        $self emit muc <SubjectFailed> -jid [jid norm $from] {*}[::tacky::xmpp::refusal::told $stanza]
+        return 1
     }
 
     # =====================================================================

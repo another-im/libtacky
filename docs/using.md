@@ -348,7 +348,14 @@ These are the codes the handbook writes in braces ({CHATS ENCRYPT}, {WEBXDC
 ENCRYPTED}, {OMEMO FINGERPRINT_MISMATCH}); one it writes without its last
 words (a limit in bytes, a name) is given without them too. The words never
 hold a path, an address or a peer's text. An error with no code has none.
-The object is `ErrorDetail` in the schema; read every field as optional, and
+
+A refusal's own words are in `text`, at most 500 characters, when it had any:
+
+    ["error", 4, "The action could not be completed",
+     {"condition": "resource-constraint", "type": "wait", "text": "Too many admins"}]
+
+They are a stranger's, in whatever language the service speaks: show them
+quoted, as plain text, and keep them out of logs. The object is `ErrorDetail` in the schema; read every field as optional, and
 leave alone what you do not know.
 
 Without a token, nothing comes back, and errors arrive as

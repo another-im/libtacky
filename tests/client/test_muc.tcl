@@ -837,6 +837,45 @@ test muc-invite-refused-is-told {a room's refusal of our invite, by its id, is <
         list [expr {$id ne $id2 && $id ne ""}] $::got
     } -result {1 {room@muc.example.com bob@example.com not-allowed {Invitations are not allowed in this conference} other@muc.example.com carol@example.com forbidden {}}}
 
+test muc-a-refused-change-of-the-room-has-the-services-words {an affiliation the service refuses: beside -onerror's message its condition, type and own words (refusal current), no text where it gave none} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        muc_join room@muc.example.com me
+        foreach text {{Too many admins} {}} {
+            c muc affiliation -jid room@muc.example.com -target bob@example.com -affiliation admin \
+                -onerror {apply {{m} { lappend ::got $m [::tacky::xmpp::refusal::current] }}}
+            set id [xsearch [lindex [c.conn get_written] end] -get @id]
+            c.conn feed [j iq -type error -from room@muc.example.com -id $id {
+                j error -type wait {
+                    j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+                }
+            }]
+        }
+        set ::got
+    } -result {{The action could not be completed} {condition resource-constraint type wait text {Too many admins}} {The action could not be completed} {condition resource-constraint type wait}}
+
+test muc-a-refused-subject-is-told {the room's refusal of a subject of ours, by its id, is <SubjectFailed> with its words, once; an error with that id from an occupant or another room is not} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        tacky listen muc <SubjectFailed> {apply {{ev} { lappend ::got [dict get $ev -jid] [dict get $ev -error] [dict get $ev -text] }}}
+        muc_join room@muc.example.com me
+        c muc subject -jid Room@muc.example.com -body "new topic"
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        foreach from {room@muc.example.com/bob other@muc.example.com room@muc.example.com room@muc.example.com} {
+            c.conn feed [j message -from $from -type error -id $id {
+                j subject -body "new topic"
+                j error -type auth {
+                    j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Only moderators"
+                }
+            }]
+        }
+        list [expr {$id ne ""}] $::got
+    } -result {1 {room@muc.example.com forbidden {Only moderators}}}
+
 test muc-invite-refusal-only-from-its-room {an error bearing our invitation's id from anyone but its room is no refusal} \
     {*}$muc_common \
     -body {

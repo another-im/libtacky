@@ -392,14 +392,20 @@ set dwr {-setup dwRefusedSetup -cleanup dwRefusedCleanup}
 set dwNs urn:ietf:params:xml:ns:xmpp-stanzas
 
 test dispatch-a-refused-request-names-condition-and-type \
-    {an error reply behind which is a stanza error has a fourth element with its condition and type; the message is the server's text as before (issue #156)} \
+    {an error reply behind which is a stanza error has a fourth element with its condition, type and words, these absent when there are none and cut at 500 characters; the message is what it was (issue #156)} \
     {*}$dwr -body {
         ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},1]}
         dwRefuse info.example auth [list [j text -ns $dwNs -body "Not possible here"] [j forbidden -ns $dwNs]]
         ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},2]}
         dwRefuse info.example "" {}
-        set ::dwFrames
-    } -result {{["error",1,"Not possible here",{"condition":"forbidden","type":"auth"}]} {["error",2,"unknown",{"condition":"unknown","type":""}]}}
+        ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},3]}
+        dwRefuse info.example wait [list [j resource-constraint -ns $dwNs] [j text -ns $dwNs -body " \n "]]
+        ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},4]}
+        dwRefuse info.example wait [list [j resource-constraint -ns $dwNs] [j text -ns $dwNs -body [string repeat x 9000]]]
+        regexp {"text":"(x*)"} [lindex $::dwFrames 3] -> cut
+        list {*}[lrange $::dwFrames 0 1] [string match "*resource-constraint*" [lindex $::dwFrames 2]] \
+            [string match "*\"text\":*" [lindex $::dwFrames 2]] [string length $cut]
+    } -result {{["error",1,"Not possible here",{"condition":"forbidden","type":"auth","text":"Not possible here"}]} {["error",2,"unknown",{"condition":"unknown","type":""}]} 1 0 500}
 
 test dispatch-a-host-that-did-not-ask-gets-three-elements \
     {without -error-detail an error reply is what it was before 1.5.0, whatever is behind it: a reader that takes exactly three (anotherim-js) goes on working} \
