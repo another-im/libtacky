@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "api/audio/audio_device.h"
+#include "api/audio/audio_frame_processor.h"
 #include "api/data_channel_interface.h"
 #include "api/environment/environment.h"
 #include "api/media_stream_interface.h"
@@ -122,10 +123,11 @@ class Peer : public webrtc::PeerConnectionObserver {
     // Tracks the caller added, under the handle it chose. Under g_ops.
     std::map<std::string, webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface>> local_tracks;
 
-    // The microphone muted (capture volume 0: mute or hold): every audio
-    // track of ours is disabled, the ones a renegotiation adds later too
-    // (AudioAddTrack). Under g_ops.
-    bool capture_muted = false;
+    // The microphone muted (capture volume 0: mute or hold), and until
+    // attach_audio has said whether it is: every audio track of ours is
+    // disabled, the ones a renegotiation adds later too (AudioAddTrack).
+    // Under g_ops.
+    bool capture_muted = true;
 
     // Tracks the peer added, under libwebrtc's own track id. OnTrack adds them
     // on the signaling thread while the ops look them up, so they are
@@ -256,6 +258,12 @@ webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateNullAdm(int tone_hz = 0);
 void AudioAttach(Peer* peer, const tacky_media_audio_options& o);
 void AudioSetDevice(Peer* peer, bool capture, const std::string& id);
 void AudioSetVolume(Peer* peer, bool capture, float volume);
+// Whether the pc has the microphone on, told to the capture's gate
+// (mic_gate.h) after its audio tracks or its mute changed; `closing`, it has
+// not. Under g_ops.
+void AudioGate(const Peer* peer, bool closing = false);
+// That gate, for the factory: every frame of the microphone goes through it.
+std::unique_ptr<webrtc::AudioFrameProcessor> AudioGateProcessor();
 // The devices `adm` has, on the engine's worker thread; without g_ops.
 std::vector<AudioDevice> AudioDevices(webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm,
                                       bool capture);

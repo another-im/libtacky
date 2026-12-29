@@ -714,6 +714,7 @@ bool MakeFactory() {
     });
     if (e->adm != nullptr) e->adm_made++;
     deps.adm = e->adm;
+    deps.audio_frame_processor = AudioGateProcessor();
     EnableMediaWithDefaults(deps);
     e->factory = CreateModularPeerConnectionFactory(std::move(deps));
     return e->factory != nullptr;
@@ -791,6 +792,7 @@ bool AudioAddTrack(Peer* peer, const std::string& track,
         }
     }
     peer->local_tracks[track] = audio;
+    AudioGate(peer);
     return true;
 }
 
@@ -827,6 +829,7 @@ void AudioReap(Peer* peer) {
             ++it;
         }
     }
+    AudioGate(peer);
 }
 
 // Whether the peer's description lets us send on the line `mid`: a line it
@@ -1068,6 +1071,7 @@ void Teardown(tacky_media_pc* pc) {
     // (waiting out a call under way): no call of the caller's transform
     // once tacky_media_close_peer returns.
     pc->peer->pc()->Close();
+    AudioGate(pc->peer.get(), true);
     TransformClear(pc->peer.get());
     pc->peer.reset();
     E()->signaling->PostTask([tag = pc->tag] { AudioStatsCb::Forget(tag); });

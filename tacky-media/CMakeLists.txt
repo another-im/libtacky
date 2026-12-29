@@ -166,6 +166,10 @@ if(TACKY_MEDIA_BUILD_TESTS)
     add_test(NAME test_contract_webrtc COMMAND test_contract_webrtc)
     set_tests_properties(test_contract_webrtc PROPERTIES TIMEOUT 300
       ENVIRONMENT TACKY_MEDIA_WEBRTC_DUMMY_AUDIO=1)
+    # Its `muted_join` test over a microphone that records a tone.
+    add_test(NAME test_contract_webrtc_muted COMMAND test_contract_webrtc muted_join)
+    set_tests_properties(test_contract_webrtc_muted PROPERTIES TIMEOUT 60
+      ENVIRONMENT TACKY_MEDIA_WEBRTC_TONE_AUDIO=440)
     # Its `pulse` test, over libwebrtc's own PulseAudio module and a libpulse
     # whose streams fail (webrtc/tests/fakepulse.c).
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

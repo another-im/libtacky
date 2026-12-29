@@ -325,7 +325,8 @@ its sinks (`src/fanout.h`, what libwebrtc's VideoBroadcaster does) returns
 from `RemoveSink` only once no delivery to that sink is in progress, since
 `PeerConnection::Close` destroys the encoder straight after detaching it.
 `mic_gain_test.cc`: mute and hold never write the OS microphone level
-(`src/mic_gain.h`). `recv_budget_test.cc`: the receive budget counts what
+(`src/mic_gain.h`). `mic_gate_test.cc`: a call that comes up muted sends
+nothing of the microphone (`src/mic_gate.h`). `recv_budget_test.cc`: the receive budget counts what
 waits for the host, trips once and refuses after (`src/recv_budget.h`).
 
 The library itself is held to the header by the repository's C tests

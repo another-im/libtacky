@@ -139,6 +139,7 @@ struct side {
     int in_callback_checks;         /* once: close and poll from the callback */
     tacky_media_frame_transform_fn xf;  /* given to a pc the peer's offer creates */
     void *xf_ctx;
+    int callee_muted;               /* that pc with its microphone at 0 */
 };
 static side A = { .name = "A" }, B = { .name = "B" };
 static int g_auto_answer;           /* the implementation answers by itself */
@@ -265,8 +266,11 @@ static void on_event(void *user, const tacky_media_event *ev)
     }
     /* What a host does with the peer's tracks: hear the audio, show the video. */
     if (ev->type == TACKY_MEDIA_EV_TRACK) {
-        if (ev->u.track.kind == TACKY_MEDIA_AUDIO)
-            EQ(tacky_media_attach_audio(ev->peer, ev->u.track.track, NULL), TACKY_MEDIA_OK);
+        if (ev->u.track.kind == TACKY_MEDIA_AUDIO) {
+            tacky_media_audio_options m = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
+            m.input_volume = 0.0f;
+            EQ(tacky_media_attach_audio(ev->peer, ev->u.track.track, s->callee_muted ? &m : NULL), TACKY_MEDIA_OK);
+        }
         else
             EQ(tacky_media_attach_video_receiver(ev->peer, ev->u.track.track), TACKY_MEDIA_OK);
     }
@@ -875,6 +879,7 @@ typedef struct {
     atomic_int foreign;             /* a received frame without our trailer */
     atomic_int on;                  /* calls are allowed (0: one is a bug) */
     atomic_int late;                /* calls while not allowed */
+    atomic_int loud;                /* the longest Opus frame sent */
     pthread_mutex_t mu;
     char send_tracks[128], recv_tracks[128];   /* names seen, space-separated */
 } toy_xform;
@@ -905,6 +910,8 @@ static int toy_transform(void *ctx, int direction, const char *track, tacky_medi
         return 1;
     }
     atomic_fetch_add(&x->frames[direction][f->kind], 1);
+    if (direction == TACKY_MEDIA_FRAME_SEND && f->kind == TACKY_MEDIA_AUDIO && (int)f->in_len > atomic_load(&x->loud))
+        atomic_store(&x->loud, (int)f->in_len);
     if (f->keyframe) atomic_fetch_add(&x->keyframes[direction], 1);
     if (direction == TACKY_MEDIA_FRAME_SEND) toy_name(x, x->send_tracks, sizeof(x->send_tracks), track);
     else toy_name(x, x->recv_tracks, sizeof(x->recv_tracks), track);
@@ -2845,6 +2852,76 @@ static void t_muted(void)
     A.route = B.route = 0;
 }
 
+/* A call that comes up with the microphone at 0 sends nothing of it, its
+ * first frame included (libtacky #191: libwebrtc's fade of a stream that
+ * starts muted let some milliseconds out). Told by the length of the Opus
+ * frames: over a tone (TACKY_MEDIA_WEBRTC_TONE_AUDIO, the ctest
+ * test_contract_webrtc_muted; the other runs record silence) one that holds any of it
+ * is far longer than one of silence. */
+static int sent_audio(int from)
+{
+    (void)from;
+    return atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_AUDIO]) >= g_xf_want;
+}
+static tacky_media_pc *muted_call(const char *id, tacky_media_frame_transform_fn xf)
+{
+    int from = g_nrec;
+    g_pc = id;
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, id, &c, &a), TACKY_MEDIA_OK);
+    if (xf) EQ(tacky_media_set_frame_transform(a, xf, &g_xa), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    tacky_media_audio_options o = TACKY_MEDIA_AUDIO_OPTIONS_INIT;
+    o.input_volume = 0.0f;
+    EQ(tacky_media_attach_audio(a, "mic", &o), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    return a;
+}
+static void close_both(const char *id)
+{
+    tacky_media_pc *a = tacky_media_peer(A.b, id), *b = tacky_media_peer(B.b, id);
+    CHECK(a && b);
+    EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+}
+static void t_muted_join(void)
+{
+    int from = g_nrec;
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    B.callee_muted = 1;
+    A.route = B.route = 1;
+    /* Another muted call keeps the microphone recording, as the other legs of
+     * a group call do: what a new stream gets first is sound. */
+    muted_call("mfirst", NULL);
+    for (int k = 0; k < 3; k++) {
+        toy_init(&g_xa);
+        toy_init(&g_xb);
+        B.xf = toy_transform;
+        B.xf_ctx = &g_xb;
+        tacky_media_pc *a = muted_call("mjoin", toy_transform);
+        g_xf_want = 25;
+        CHECK(pump(10.0, sent_audio, from));
+        int muted = atomic_load(&g_xa.loud), peer = atomic_load(&g_xb.loud);
+        EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_CAPTURE, 1.0f), TACKY_MEDIA_OK);
+        g_xf_want = atomic_load(&g_xa.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_AUDIO]) + 25;
+        CHECK(pump(10.0, sent_audio, from));
+        int heard = atomic_load(&g_xa.loud);
+        printf("  muted_join: the longest Opus frame: muted %d and %d bytes, then unmuted %d\n", muted, peer, heard);
+        if (getenv("TACKY_MEDIA_WEBRTC_TONE_AUDIO")) {
+            CHECK(muted <= 40 && peer <= 40);
+            CHECK(heard > 60);
+        }
+        close_both("mjoin");
+    }
+    close_both("mfirst");
+    EQ(fatal_errors("mjoin", from), 0);
+    A.route = B.route = 0;
+    B.xf = NULL;
+    B.callee_muted = 0;
+}
+
 /* audio_resume: the device module's side that stops by itself (Windows
  * after a resume: the render thread ended, Playing() still true) comes back
  * by itself (src/audio_watch.cc), quietly when a first restart heals it,
@@ -3427,7 +3504,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "hooks", t_hooks }, { "republish", t_republish }, { "transform_close", t_transform_close },
     { "pulse", t_pulse }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
     { "camera_hold", t_camera_hold }, { "screen_camera_gone", t_screen_camera_gone }, { "screen_track", t_screen_track }, { "two_shares", t_two_shares },
-    { "muted", t_muted },
+    { "muted", t_muted }, { "muted_join", t_muted_join },
     { "audio_resume", t_audio_resume },
 #endif
     { "exit", t_exit }, { "flood", t_flood },

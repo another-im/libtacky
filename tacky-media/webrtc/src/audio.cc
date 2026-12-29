@@ -1,14 +1,19 @@
 // Audio devices and gain. The device module is process-global.
 #include "backend.h"
 #include "mic_gain.h"
+#include "mic_gate.h"
 
 #include <cstdlib>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "api/audio/audio_frame.h"
+#include "api/audio/audio_frame_processor.h"
 #include "api/audio/create_audio_device_module.h"
 #include "rtc_base/logging.h"
+#include "rtc_base/time_utils.h"
 
 namespace tackywebrtc {
 using namespace webrtc;
@@ -231,9 +236,52 @@ void MuteLocalAudio(Peer* peer, bool muted) {
             track->set_enabled(!muted);
         }
     }
+    AudioGate(peer);
 }
 
+MicGate mic_gate;
+// The pcs with the microphone on. Under g_ops.
+std::set<const Peer*> heard;
+
+// The gate, between libwebrtc's capture processing and the send streams: the
+// echo canceller goes on learning the room while muted. (A capture
+// post-processing step would be no place for it: libwebrtc leaves that out
+// while every stream is muted.)
+class GateProcessor : public AudioFrameProcessor {
+ public:
+    void Process(std::unique_ptr<AudioFrame> frame) override {
+        std::lock_guard<std::mutex> guard(mu_);
+        if (sink_ == nullptr) return;
+        if (!mic_gate.Passes(TimeMillis())) {
+            mic_gate.Process(frame->mutable_data(), frame->num_channels(), frame->samples_per_channel());
+        }
+        sink_(std::move(frame));
+    }
+    void SetSink(OnAudioFrameCallback sink) override {
+        std::lock_guard<std::mutex> guard(mu_);
+        sink_ = std::move(sink);
+    }
+
+ private:
+    std::mutex mu_;
+    OnAudioFrameCallback sink_;
+};
+
 }  // namespace
+
+void AudioGate(const Peer* peer, bool closing) {
+    bool on = false;
+    if (!closing && !peer->capture_muted) {
+        for (const auto& [handle, track] : peer->local_tracks) {
+            if (track->kind() == MediaStreamTrackInterface::kAudioKind) on = true;
+        }
+    }
+    if (on) heard.insert(peer);
+    else heard.erase(peer);
+    mic_gate.Open(!heard.empty(), closing);
+}
+
+std::unique_ptr<AudioFrameProcessor> AudioGateProcessor() { return std::make_unique<GateProcessor>(); }
 
 scoped_refptr<AudioDeviceModule> CreatePlatformAdm(const Environment& env,
                                                    const std::shared_ptr<SoundServer>& server) {

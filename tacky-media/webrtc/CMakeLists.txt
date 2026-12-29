@@ -222,6 +222,12 @@ if(NOT WEBRTC_ANDROID_NDK)
     target_include_directories(mic_gain_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
     target_compile_features(mic_gain_test PRIVATE cxx_std_17)
     add_test(NAME mic_gain COMMAND mic_gain_test)
+    # The microphone's gate (src/mic_gate.h): a call that comes up muted
+    # sends nothing of it, not even a first frame's fade.
+    add_executable(mic_gate_test ${CMAKE_CURRENT_LIST_DIR}/tests/mic_gate_test.cc)
+    target_include_directories(mic_gate_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
+    target_compile_features(mic_gate_test PRIVATE cxx_std_17)
+    add_test(NAME mic_gate COMMAND mic_gate_test)
     # The audio device watch (src/audio_watch.h): a side whose callbacks
     # stopped is restarted, said lost once, retried while it is wanted.
     add_executable(audio_watch_test ${CMAKE_CURRENT_LIST_DIR}/tests/audio_watch_test.cc)
