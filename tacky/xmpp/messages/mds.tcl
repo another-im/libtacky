@@ -159,9 +159,14 @@ tacky::type tacky_mds {
     variable MarkedAt {}
     typevariable MARKED_MS 2000
     # The read of the node a ping of our other device asks for (pinged).
+    # Since when it waits, how long the pings must be quiet for it, and when
+    # the last ping came.
     variable RereadTimer ""
-    variable RereadAt 0
-    typevariable REREAD_MS 3000
+    variable RereadSince 0
+    variable RereadQuiet 0
+    variable PingedAt 0
+    typevariable REREAD_MS 5000
+    typevariable REREAD_MAX_MS 60000
 
     destructor {
         foreach t [list $FetchTimer $HeldTimer $RereadTimer] {
@@ -307,15 +312,26 @@ tacky::type tacky_mds {
 
     # Another device of ours pings this one, inactive: it read something, and
     # of several chats read at once the server may have kept the last alone.
-    # At most one read of the node in REREAD_MS, the last one after the
-    # last ping.
+    # The first ping has the node read at once, those after it once they are
+    # quiet for REREAD_MS, a wait that doubles with each read up to
+    # REREAD_MAX_MS, which is also the longest a read waits while they go on:
+    # a chat read live over there, a ping a line, costs this device the whole
+    # node once a minute. A minute with no ping starts it over.
     method pinged {args} {
         set from [dict getdef $args -from ""]
-        if {[$client active] || $RereadTimer ne ""} return
+        if {[$client active]} return
         if {[catch {expr {[jid norm [jid bare $from]] eq [jid norm [jid bare [$client cget -jid]]]
                 && [jid resource $from] ni [list "" [jid resource [$client cget -jid]]]}} ours] || !$ours} return
-        set wait [expr {$RereadAt + $REREAD_MS - [tacky::clock milliseconds]}]
-        set RereadTimer [tacky::clock after [expr {min(max($wait, 0), $REREAD_MS)}] [mymethod Reread]]
+        set now [tacky::clock milliseconds]
+        if {abs($now - $PingedAt) >= $REREAD_MAX_MS} { set RereadQuiet 0 }
+        set PingedAt $now
+        if {$RereadTimer eq ""} {
+            set RereadSince $now
+        } else {
+            tacky::clock after cancel $RereadTimer
+        }
+        set left [expr {max(0, min($REREAD_MAX_MS, $RereadSince + $REREAD_MAX_MS - $now))}]
+        set RereadTimer [tacky::clock after [expr {min($RereadQuiet, $left)}] [mymethod Reread]]
     }
 
     method Reread {} {
@@ -327,7 +343,7 @@ tacky::type tacky_mds {
         set any 0
         dict for {_ t} [$messagestore unreadTallies] { if {[dict get $t unread] > 0} { set any 1; break } }
         if {!$any} return
-        set RereadAt [tacky::clock milliseconds]
+        set RereadQuiet [expr {min($REREAD_MAX_MS, max($REREAD_MS, 2 * $RereadQuiet))}]
         $self refetch
     }
 

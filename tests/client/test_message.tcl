@@ -11831,6 +11831,35 @@ test message-mds-a-ping-of-ours-has-an-inactive-device-read-the-node {pinged by 
         set out
     } -result {0 0 1 0 1 0}
 
+test message-mds-a-chat-read-live-elsewhere-costs-few-reads-of-the-node {while our other device reads a chat line by line, a ping each, the inactive one, with another chat unread, reads the node at the first ping, then ever more seldom, and once more when they have ended} \
+    {*}$msg_emit_common \
+    -body {
+        set old [list $::tacky_mds::REREAD_MS $::tacky_mds::REREAD_MAX_MS]
+        lassign {40 400} ::tacky_mds::REREAD_MS ::tacky_mds::REREAD_MAX_MS
+        msg_store [list [msg_msg timestamp 5700000 server_id sid7]]
+        $::_client conn configure -bound-jid $acc/res
+        $::_client configure -jid $acc/res
+        $::_client conn fire_ready 0
+        $::_client conn feed [j iq -type result -id [xsearch [lindex [msg_mds_fetches] 0] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        $::_client set_active 0
+        $::_client conn clear
+        for {set n 1} {$n <= 60} {incr n} {
+            $::_client conn feed [j iq -type get -from $acc/desk -id p$n { j ping -ns urn:xmpp:ping }]
+            after 20 {set ::mds_waited 1}; vwait ::mds_waited
+            if {$n == 1} { set first [llength [msg_mds_fetches]] }
+        }
+        set during [llength [msg_mds_fetches]]
+        # The last ping of all, and a read after it.
+        $::_client conn clear
+        $::_client conn feed [j iq -type get -from $acc/desk -id last { j ping -ns urn:xmpp:ping }]
+        after 700 {set ::mds_waited 1}; vwait ::mds_waited
+        set after [llength [msg_mds_fetches]]
+        lassign $old ::tacky_mds::REREAD_MS ::tacky_mds::REREAD_MAX_MS
+        list $first [expr {$during >= 2 && $during <= 7 ? "few" : $during}] $after
+    } -result {1 few 1}
+
 # ejabberd's mod_client_state keeps one PEP event per sender and node while
 # a session is inactive, so the items our other devices published for
 # several chats meanwhile reach us as the last one alone (2026-12-12).
