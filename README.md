@@ -117,20 +117,22 @@ TLS and WebSocket, a stream relay, fault shims for the C bindings, and
 reference vectors for the ratchet. Integration suites (`tests/integration`)
 run against a real server in a container, with OMEMO echo bots beside it.
 
-Integration results for 1.5-rc7, 2026-12-29, every suite on each server,
+Integration results for 1.5-rc8, 2026-12-29, every suite on each server,
 several rigs side by side, with anotherim-server's modules beside ejabberd and
 Prosody:
 
 | server | passed | failed | skipped |
 |---|---:|---:|---:|
-| ejabberd 26.12 | 939 | 8 | 120 |
-| Prosody 13 | 893 | 0 | 174 |
-| Openfire, anotherim-server's build | 797 | 1 | 269 |
-| MongooseIM 6.13.0 | 761 | 2 | 304 |
+| ejabberd 26.12 | 948 | 1 | 120 |
+| Prosody 13 | 894 | 1 | 174 |
+| Openfire, anotherim-server's build | 798 | 2 | 269 |
+| MongooseIM 6.13.0 | 765 | 0 | 304 |
 
-The eight were one fault of the library, mended after this run. The two on
-MongooseIM were the test's own, mended too. The last is a limit of that server.
-With the mends the suites that failed on ejabberd and MongooseIM passed.
+The one on ejabberd is the MUX service's: it reported an error for a move that
+had worked. The one on Prosody passed when repeated. Of the two on Openfire
+one was the test's own, mended since, and one is a limit of that server. One
+mend of the library came after this run; the catch-up suites were run again
+with it on all four servers and none failed.
 
 [docs/tests.md](docs/tests.md) says more of these runs and has the figures by
 component: code, tests, coverage. [docs/rigs.md](docs/rigs.md) has the suites
@@ -142,18 +144,18 @@ hand. The others are tested by the suites above alone.
 <!-- stats:overview -->
 | language | what it is | code | share | tests | coverage |
 |---|---|---:|---:|---:|---:|
-| **Tcl** | the client: everything it does, over the parts below | **174,452** | **76 %** | 322,989 | 98.9 % |
-| | – messages, chats, files, notifications | 47,566 | 21 % | | 99.7 % |
+| **Tcl** | the client: everything it does, over the parts below | **174,574** | **76 %** | 323,334 | 98.9 % |
+| | – messages, chats, files, notifications | 47,610 | 21 % | | 99.7 % |
 | | – encryption: devices, trust and keys, over the crates | 28,229 | 12 % | | 98.6 % |
-| | – rooms, MUX | 16,678 | 7 % | | 96.8 % |
+| | – rooms, MUX | 16,703 | 7 % | | 96.8 % |
 | | – calls | 14,294 | 6 % | | 99.9 % |
 | | – gateways and other networks | 10,187 | 4 % | | 98.0 % |
-| | – accounts, session, storage, contacts, the rest | 57,498 | 25 % | | 99.2 % |
+| | – accounts, session, storage, contacts, the rest | 57,551 | 25 % | | 99.2 % |
 | **Rust: core** | `tacky-core`, `tacky-keyring`: network, TLS, the XML stream, the key vault | **16,854** | **7 %** | 9,084 | 98.2 % |
 | **Rust: separate crates** | `tacky-crypto`, `tacky-livekit`, `tacky-mtproto`, `tacky-olm`, `tacky-omemo`, `tacky-openpgp`, `tacky-otr`: a C ABI each, usable without libtacky | **10,830** | **5 %** | 11,940 | 98.9 % |
 | **C: bindings** | `ext/`: the core and the crates as Tcl commands | **10,704** | **5 %** | 6,179 | 97.4 % |
 | **C, C++: media** | `tacky-media`, `ext/media`: sound and video, over libwebrtc or libdatachannel | **17,905** | **8 %** | 14,382 | -- |
-| **total** | | **230,745** | | **364,574** | |
+| **total** | | **230,867** | | **364,919** | |
 <!-- /stats:overview -->
 
 Lines of code without blanks, comments and generated files. Coverage by the
@@ -161,7 +163,7 @@ tests: procedures called for Tcl, lines run for Rust and C; sound and video
 are not measured.
 
 <!-- stats:summary -->
-230,745 lines of code, 364,574 lines of tests (47,296 of them integration suites), 18,079 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.4 % lines (`make coverage-all` on 2026-12-29 at commit `v1.5-rc6-68-gaeabe2985`).
+230,867 lines of code, 364,919 lines of tests (47,362 of them integration suites), 18,092 test cases. Coverage: Tcl 98.9 % procs · Rust 98.5 % lines · C 97.4 % lines (`make coverage-all` on 2026-12-29 at commit `v1.5-rc7-11-g58e6de2a8`).
 <!-- /stats:summary -->
 
 ## Building

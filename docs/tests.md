@@ -4,23 +4,22 @@
 
 The table is in the [README](../README.md#status-and-tests).
 
-Of 1.5-rc7's runs (the cases by name are in [rigs.md](rigs.md), Measured):
+Of 1.5-rc8's runs (the cases by name are in [rigs.md](rigs.md), Measured):
 
-- All of one commit. After it came the mend of the library below, those of two
-  tests, the figures and the documents. With the mends the unit suites were
-  run whole again; the part of the suites that had failed on ejabberd (46
-  suites) and the one on MongooseIM (46) whole; and the suites of Matrix and
-  of Megolm on all four servers. None failed.
-- ejabberd, `test_matrix_gateway`, eight cases: a fault of the library, older
-  than this version. Before a new key of a room is sent out, each
-  device that needs it and shows as online is asked for a one-time key. One whose connection had died shows so for minutes, and the message
-  waited a minute for it. It waits five seconds now. It depends on which suites
-  ran just before, so the earlier runs did not have it.
-- MongooseIM, `test_ticks`, two cases: the test waited for a contact's device
-  list without asking for it, and MongooseIM does not send it to every new
-  device. A chat that is opened asks. The test does now.
-- `test_album`, not in this run but in one of the repeats: it counted the calls
-  of the suite before it. Mended.
+- All of commit 59af116da. After it came one mend of the library (the mark for
+  more messages below, on a new device), that of one test, the version, the
+  figures and the documents. With the mends the unit suites were run whole
+  again, and on all four servers the suites of the catch-up, the chat list,
+  the locked store and the secret chat (9 suites). None failed.
+- ejabberd, `test_mux_voice`, one case: the move to another voice channel
+  works, but the MUX service sometimes reports an error for it. Its request to
+  the media server to remove the user from the old channel meets the client
+  leaving by itself. The suite passed in two repeats.
+- Prosody, `test_component_lease`, one case: the second stream was refused, but
+  the reason had not come within the test's 10 seconds. The suite passed in
+  three repeats.
+- Openfire, `test_otr`, one case: a receipt still owed for a message from
+  before the secret chat was counted as part of it. The test's own, mended.
 - MongooseIM resumes a session on a FAST token without proving that it knows
   the token (XEP-0484). The library refuses such an answer and signs in with
   the password. `test_connection_interrupts` tries the resume without a token
@@ -43,7 +42,7 @@ cases no server runs. `make stats` regenerates it, from a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,785 | 1,995 | 99.6 % procs |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,785 | 2,001 | 99.6 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,925 | 3,934 | 97.6 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,854 | 9,084 | 98.2 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 782 | 611 | 97.7 % lines |
@@ -61,14 +60,14 @@ cases no server runs. `make stats` regenerates it, from a
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 1,049 | 440 | 98.8 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,302 | 4,454 | 99.7 % lines |
 | **openpgp** | C | `ext/openpgp`: the `tacky::openpgp` binding; the protocol is tacky/xmpp's | 596 | 171 | 91.8 % lines |
-|  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.1 % lines |
+|  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.2 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 166,568 | 316,076 | 98.9 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,239 | 11,979 | -- |
-| **total** (without *everything else*) | Tcl 174,452 · C/C++ 28,609 · Rust 27,684 | | **230,745** | **364,574** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.4 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 166,690 | 316,415 | 98.9 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,461 | 11,999 | -- |
+| **total** (without *everything else*) | Tcl 174,574 · C/C++ 28,609 · Rust 27,684 | | **230,867** | **364,919** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.4 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-29 at commit `v1.5-rc6-68-gaeabe2985`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-29 at commit `v1.5-rc7-11-g58e6de2a8`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -79,8 +78,8 @@ default `webrtc` build, and libwebrtc is not measured.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 406 | 14247 |
-| Tacky integration suites (tests/integration, need a server) | 147 | 987 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 406 | 14258 |
+| Tacky integration suites (tests/integration, need a server) | 147 | 989 |
 | Rust: tacky-core | 67 | 530 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
@@ -93,7 +92,7 @@ default `webrtc` build, and libwebrtc is not measured.
 | Tcl extensions (ext/*) | 29 | 1728 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 45 | 44 |
 | C++: tacky-media: webrtc (ctest programs) | 8 | 6 |
-| **total** | **778** | **18079** |
+| **total** | **778** | **18092** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
