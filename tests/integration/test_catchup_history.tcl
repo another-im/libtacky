@@ -798,6 +798,14 @@ namespace eval ::test::catchup_hist {
     # The one query after the peek is the gap's, once the server has our
     # initial presence (accountwalk.tcl AskGap): after the page's newest id,
     # not the anchor's.
+    # Whether a query's `after` continues from the message of archive id
+    # $sid: the id, or on ejabberd, whose ids are microseconds, the one
+    # before it (mam.tcl Wire).
+    proc continues {after sid} {
+        expr {$sid ne "" && ($after eq $sid
+            || [regexp {^[1-9][0-9]{15}$} $sid] && $after eq [expr {$sid - 1}])}
+    }
+
     test catchup-hist-peek-closes-the-gap \
         {an absence of fewer messages than the peek's page takes the peek and the gap query after its newest row once our presence is back, no walk from the anchor, and the store ends whole} \
         {*}$common -constraints {withServer notOpenfire walkBringsAll} -body {
@@ -813,7 +821,7 @@ namespace eval ::test::catchup_hist {
                     set newest [list [dict get $m timestamp] [dict getdef $m server_id ""]]
                 }
             }
-            list [llength $qs] [lindex $qs 0 1] [expr {[lindex $qs 1 1] eq [lindex $newest 1]}] \
+            list [llength $qs] [lindex $qs 0 1] [continues [lindex $qs 1 1] [lindex $newest 1]] \
                 [lindex $Run(ends) end 0] [verify]
         } -result {2 {} 1 30 {}}
 
@@ -841,7 +849,7 @@ namespace eval ::test::catchup_hist {
                 lassign $q at after
                 if {$at > $second && $after ne ""} { set next $after; break }
             }
-            list [expr {$anchorSid ne "" && $next eq $anchorSid}] [verify]
+            list [continues $next $anchorSid] [verify]
         } -result {1 {}}
 
     # == 2. Nothing lost, nothing doubled, in order ===========================

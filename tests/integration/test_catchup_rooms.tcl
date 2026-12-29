@@ -827,10 +827,11 @@ namespace eval ::test::catchup_rooms {
             # (item-not-found), the one before it's next. ejabberd's ids
             # are its stamps and `after` compares them, so it answers the
             # rows after a dropped id rather than refusing it: then the
-            # first is all. Never the archive's start.
+            # first is all, asked from the microsecond before it (mam.tcl
+            # Wire). Never the archive's start.
             set moderatedSid [dict get $newest server_id]
             set prevSid [dict get $prev server_id]
-            set cursors [expr {[lindex $walks 0] eq $moderatedSid
+            set cursors [expr {[lindex $walks 0] in [list $moderatedSid [expr {$moderatedSid - 1}]]
                 && ([llength $walks] == 1 || [lindex $walks 1] eq $prevSid)}]
             # The room whole: every line but the moderated one (which the
             # store keeps, retracted or not, as it was read), the three
