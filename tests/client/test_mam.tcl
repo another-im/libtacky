@@ -468,4 +468,57 @@ test mam-page-of-any-other-archive-is-as-it-came \
             [mam_page {1 01.000Z 2 03.003Z 4 05.003Z} true -max 3 -fulltext x -field-var withtext]
     } -result {{1 4 1} {1 4 1} {4 4 1} {1 4 1}}
 
+# The RSM cursor of the last query sent, as {before|after ID}.
+proc mam_cursor {} {
+    set rsm [lindex [xsearch [lindex [c.conn get_written] end] query -ns urn:xmpp:mam:2 \
+        set -ns http://jabber.org/protocol/rsm] 0]
+    foreach dir {before after} {
+        if {[set id [xsearch $rsm $dir -get body]] ne ""} { return [list $dir $id] }
+    }
+}
+
+test mam-an-archive-whose-ids-are-its-stamps-is-asked-from-one-beyond \
+    {of an archive whose id is the microsecond of the message (ejabberd) the next page is asked from the microsecond beyond its cursor, either way, so a second message of that microsecond is brought; the message beside a named one, and a host's own query, are asked by the id itself; so is an archive whose ids are only numbers} \
+    {*}$mam_common -body {
+        set us [ParseTimestamp 2026-12-24T06:09:05.000123Z]
+        mam_page [list 7 01.000001Z 1234567890123456 05.000123Z] false -max 2
+        c mam query -to room@muc.example.com -max 5 -before 1234567890123456
+        set other [mam_cursor]
+        c configure -jid user@test.example.com/res
+        c mam query -with a@example.com -max 5 -before $us
+        set unknown [mam_cursor]
+        mam_page [list $us 05.000123Z] false -max 2
+        c mam query -to room@muc.example.com -max 5 -before $us
+        set older [mam_cursor]
+        c mam query -to room@muc.example.com -max 5 -after $us
+        set newer [mam_cursor]
+        c mam query -to room@muc.example.com -max 1 -before $us
+        set beside [mam_cursor]
+        c mam query -acc user@test.example.com -to room@muc.example.com -max 5 -before $us
+        list $other [expr {$unknown eq [list before $us]}] \
+            [expr {[lindex $older 1] - $us}] [expr {[lindex $newer 1] - $us}] \
+            [expr {[lindex $beside 1] - $us}] [expr {[lindex [mam_cursor] 1] - $us}]
+    } -result {{before 1234567890123456} 1 1 -1 0 0}
+
+test mam-an-archive-that-refuses-such-a-cursor-is-asked-by-the-id \
+    {an archive that answers item-not-found to the cursor beyond is asked the page again by the id it gave, and so from then on; its caller hears the second answer alone} \
+    {*}$mam_common -body {
+        set us [ParseTimestamp 2026-12-24T06:09:05.000123Z]
+        mam_page [list $us 05.000123Z] false -max 2
+        set ::got {}
+        c mam query -to room@muc.example.com -max 5 -before $us -command {apply {{r} { lappend ::got [dict getdef $r error 0] }}}
+        set req [lindex [c.conn get_written] end]
+        set moved [expr {[lindex [mam_cursor] 1] - $us}]
+        c.conn feed [j iq -type error -from room@muc.example.com -id [xsearch $req -get @id] {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        set again [expr {[lindex [mam_cursor] 1] - $us}]
+        set early $::got
+        c.conn feed [j iq -type result -from room@muc.example.com -id [xsearch [lindex [c.conn get_written] end] -get @id] {
+            j fin -ns urn:xmpp:mam:2 -complete true
+        }]
+        c mam query -to room@muc.example.com -max 5 -before $us
+        list $moved $again $early $::got [expr {[lindex [mam_cursor] 1] - $us}]
+    } -result {1 0 {} 0 0}
+
 cleanupTests

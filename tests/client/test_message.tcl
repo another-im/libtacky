@@ -15227,6 +15227,27 @@ test message-first-walk-cut-keeps-the-hole-of-a-chat-newer-than-the-floor {the f
         }
     } -result {1 1 1 1}
 
+# ejabberd's archive: the id is the microsecond. t1 and t2 have one, and the
+# page ends between them.
+test message-two-of-one-archive-id-across-a-pages-edge-are-both-fetched {paging back in an archive whose ids are its stamps asks from the microsecond beyond the oldest line: the page brings that line again and the other of its id, and both stand in the chat once} \
+    {*}$msg_common -body {
+        set secs [expr {[clock seconds] - 60}]
+        set at {{us} { clock format [expr {$us / 1000000}] -gmt 1 -format %Y-%m-%dT%H:%M:%S.[format %06d [expr {$us % 1000000}]]Z }}
+        set line {{at id mid} { mam_result id $id origin_id $mid from alice@example.com/x type chat body $mid stamp [apply $at $id] }}
+        set t [expr {$secs * 1000000 + 123}]
+        msg_ready
+        msg_mam_finish [msg_last_mam_iq] [list [apply $line $at $t t2] [apply $line $at [expr {$t + 5000000}] t3]] false
+        update
+        $::_client message history -chat alice@example.com -before $t -limit 10 -command list
+        set q [msg_last_mam_iq]
+        set asked [expr {[mam_iq_rsm $q before] - $t}]
+        msg_mam_finish $q [list [apply $line $at [expr {$t - 5000000}] t0] [apply $line $at $t t1] [apply $line $at $t t2]] true
+        update
+        list $asked [lsort [lmap m [dict get [$::_client message messagestore get latest alice@example.com] messages] {
+            dict get $m content body
+        }]]
+    } -result {1 {t0 t1 t2 t3}}
+
 # An archive of whole seconds: m1, m2, m3 of alice in one second. The server
 # hands m1 over from its offline store, the first walk ends at a page that
 # holds m3 and one of five seconds later, m4. The queries after that are

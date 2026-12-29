@@ -403,11 +403,19 @@ namespace eval ::tacky_messagestore {
         if {$server_id ne "" || $own_id ne "" || $origin_id ne ""} {
             # The earliest row matching any of the ids, one indexed lookup
             # per id (DirectTargetTs says why).
+            # An archive's id is one message's, but for ejabberd's, a
+            # microsecond two may share (mam.tcl Wire): in a 1:1 chat another
+            # author's, or one of another origin-id, is no copy (as
+            # message.tcl SidHolderDiffers has it). A Matrix event's id
+            # ($...) may stand for the sender's own: not told apart by it.
             set hit {}
             foreach {ts status} [concat \
                     [$db eval {SELECT timestamp, server_status FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
                           AND server_id != '' AND server_id=$server_id
+                          AND (NOT $anyResource OR lower(from_jid)=lower($from_jid)
+                               AND ($origin_id='' OR origin_id='' OR origin_id=$origin_id
+                                   OR '$' IN (substr(origin_id, 1, 1), substr($origin_id, 1, 1))))
                         ORDER BY +timestamp LIMIT 1}] \
                     [$db eval {SELECT timestamp, server_status FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'

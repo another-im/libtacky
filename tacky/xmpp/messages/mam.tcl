@@ -118,6 +118,9 @@ tacky::type tacky_mam {
     # Fine($archive) 1 once a stamp of it was finer, 0 while the finest seen
     # was a millisecond's; unset where only whole seconds were (or nothing).
     variable Fine -array {}
+    # Exact($archive) 1 where a message's id is its stamp in microseconds
+    # (ejabberd), 0 once it refused a cursor made of one (Wire).
+    variable Exact -array {}
     # A page whose edge is one run of messages RUN_US apart at most over
     # half of it is asked again twice as long, up to WIDEST messages.
     typevariable RUN_US 2000
@@ -627,11 +630,39 @@ tacky::type tacky_mam {
         return $half
     }
 
+    # ---- an archive whose ids are its stamps -------------------------------
+    #
+    # ejabberd's id is the microsecond a message was archived in, and two may
+    # share one. Where such a pair stood across a page's edge, "before" (or
+    # "after") its id passed the other over: it was never fetched. So a page
+    # that goes on is asked from the microsecond beyond: it brings the edge's
+    # own message again, known, and with it the one left out.
+
+    method LearnExact {archive id us} {
+        if {![info exists Exact($archive)] && $id eq $us && [regexp {^[1-9][0-9]{15}$} $id]} {
+            set Exact($archive) 1
+        }
+    }
+
+    # The cursor to send for ID, asked before ($by -1) or after (1) it.
+    # One message beside a named one is looked up by the id itself.
+    method Wire {queryId id by} {
+        if {![info exists Paged($queryId)] || [lindex $Paged($queryId) 1] eq 1
+                || ![regexp {^[1-9][0-9]{15}$} $id]} { return $id }
+        set archive $Archives($queryId)
+        if {![info exists Exact($archive)] || !$Exact($archive)} { return $id }
+        expr {$id - $by}
+    }
+
     # The same for a cursor read off the store: rows, a flat {id stamp ...}
     # from the edge inwards, of $archive ("" ours); the id to ask with.
     method edgeOf {archive rows {dir ""}} {
         set at 0
-        if {[info exists Coarse([if {$archive ne ""} {jid norm [jid bare $archive]}])]} {
+        set known [if {$archive ne ""} {jid norm [jid bare $archive]}]
+        if {[llength $rows] > 1} {
+            $self LearnExact $known [lindex $rows 0] [$client message ToServerClock [lindex $rows 1]]
+        }
+        if {[info exists Coarse($known)]} {
             set at [overlap [lmap {id ts} $rows { expr {$ts / 1000 * 1000} }] \
                 [expr {[llength $rows] / 2 - 1}] $EDGE_US]
         }
@@ -740,10 +771,10 @@ tacky::type tacky_mam {
                         j max -body $maxVal
                     }
                     if {$hasBefore} {
-                        j before -body $beforeVal
+                        j before -body [$self Wire $queryId $beforeVal -1]
                     }
                     if {$afterVal ne ""} {
-                        j after -body $afterVal
+                        j after -body [$self Wire $queryId $afterVal 1]
                     }
                 }
             }
@@ -1184,6 +1215,19 @@ tacky::type tacky_mam {
             if {$condNode ne ""} {
                 set errCond [dict get $condNode tag]
             }
+            # (an archive that wants an id it has: by that from here on)
+            if {$errCond eq "item-not-found" && [info exists Paged($queryId)]} {
+                set opts [lindex $Paged($queryId) 2]
+                set id [lindex [CursorOf $opts] 1]
+                set Archives($queryId) $archive
+                set moved [expr {$id ne "" && [$self Wire $queryId $id 1] ne $id}]
+                unset Archives($queryId)
+                if {$moved} {
+                    set Exact($archive) 0
+                    $self Again $queryId $callback $archive $opts
+                    return
+                }
+            }
             # (a cursor refused, whose archive does not vouch for its ids: by
             # its stamp then, this page alone. The id may only have expired, and
             # those of this page are the archive's own: a second of more lines
@@ -1219,6 +1263,11 @@ tacky::type tacky_mam {
                 $self Again $queryId $callback $archive [$self Bound $archive $opts 1]
                 return
             }
+        }
+        if {[llength $messages] && ![info exists Exact($archive)]} {
+            set m [lindex $messages end]
+            $self LearnExact $archive [xsearch $m -get @id] [ParseTimestamp [xsearch $m \
+                forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]]
         }
         set page [$self PageEdge $queryId $archive $messages $first $last $complete]
         if {$page eq ""} {
