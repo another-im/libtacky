@@ -222,12 +222,28 @@ tacky::type tacky_disco {
         array set opts {-command "" -onerror "" -node ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client disco Describe $opts(-command) $opts(-onerror)]
+        set jid [dict get $args -jid]
+        set done [mymethod OnInfoAnswer $opts(-command) $opts(-onerror) $jid $opts(-node)]
+        # A service's answer is the one kept for the session (ask), up to
+        # CARRY_MS: a host asks at each unlock. What refused is asked again,
+        # and so is anybody else (a room, a contact's device), whose word
+        # may have changed with nobody telling.
+        if {$jid ne "" && [string first @ $jid] < 0 && [string first / $jid] < 0} {
+            set key [list [AnswerKey $jid] $opts(-node)]
+            set stanza [dict getdef $Answers $key stanza ""]
+            set kept [expr {$stanza ne "" && [xsearch $stanza -get @type] eq "result"
+                && [tacky::clock milliseconds] - [dict get $Answers $key at] < $CARRY_MS}]
+            if {$kept} {
+                tacky::clock after idle [list {*}$done $stanza]
+            } else {
+                $self ask $jid -node $opts(-node) -fresh [expr {$stanza ne ""}] -command $done
+            }
+            return
+        }
         set nodeAttr {}
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
-        $client iq request -type get -to [dict get $args -jid] \
-            -payload [j query -ns $NS_INFO {*}$nodeAttr] \
-            -command [mymethod OnInfoAnswer $opts(-command) $opts(-onerror) \
-                [dict get $args -jid] $opts(-node)]
+        $client iq request -type get -to $jid \
+            -payload [j query -ns $NS_INFO {*}$nodeAttr] -command $done
     }
 
     # The answer goes to the host, and on the bus as disco:<Info> -jid J
@@ -276,7 +292,8 @@ tacky::type tacky_disco {
     #   asked its own: a fresh bind of a phone with a Telegram gateway and
     #   a few rooms sent 44 disco#info, the gateway alone asked seven times
     #   and the conference service once per room (an Android log of
-    #   2026-11-03). `describe`, the host's question, still asks every time.
+    #   2026-11-03). `Describe`, the host's question, takes a service's answer
+    #   from here for up to CARRY_MS and asks everybody else every time.
     variable Answers {}
     # The answers this session's client had before a lock (sessionTake): the
     # key -> {stanza S at MS}, handed out as if asked now, once the event

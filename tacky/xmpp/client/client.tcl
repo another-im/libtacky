@@ -729,7 +729,7 @@ tacky::type tacky_client {
     # it stays in memory. Good for one unlock, and only where the call tier
     # sealed every message it was handed: an event it dropped may have said
     # otherwise.
-    typevariable SESSION_NOTES {disco avatar}
+    typevariable SESSION_NOTES {disco avatar mux}
     method SessionNotesLeave {} {
         set since [$self sessionSince]
         if {$options(-tier) ne "full" || $options(-store-throwaway) || !$since} return

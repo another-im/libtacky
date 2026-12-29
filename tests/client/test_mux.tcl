@@ -1634,6 +1634,25 @@ test mux-back-on-a-new-connection-the-channels-are-to-be-read-again \
         list [follow_told] [follow_asked $n] [llength [call channels -room $ROOM]]
     } -result {{{{} {}}} 0 3}
 
+test mux-after-a-lock-on-the-session-the-channels-are-not-read-again \
+    {the notes of the session's last client name the room: nothing is told at <Ready>, and they are handed on to the next lock, one before the room answered too; the connection after that is told as ever} \
+    {*}$m2_env -body {
+        follow_env
+        call room -jid $ROOM
+        c bus publish <Ready>
+        fake_run
+        set notes [c mux sessionNotes]
+        set ::ev(ChannelsChanged) {}
+        c mux sessionTake $notes
+        c bus publish <Ready>
+        set early [c mux sessionNotes]
+        fake_run
+        set out [list $notes $early [follow_told] [c mux sessionNotes]]
+        c bus publish <Ready>
+        fake_run
+        lappend out [follow_told]
+    } -result [list $ROOM $ROOM {} $ROOM {{{} {}}}]
+
 test mux-a-room-that-does-not-say-member-tells-nothing \
     {after a new connection a room that says we are none, that is gone, that knows us no more or that does not answer as a room tells no <ChannelsChanged>} \
     {*}$m2_env -body {

@@ -47,6 +47,46 @@ test disco-info-with-a-node {-node rides on the query (XEP-0030 3.2)} \
         list [xsearch $iq query -get @node] [dict get $::got identities] [dict get $::got features]
     } -result {http://jabber.org/protocol/commands {{category automation type command-list name {} lang {}}} {}}
 
+test disco-info-of-a-service-is-asked-once-a-session {a service's answer serves the next question, after the event loop is idle, for an hour; a node's own, a room's and a refused one are asked again} \
+    {*}$disco_common \
+    -body {
+        proc ::dsAsked {} { llength [lmap st [c.conn get_written] {
+            if {![llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]} continue
+            set st }] }
+        proc ::dsAsk {jid {node ""}} {
+            set ::got ""
+            c.conn clear
+            c disco info -jid $jid -node $node -command {apply {{d} { set ::got [dict get $d features] }}} \
+                -onerror {apply {{m} { set ::got error }}}
+            set now $::got
+            update
+            list $now $::got [dsAsked]
+        }
+        proc ::dsAnswer {jid type} {
+            set iq [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type $type -id [xsearch $iq -get @id] -from $jid {
+                if {$type eq "result"} {
+                    j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:x }
+                } else {
+                    j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }
+            }]
+            update
+        }
+        set out {}
+        foreach {jid type} [list $gw result room@muc.example.com result bad.example.com error] {
+            dsAsk $jid
+            dsAnswer $jid $type
+            lappend out [dsAsk $jid]
+        }
+        lappend out [dsAsk $gw n]
+        set was $::tacky_disco::CARRY_MS
+        set ::tacky_disco::CARRY_MS 0
+        lappend out [dsAsk $gw]
+        set ::tacky_disco::CARRY_MS $was
+        set out
+    } -result {{{} urn:x 0} {{} {} 1} {{} {} 1} {{} {} 1} {{} {} 1}}
+
 test disco-info-error {a refusal reaches -onerror with the condition} \
     {*}$disco_common \
     -body {

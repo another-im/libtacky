@@ -5697,6 +5697,37 @@ test keep-what-a-server-said-is-not-asked-again-after-a-lock \
         lappend out bound [keep_asked_of $f tg.example.com]
     } -result {kept {} urn:example:one {} changed {} {} info bound info}
 
+test keep-a-services-features-and-a-rooms-channel-list-after-a-lock \
+    {disco info and mucsub supported of a service answered before the lock ask nothing after it, and the MUX rooms the host was told of go with the session; a dropped message drops both} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        $a disco info -jid conference.example.com -command {apply {{d} {}}}
+        keep_answer $a conference.example.com { j query -ns http://jabber.org/protocol/disco#info { j feature -var urn:xmpp:mucsub:0 } }
+        update
+        $a mux sessionTake lobby@mux.example.com
+        $a bus publish <Ready>
+        set out {}
+        foreach case {kept dropped} {
+            t storage close_main
+            set c [t client alice@example.com]
+            if {$case eq "dropped"} {
+                fulltest_caps {MAX_ROWS 0} {
+                    $c conn feed [closetest_chat alice@example.com peer@example.com/phone m10 ten]
+                }
+            }
+            t storage unlock -mainKey $K2
+            set f [t client alice@example.com]
+            $f conn clear
+            set ::keepgot {}
+            $f disco info -jid conference.example.com -command {apply {{d} { lappend ::keepgot [dict get $d features] }}}
+            $f mucsub supported -jid conference.example.com -command {apply {{n} { lappend ::keepgot $n }}}
+            update
+            lappend out $case $::keepgot [keep_asked_of $f conference.example.com] [$f mux sessionNotes]
+        }
+        set out
+    } -result {kept {urn:xmpp:mucsub:0 1} {} lobby@mux.example.com dropped {} info {}}
+
 test keep-a-contact-without-a-picture-is-not-asked-again-after-a-lock \
     {a shown contact that answered it has no picture is not asked at the unlock; one set during the lock, told by its event, is fetched} \
     {*}$tiers_env -body {

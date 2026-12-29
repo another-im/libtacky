@@ -744,6 +744,11 @@ tacky::type tacky_mux {
     # for the answer to a leave of ours (LeaveOut).
     variable Checking {}
     variable Held {}
+    # Rooms whose list the host was told to read on this session: here
+    # (Settled), before a lock (KeptLists, KeptTaken until <Ready>).
+    variable Settled {}
+    variable KeptLists {}
+    variable KeptTaken {}
     # What the lobby, or the room's headline (ToldEnd), said of an end of our
     # membership the service has not confirmed: room -> removed, banned,
     # destroyed or left (<Left>'s reason).
@@ -3082,7 +3087,17 @@ tacky::type tacky_mux {
         }
     }
 
+    # The rooms whose space node this session has been heard from since the
+    # host was last told to read the list, for the session's next client
+    # after a lock.
+    method sessionNotes {} { dict keys [dict merge $KeptLists $Settled] }
+    method sessionTake {rooms} { set KeptTaken $rooms }
+
     method OnReady {args} {
+        set KeptLists {}
+        foreach room $KeptTaken { dict set KeptLists $room 1 }
+        set KeptTaken {}
+        set Settled {}
         $self MentionsAgain
         set Checking {}
         set Held {}
@@ -3173,7 +3188,11 @@ tacky::type tacky_mux {
             # was told to nobody (headlines are not kept for us).
             set told [$self Follow $room]
             $self NoteMember $room
-            if {!$told} { $self ChannelsChanged $room {} {} }
+            # A lock on the same session missed nothing: what came meanwhile
+            # was sealed and is replayed (client.tcl SessionNotesTake).
+            if {!$told && ![dict exists $KeptLists $room]} { $self ChannelsChanged $room {} {} }
+            dict unset KeptLists $room
+            dict set Settled $room 1
         } elseif {$said ne "" && $state ne ""} {
             # A leave of ours the last stream never answered is done by this.
             dict unset Ending $room
