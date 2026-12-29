@@ -5,7 +5,7 @@
 Changes since 1.5-rc8.
 
 For the host application
-- vcard: `set_visibility` calls `-onerror` when one of the nodes could not be changed, and names it; it answered success. `visibility` goes on saying the level that is so (#193)
+- vcard: `set_visibility` calls `-onerror` when one of the nodes could not be changed, and names it; it answered success. `visibility` goes on saying the wider of the two levels until all of it is changed (#193)
 - matrix: the handbook says what the answer of `set_encrypted` means: the switch has begun. It is done when `<State>` has `encrypted` 1 (#195)
 
 Fixes

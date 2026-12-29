@@ -14931,7 +14931,7 @@
             "level": {"type": "string", "required": true, "doc": "contacts, basic or public."}
           },
           "reply": "string",
-          "notes": "\"\" once every node and the vCard took it, and only then does `visibility` answer the new level. An error where one was refused or did not answer: what came before it may be changed already, so ask again. A server with no PEP keeps only the choice and the vcard-temp (where contacts fails as `set` does). Before a level is chosen, avatar and nick publishes carry no access model (the server's default, presence on Prosody and ejabberd)."
+          "notes": "\"\" once every node and the vCard took it, and only then does `visibility` answer a narrower level; a wider one it answers from the start, since a change broken off may have opened some of it. An error where one was refused or did not answer: what came before it may be changed already, so ask again. A server with no PEP keeps only the choice and the vcard-temp (where contacts fails as `set` does). Before a level is chosen, avatar and nick publishes carry no access model (the server's default, presence on Prosody and ejabberd)."
         },
         "visibility": {
           "kind": "request",

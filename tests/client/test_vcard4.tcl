@@ -763,6 +763,21 @@ test vcard4-visibility-of-a-node-that-stays-open-fails {a node whose configurati
         list $after $::vis_got [c vcard visibility]
     } -result {{1 public 1} {1 ok} contacts}
 
+test vcard4-visibility-broken-off-says-the-wider-level {from contacts to basic, the first node open and the next one refused: visibility says basic, for the picture may be open to everyone; asked back to contacts and taken, contacts} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} [::tacky::vcardmap::apply4 "" {fn Ana}]
+        set ::vis_got {}
+        c vcard set_visibility -level basic -command {apply {{r} { lappend ::vis_got ok }}} \
+            -onerror {apply {{m} { lappend ::vis_got failed }}}
+        v4_error [lindex [c.conn get_written] end] internal-server-error
+        lappend ::vis_got [c vcard visibility]
+        c.conn clear
+        c vcard set_visibility -level contacts
+        vis_settle {}
+        lappend ::vis_got [c vcard visibility]
+    } -result {failed basic contacts}
+
 test vcard4-visibility-refuses-a-bad-level {a level other than contacts, basic or public is refused before anything is sent} \
     {*}$v4_common \
     -body {

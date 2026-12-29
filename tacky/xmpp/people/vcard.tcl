@@ -1773,6 +1773,10 @@ tacky::type tacky_vcard {
         set onerror [tacky_onerror $client vcard set_visibility $command \
             [dict getdef $args -onerror ""]]
         set AskedLevel $level
+        # A wider level is kept before the first node opens: broken off
+        # half way, `visibility` must not say less than what is open.
+        set wide {contacts basic public}
+        if {[lsearch $wide $level] > [lsearch $wide [$self visibility]]} { $self StoreLevel $level }
         set onerror [mymethod VisibilityRefused $level $onerror]
         set nodes [expr {[$client pubsub pep] eq "unsupported" ? {} : $PICTURE_NODES}]
         $self VisibilityNodes $nodes [expr {$level eq "contacts" ? "presence" : "open"}] \
@@ -1784,13 +1788,17 @@ tacky::type tacky_vcard {
         if {$onerror ne ""} { {*}$onerror {*}$args }
     }
 
-    # The level, kept once the server has taken all of it: `visibility` goes
-    # by what is so, not by what was asked for.
+    # The level, kept once the server has taken all of it (a wider one from
+    # the start): `visibility` never says less than what is open.
     method KeepLevel {level command args} {
         if {$AskedLevel eq $level} { set AskedLevel "" }
+        $self StoreLevel $level
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    method StoreLevel {level} {
         [$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] vcard visibility $level]]
-        if {$command ne ""} { {*}$command "" }
     }
 
     # Each node that is there reconfigured in turn; one not there is
