@@ -15198,6 +15198,35 @@ test message-catchup-gap-refused-after-a-walk-is-walked-at-the-next-connect {the
             $walk [lindex [msg_next_walk_after] 1]
     } -result {p1 1 0 p1}
 
+# The first walk ends at its cap on a page of bob's line and, a second later,
+# alice's; the next stream's page holds both again.
+test message-first-walk-cut-keeps-the-hole-of-a-chat-newer-than-the-floor {the first walk stops short on a page whose oldest line is another chat's; the page of the next connect, which holds that line too, leaves both chats their hole: what lies under the page is still unread} \
+    {*}$msg_common -body {
+        set saved $::tacky_message::MaxCatchupPages
+        set ::tacky_message::MaxCatchupPages 1
+        try {
+            lassign [lmap ago {62 61 60} {
+                clock format [expr {[clock seconds] - $ago}] -gmt 1 -format %Y-%m-%dT%H:%M:%SZ
+            }] first second third
+            set page [list \
+                [mam_result id b1 from bob@example.com/x type chat body b1 stamp $first] \
+                [mam_result id a1 from alice@example.com/x type chat body a1 stamp $second] \
+                [mam_result id b2 from bob@example.com/x type chat body b2 stamp $third]]
+            msg_ready
+            msg_mam_finish [msg_last_mam_iq] $page false
+            update
+            set ms [list $::_client message messagestore]
+            set out [lmap jid {alice@example.com bob@example.com} { {*}$ms unreadMore $jid }]
+            $::_client conn fire_interrupted "connection reset"
+            msg_ready
+            msg_mam_finish [msg_last_mam_iq] $page true
+            update
+            lappend out {*}[lmap jid {alice@example.com bob@example.com} { {*}$ms unreadMore $jid }]
+        } finally {
+            set ::tacky_message::MaxCatchupPages $saved
+        }
+    } -result {1 1 1 1}
+
 # An archive of whole seconds: m1, m2, m3 of alice in one second. The server
 # hands m1 over from its offline store, the first walk ends at a page that
 # holds m3 and one of five seconds later, m4. The queries after that are

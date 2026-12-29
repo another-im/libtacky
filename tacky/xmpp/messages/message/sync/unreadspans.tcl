@@ -27,8 +27,9 @@ if 0 {
 
     The face:
       mark CHAT older|newer TS ?ID?   unread on that side of the row at TS
-      floors MINS FIRSTS     the same below the oldest row of each chat of a
-                             run that stopped short
+      floors MINS FIRSTS ?FLOOR?   the same below the oldest row of each chat
+                             of a run that stopped short, or where the run
+                             itself stopped, FLOOR
       keepPeek HOLES         the peek's holes in their places again
       add CHAT older|newer ID TS      a seam
       soon CHAT              that chat's seams are read once the event loop
@@ -109,8 +110,15 @@ tacky::type tacky_message_unreadspans {
     # that row's stamp (an archive of whole seconds, a copy of the offline
     # store in the same second), the row went elsewhere and a hole by the
     # stamp would lie on the wrong side of the other one: a seam then.
-    method floors {mins {firsts {}}} {
+    # $floor: the oldest stamp of the whole run, where it spans several chats.
+    # Down to there a chat is read, so its hole goes under that and not under
+    # its own oldest row: a later page that holds the row and reaches a little
+    # lower would take a hole between the two, and prove nothing of what lies
+    # under the floor.
+    method floors {mins {firsts {}} {floor ""}} {
         dict for {jid minTs} $mins {
+            if {$floor ne "" && $floor < $minTs && ![$store citizenBetween $jid $floor $minTs]
+                    && [$store hole add $jid older $floor]} continue
             set sid [dict getdef $firsts $jid ""]
             if {$sid ne "" && [$store stampTaken $jid $minTs $sid]} {
                 $self add $jid older $sid $minTs

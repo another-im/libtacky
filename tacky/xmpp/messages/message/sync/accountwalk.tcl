@@ -1578,7 +1578,7 @@ tacky::type tacky_message_accountwalk {
                     $self PlaceReconnectHoles [dict keys $peekHoles] $top $peekFloor
                 }
             } else {
-                $unreadspans floors [dict get $acc mins] [dict getdef $acc firsts {}]
+                $unreadspans floors [dict get $acc mins] [dict getdef $acc firsts {}] [dict get $acc floor]
                 $self BracketBelowFloor [dict get $acc mins] [dict get $acc floor]
             }
         } elseif {$forward} {
