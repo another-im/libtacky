@@ -62,9 +62,13 @@ namespace eval ::test::otr_int {
             [list message <CatchupDone> -acc $ROMEO -jid ""] \
             [list message <CatchupDone> -acc $JULIET -jid ""]]
         # Contacts by history: one ordinary message each way, so neither is a
-        # stranger to the other's secret chat rule.
+        # stranger to the other's secret chat rule. OMEMO off on both sides
+        # before the first: where an earlier suite has made them contacts, a
+        # receipt still owed under OMEMO would leave sealed during the case.
         foreach {from to} [list $JULIET $ROMEO $ROMEO $JULIET] {
             [tacky client $from] omemo set_enabled -jid $to -value 0
+        }
+        foreach {from to} [list $JULIET $ROMEO $ROMEO $JULIET] {
             await message <New> [list -acc $to -jid $from] {
                 tacky message send -acc $from -chat $to -body "hello, $to"
             }
