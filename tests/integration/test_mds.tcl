@@ -638,6 +638,38 @@ namespace eval ::test::mds_int {
             lmap {chat ts} $want { expr {[ownRead $B $chat] == $ts ? [$B message messagestore unreadCount $chat] : "unread"} }
         } -result {0 0 0}
 
+    # While B stays inactive: a room read sends B nothing but the event the
+    # server holds back (ejabberd, Openfire), so A pings B for it (mds.tcl
+    # ReleaseHeld). Nothing else is said to B meanwhile.
+    test mds-int-inactive-b-is-told-a-room-read-at-once \
+        {B inactive while A reads a room, three times: B's read point moves while it is inactive still} \
+        {*}$common -constraints withServer -body {
+            variable ROOM
+            variable B
+            ::test::mds_int::joinRoom
+            set out {}
+            foreach n {1 2 3} {
+                set body "h$n [clock milliseconds]"
+                say $ROOM $body
+                # what the message itself lets out is over
+                settle 1000
+                $B set_active 0
+                settle 1000
+                set ts [dict get [row $B $ROOM?join $body] timestamp]
+                readOnA $ROOM?join $body
+                set began [clock milliseconds]
+                if {[catch {waitUntil {[ownRead $B $ROOM?join] == $ts} 5000}]} {
+                    lappend out held
+                } else {
+                    lappend out told
+                    puts "read point at an inactive B after [expr {[clock milliseconds] - $began}] ms"
+                }
+                $B set_active 1
+                settle 500
+            }
+            set out
+        } -result {told told told}
+
     # == A room's private chat ==============================================
     #
     # As Gajim and Dino publish it (Conversations never does): the item the

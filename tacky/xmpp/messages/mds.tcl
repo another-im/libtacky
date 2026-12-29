@@ -23,7 +23,8 @@ if 0 {
       page brought (noteOwn, seed);
     - publishes this device's read point when the user reads a chat
       (publishAt, from the message module's mark_displayed and
-      mark_own_read), never twice for one stanza-id, never backwards;
+      mark_own_read), never twice for one stanza-id, never backwards, and
+      then has the server let it out to our inactive devices (ReleaseHeld);
     - tells notify whether this stream's fetch is still out (pending:
       catch-up alerts wait for it) and the call tier what it knows of the
       node (known).
@@ -142,8 +143,19 @@ tacky::type tacky_mds {
         set Missed [tacky::kept::rows $client mds_missed]
     }
 
+    # The timer of the ping after a publish (ReleaseHeld).
+    variable HeldTimer ""
+    typevariable HELD_WAIT_MS 250
+    # resource -> {when again}: our devices whose ping is not answered yet,
+    # since when, and 1 once something was published after it. One that says
+    # nothing for so long is pinged again.
+    variable Pinged {}
+    typevariable PING_AGAIN_MS 600000
+
     destructor {
-        if {$FetchTimer ne ""} { catch {tacky::clock after cancel $FetchTimer} }
+        foreach t [list $FetchTimer $HeldTimer] {
+            if {$t ne ""} { catch {tacky::clock after cancel $t} }
+        }
     }
 
     # --- reading the node ------------------------------------------------
@@ -154,6 +166,7 @@ tacky::type tacky_mds {
     method ready {} {
         set Down 0
         set Published {}
+        set Pinged {}
         set Seen {}
         set Known 0
         set Answered 0
@@ -740,11 +753,73 @@ tacky::type tacky_mds {
 
     # A refusal forgets the item, so the next read publishes it again.
     method OnPublished {chatJid serverId stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} return
+        if {[xsearch $stanza -get @type] ne "error"} {
+            if {$HeldTimer eq ""} {
+                set HeldTimer [tacky::clock after $HELD_WAIT_MS [mymethod ReleaseHeld]]
+            }
+            return
+        }
         if {[dict exists $Published $chatJid]
                 && [dict get $Published $chatJid] eq $serverId} {
             dict unset Published $chatJid
         }
         jlog inform "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
+    }
+    # A device of ours that is inactive (XEP-0352) is not told what we just
+    # published until something else reaches it: ejabberd (queue_pep) and
+    # Openfire hold a PEP event back, and a room read sends nothing else. The
+    # phone in the pocket went on counting, and showing, what was read on the
+    # desktop. What no server holds is an iq, and what is held of ours goes
+    # out before it: so our other devices online are pinged (XEP-0199), a
+    # moment after the server took the item, once for all of that moment.
+    # Openfire delays every message without a body too, so none of those
+    # would do.
+    #
+    # Only this library's clients, told by their caps: to another's device
+    # that sleeps, a plain mod_push makes a push of any stanza, and what its
+    # app shows for one is not known. And one ping a device at a time: a
+    # sleeping one's wait in its session's queue.
+    #
+    # ejabberd keeps one event a node: of two chats read before the ping,
+    # an inactive device is told the later, and reads the node when it
+    # becomes active (refetch).
+    method ReleaseHeld {} {
+        set HeldTimer ""
+        if {$Down && ![$self StreamUp]} return
+        set mine [jid resource [$client cget -jid]]
+        if {[catch {$client presence resources -jid [jid bare [$client cget -jid]]} online]} return
+        set now [tacky::clock milliseconds]
+        dict for {res entry} $online {
+            if {$res eq "" || $res eq $mine || ![OurKind $entry]} continue
+            if {[dict exists $Pinged $res]
+                    && $now - [lindex [dict get $Pinged $res] 0] < $PING_AGAIN_MS} {
+                dict set Pinged $res [list [lindex [dict get $Pinged $res] 0] 1]
+                continue
+            }
+            $self Ping $res
+        }
+    }
+
+    method Ping {res} {
+        set at [tacky::clock milliseconds]
+        dict set Pinged $res [list $at 0]
+        $client iq request -type get -to [jid bare [$client cget -jid]]/$res -timeout 0 \
+            -payload [j ping -ns urn:xmpp:ping] -command [mymethod OnPong $res $at]
+    }
+
+    # Answered, or refused, as by the server for a device that left.
+    method OnPong {res at stanza} {
+        lassign [dict getdef $Pinged $res {0 0}] since again
+        if {$since != $at} return
+        dict unset Pinged $res
+        if {$again && [xsearch $stanza -get @type] eq "result" && $HeldTimer eq ""} {
+            set HeldTimer [tacky::clock after $HELD_WAIT_MS [mymethod ReleaseHeld]]
+        }
+    }
+
+    # Whether a resource's caps name anything of this library's own.
+    proc OurKind {entry} {
+        set features [dict getdef [dict getdef $entry client {}] features {}]
+        expr {[lsearch -glob $features https://ns.another.im/*] >= 0}
     }
 }

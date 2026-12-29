@@ -9,6 +9,7 @@ For the host application
 - matrix: the handbook says what the answer of `set_encrypted` means: the switch has begun. It is done when `<State>` has `encrypted` 1 (#195)
 
 Fixes
+- message: what was read on one device is told at once to our others that are inactive (XEP-0352). Plain ejabberd and Openfire held it back until the app was opened there, so the phone in the pocket kept its count and its notice. The reading device pings them (XEP-0199), only those that run this library
 - mam: on ejabberd two messages of one microsecond have one archive id. When a page ended between them, the second was never fetched (#190)
 - webrtc: a call joined with the microphone off let its first few milliseconds out (#191)
 - muxvoice: a guest without OMEMO who joined a member who was alone in the voice channel was never let in (#192)

@@ -11378,6 +11378,67 @@ proc mds_publishes {} {
     return $pubs
 }
 
+# The XEP-0199 pings written since the last clear: whom they go to.
+proc mds_pings {} {
+    set out {}
+    foreach s [$::_client conn get_written] {
+        if {[llength [xsearch $s ping -ns urn:xmpp:ping]]} { lappend out [xsearch $s -get @to] }
+    }
+    lsort $out
+}
+
+proc mds_answer {p type} {
+    $::_client conn feed [j iq -type $type -from $::acc -id [xsearch $p -get @id] {
+        if {$type eq "error"} { j error -type cancel { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+    }]
+}
+
+test message-mds-a-published-read-pings-our-other-devices {ejabberd and Openfire hold the event of a read point back from an inactive device, and let it out before an iq: once the server took what we read, each other device of ours online is pinged, once for two chats read in one moment, not this one and not another client's; one that has not answered gets no second ping until it does, then one for all read meanwhile; after a refusal, or with no other device online, nobody is} \
+    {*}$msg_common \
+    -body {
+        set old $::tacky_mds::HELD_WAIT_MS
+        set ::tacky_mds::HELD_WAIT_MS 20
+        $::_client conn configure -bound-jid $acc/res
+        $::_client configure -jid $acc/res
+        tacky_own_pep_known $::_client
+        msg_store [lmap n {1 2 3 4} {
+            msg_msg timestamp ${n}100000 origin_id oid$n server_id sid$n
+        }]
+        msg_store [list [msg_msg chat_jid bob@example.com from_jid bob@example.com timestamp 5100000 origin_id bid1 server_id bsid1]]
+        set read {{chat ts type} {
+            $::_client conn clear
+            tacky message mark_displayed -acc $::acc -chat $chat -id [row_id $::acc $chat $ts]
+            foreach p [mds_publishes] { mds_answer $p $type }
+        }}
+        set wait {{} { after 60 {set ::mds_waited 1}; vwait ::mds_waited; mds_pings }}
+        apply $read alice@example.com 1100000 result
+        set alone [apply $wait]
+        # The devices online and what their caps say, as presence answers it.
+        oo::objdefine $::_client.presence method resources {args} {
+            set ours {features {urn:xmpp:mds:displayed:0+notify https://ns.another.im/verify/0}}
+            dict create res [dict create client $ours] phone [dict create client $ours] \
+                web [dict create client $ours] new {client {}} \
+                conv {client {features urn:xmpp:mds:displayed:0+notify}}
+        }
+        apply $read alice@example.com 2100000 error
+        set refused [apply $wait]
+        apply $read alice@example.com 3100000 result
+        set early [mds_pings]
+        tacky message mark_displayed -acc $acc -chat bob@example.com -id [row_id $acc bob@example.com 5100000]
+        mds_answer [lindex [mds_publishes] end] result
+        set both [apply $wait]
+        foreach s [$::_client conn get_written] {
+            if {[xsearch $s -get @to] eq "$acc/phone"} { set ping $s }
+        }
+        apply $read alice@example.com 4100000 result
+        set asleep [apply $wait]
+        $::_client conn clear
+        $::_client conn feed [j iq -type result -from $acc/phone -id [xsearch $ping -get @id]]
+        set awake [apply $wait]
+        set ::tacky_mds::HELD_WAIT_MS $old
+        list $alone $refused $early $both $asleep $awake
+    } -result {{} {} {} {user@test.example.com/phone user@test.example.com/web} {} user@test.example.com/phone}
+
 # Quiet while syncing: nothing an archived row would make this client say
 # goes out before the sync settles. What the host does is the user's and
 # goes at once, its reads included.
