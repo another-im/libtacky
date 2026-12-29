@@ -2922,6 +2922,45 @@ static void t_muted_join(void)
     B.callee_muted = 0;
 }
 
+/* A caller with no microphone offers a line it only listens on: the one who
+ * answers is told of the track as ever, opens the audio on it, and is heard. */
+static int peer_sent_audio(int from)
+{
+    (void)from;
+    return atomic_load(&g_xb.frames[TACKY_MEDIA_FRAME_SEND][TACKY_MEDIA_AUDIO]) >= g_xf_want;
+}
+static void t_listener(void)
+{
+    int from = g_nrec;
+    g_pc = "listener";
+    toy_init(&g_xa);
+    toy_init(&g_xb);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    B.xf = toy_transform;
+    B.xf_ctx = &g_xb;
+    A.route = B.route = 1;
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "listener", &c, &a), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_RECVONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    rec *offer = find(&A, "listener", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from);
+    CHECK(offer && sdp_count(offer->text, "a=recvonly") == 1);
+    EQ(count(&B, "listener", TACKY_MEDIA_EV_TRACK, from), 1);
+    g_xf_want = 25;
+    CHECK(pump(10.0, peer_sent_audio, from));
+    int heard = atomic_load(&g_xb.loud);
+    printf("  listener: the longest Opus frame sent to it: %d bytes\n", heard);
+    if (getenv("TACKY_MEDIA_WEBRTC_TONE_AUDIO")) CHECK(heard > 60);
+    close_both("listener");
+    EQ(fatal_errors("listener", from), 0);
+    A.route = B.route = 0;
+    B.xf = NULL;
+}
+
 /* audio_resume: the device module's side that stops by itself (Windows
  * after a resume: the render thread ended, Playing() still true) comes back
  * by itself (src/audio_watch.cc), quietly when a first restart heals it,
@@ -3505,6 +3544,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "pulse", t_pulse }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
     { "camera_hold", t_camera_hold }, { "screen_camera_gone", t_screen_camera_gone }, { "screen_track", t_screen_track }, { "two_shares", t_two_shares },
     { "muted", t_muted }, { "muted_join", t_muted_join },
+    { "listener", t_listener },
     { "audio_resume", t_audio_resume },
 #endif
     { "exit", t_exit }, { "flood", t_flood },

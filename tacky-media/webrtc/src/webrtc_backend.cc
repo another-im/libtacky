@@ -494,18 +494,25 @@ void Peer::OnIceCandidate(const IceCandidate* c) {
     Emit(tag_, std::move(it));
 }
 
+namespace {
+void EmitTrack(uint64_t tag, const RtpTransceiverInterface& transceiver,
+               const MediaStreamTrackInterface& track) {
+    auto it = NewItem(TACKY_MEDIA_EV_TRACK);
+    it->ev.u.track.track = it->Keep(track.id());
+    it->ev.u.track.kind = track.kind() == MediaStreamTrackInterface::kVideoKind
+                              ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
+    it->ev.u.track.mid = it->Keep(transceiver.mid().value_or(""));
+    Emit(tag, std::move(it));
+}
+}  // namespace
+
 // Peer tracks are named by libwebrtc's track id.
 void Peer::OnTrack(scoped_refptr<RtpTransceiverInterface> transceiver) {
     auto receiver = transceiver->receiver();
     if (receiver == nullptr || receiver->track() == nullptr) return;
     auto track = receiver->track();
     AddRemoteTrack(track);
-    auto it = NewItem(TACKY_MEDIA_EV_TRACK);
-    it->ev.u.track.track = it->Keep(track->id());
-    it->ev.u.track.kind = track->kind() == MediaStreamTrackInterface::kVideoKind
-                              ? TACKY_MEDIA_VIDEO : TACKY_MEDIA_AUDIO;
-    it->ev.u.track.mid = it->Keep(transceiver->mid().value_or(""));
-    Emit(tag_, std::move(it));
+    EmitTrack(tag_, *transceiver, *track);
 }
 
 namespace {
@@ -843,6 +850,15 @@ bool PeerTakes(Peer* peer, const std::string& mid) {
            line->direction() == RtpTransceiverDirection::kRecvOnly;
 }
 
+bool PeerSends(Peer* peer, const std::string& mid) {
+    const SessionDescriptionInterface* remote = peer->pc()->remote_description();
+    if (remote == nullptr || remote->description() == nullptr) return true;
+    const MediaContentDescription* line = remote->description()->GetContentDescriptionByName(mid);
+    if (line == nullptr) return true;
+    return line->direction() == RtpTransceiverDirection::kSendRecv ||
+           line->direction() == RtpTransceiverDirection::kSendOnly;
+}
+
 // Transceivers from a peer's offer only receive, and a callee adds no tracks.
 // Send on each line the peer takes media on, as libdatachannel does, keyed
 // by the peer's track id that the track event carries and attach is called
@@ -867,6 +883,11 @@ void SendOnOfferedLines(Peer* peer, bool no_video) {
             if (!ok) err = "video track could not be created";
         } else if (remote->kind() == MediaStreamTrackInterface::kAudioKind) {
             ok = AudioAddTrack(peer, remote->id(), transceiver, &err);
+            // A line the peer only listens on (it has no microphone) brings
+            // no OnTrack, and the host opens the call's audio on that.
+            if (ok && !PeerSends(peer, transceiver->mid().value_or(""))) {
+                EmitTrack(peer->tag(), *transceiver, *remote);
+            }
         } else {
             continue;
         }
