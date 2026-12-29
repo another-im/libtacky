@@ -295,6 +295,7 @@ static char **arguments(void) {
 
 int main(void) {
     char **args = arguments();
+    HANDLE nul;
     int status;
     tacky *t;
 
@@ -309,6 +310,16 @@ int main(void) {
         fprintf(stderr, "tackyd-json: stdout is not open: there is nowhere to answer\n");
         return 1;
     }
+    /* The two are this file's alone. Windows holds any call on a pipe
+     * (GetFileType too) until the ReadFile that waits on it returns, and
+     * the backend looks at its standard handles as it starts (Tcl's
+     * channels, a media DLL's C runtime): it would wait for the parent's
+     * next request, and the parent for its first answer. */
+    nul = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+        OPEN_EXISTING, 0, NULL);
+    if (nul == INVALID_HANDLE_VALUE) nul = NULL;
+    SetStdHandle(STD_INPUT_HANDLE, nul);
+    SetStdHandle(STD_OUTPUT_HANDLE, nul);
     InitializeCriticalSection(&send_lock);
     stop_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     ended_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
