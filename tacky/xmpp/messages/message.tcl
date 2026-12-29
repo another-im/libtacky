@@ -869,6 +869,7 @@ tacky::type tacky_message {
         # Back from inactive (XEP-0352): the events held meanwhile were
         # thinned by the server (mds refetch).
         $client bus subscribe $self <Active> [list $mds refetch]
+        $client bus subscribe $self disco:<Pinged> [list $mds pinged]
         # What this module reads and writes, so a peer's client knows to
         # send it (XEP-0030 disco, the caps hash): corrections (XEP-0308),
         # retractions (XEP-0424), fallback spans (XEP-0428), styling

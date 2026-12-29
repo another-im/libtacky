@@ -11794,6 +11794,32 @@ proc msg_mds_fetches {} {
     return $out
 }
 
+test message-mds-a-ping-of-ours-has-an-inactive-device-read-the-node {pinged by another device of the account while inactive, this one reads the read points' node, once for pings that come close together and once more after the last; not while active, nor for a ping from the server, a contact or itself} \
+    {*}$msg_emit_common \
+    -body {
+        set old $::tacky_mds::REREAD_MS
+        set ::tacky_mds::REREAD_MS 100
+        $::_client conn configure -bound-jid $acc/res
+        $::_client configure -jid $acc/res
+        $::_client conn fire_ready 0
+        $::_client conn feed [j iq -type result -id [xsearch [lindex [msg_mds_fetches] 0] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        set pings {{ms args} {
+            $::_client conn clear
+            foreach from $args { $::_client conn feed [j iq -type get -from $from -id p[incr ::mds_pn] { j ping -ns urn:xmpp:ping }] }
+            after $ms {set ::mds_waited 1}; vwait ::mds_waited
+            llength [msg_mds_fetches]
+        }}
+        set out [apply $pings 30 $acc/desk]
+        $::_client set_active 0
+        lappend out [apply $pings 30 test.example.com $acc alice@example.com/x $acc/res] \
+            [apply $pings 30 $acc/desk] [apply $pings 30 $acc/desk $acc/desk] [apply $pings 120]
+        set ::tacky_mds::REREAD_MS $old
+        unset -nocomplain ::mds_pn
+        set out
+    } -result {0 0 1 0 1}
+
 # ejabberd's mod_client_state keeps one PEP event per sender and node while
 # a session is inactive, so the items our other devices published for
 # several chats meanwhile reach us as the last one alone (2026-12-12).

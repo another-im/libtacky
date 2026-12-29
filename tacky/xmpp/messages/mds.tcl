@@ -158,9 +158,13 @@ tacky::type tacky_mds {
     variable NoId {}
     variable MarkedAt {}
     typevariable MARKED_MS 2000
+    # The read of the node a ping of our other device asks for (pinged).
+    variable RereadTimer ""
+    variable RereadAt 0
+    typevariable REREAD_MS 3000
 
     destructor {
-        foreach t [list $FetchTimer $HeldTimer] {
+        foreach t [list $FetchTimer $HeldTimer $RereadTimer] {
             if {$t ne ""} { catch {tacky::clock after cancel $t} }
         }
     }
@@ -299,6 +303,27 @@ tacky::type tacky_mds {
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node $NODE
             }] -command [mymethod OnRefetched]
+    }
+
+    # Another device of ours pings this one, inactive: it read something, and
+    # of several chats read at once the server may have kept the last alone.
+    # At most one read of the node in REREAD_MS, the last one after the
+    # last ping.
+    method pinged {args} {
+        set from [dict getdef $args -from ""]
+        if {[$client active] || $RereadTimer ne ""} return
+        if {[catch {expr {[jid norm [jid bare $from]] eq [jid norm [jid bare [$client cget -jid]]]
+                && [jid resource $from] ni [list "" [jid resource [$client cget -jid]]]}} ours] || !$ours} return
+        set wait [expr {$RereadAt + $REREAD_MS - [tacky::clock milliseconds]}]
+        set RereadTimer [tacky::clock after [expr {min(max($wait, 0), $REREAD_MS)}] [mymethod Reread]]
+    }
+
+    method Reread {} {
+        set RereadTimer ""
+        # Active meanwhile: read then (refetch).
+        if {[$client active]} return
+        set RereadAt [tacky::clock milliseconds]
+        $self refetch
     }
 
     method OnRefetched {stanza} {
@@ -818,8 +843,7 @@ tacky::type tacky_mds {
     # sleeping one's wait in its session's queue.
     #
     # ejabberd keeps one event a node: of two chats read before the ping,
-    # an inactive device is told the later, and reads the node when it
-    # becomes active (refetch).
+    # an inactive device is told the later, so it reads the node (pinged).
     method ReleaseHeld {} {
         set HeldTimer ""
         if {$Down && ![$self StreamUp]} return

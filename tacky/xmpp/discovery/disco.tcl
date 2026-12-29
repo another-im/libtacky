@@ -956,9 +956,12 @@ tacky::type tacky_disco {
 
     # XEP-0199: a ping is answered with an empty result, from anyone (a
     # server checking the link, a room checking we are still in it, a
-    # contact); it carries nothing to trust or keep.
+    # contact); it carries nothing to trust or keep. One of our own devices'
+    # says there is news of it that the server may have held back
+    # (messages/mds.tcl).
     method OnPing {stanza} {
         $client iq respond -for $stanza -payload ""
+        $client bus publish disco:<Pinged> -from [xsearch $stanza -get @from]
     }
 
     # XEP-0092: the name and the version, and the OS only when one was

@@ -708,6 +708,45 @@ namespace eval ::test::mds_int {
             set out
         } -result {told told}
 
+    # ejabberd keeps the last event of the node alone, so B, pinged, reads it.
+    test mds-int-inactive-b-is-told-chats-read-together \
+        {B inactive while A reads two rooms and a 1:1 in one go, twice: nothing is left unread on B while it is inactive still} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable B
+            server_befriend $ROMEO $JULIET
+            set two two[string map {@ -mds@} $ROOM]
+            joinRoom
+            joinRoom $two
+            set out {}
+            foreach n {1 2} {
+                set body "t$n [clock milliseconds]"
+                set chats [list $ROOM?join $two?join $JULIET]
+                foreach to [list $ROOM $two $ROMEO] {
+                    if {$to eq $ROMEO} { [tacky client $JULIET] message send -chat $to -body $body } else { say $to $body }
+                }
+                foreach c $chats {
+                    waitUntil {[row [tacky client $ROMEO] $c $body] ne "" && [row $B $c $body] ne ""}
+                }
+                settle 1000
+                $B set_active 0
+                settle 1000
+                foreach c $chats { readOnA $c $body }
+                set began [clock milliseconds]
+                if {[catch {waitUntil {[tcl::mathop::+ {*}[lmap c $chats { $B message messagestore unreadCount $c }]] == 0} 8000}]} {
+                    lappend out [lmap c $chats { $B message messagestore unreadCount $c }]
+                } else {
+                    lappend out told
+                    puts "three chats at an inactive B after [expr {[clock milliseconds] - $began}] ms"
+                }
+                $B set_active 1
+                settle 500
+            }
+            set out
+        } -result {told told}
+
     # The same for a 1:1 read, whose marker's carbon is all B hears of it
     # where the server gives a 1:1 message no stanza-id (Openfire). A marker
     # goes only to a party that sees our presence: the two are contacts.
