@@ -66,10 +66,10 @@ tells in plain words what we do outside the standards.
 
 | status | meaning | specifications |
 |---|---|---:|
-| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 172 |
+| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 163 |
 | 🟡 WIP | partly implemented or partly tested | 16 |
 | 🔴 TODO | not implemented, at most reserved in the API | 0 |
-| 🟢 DONE | checked by hand; set by a maintainer | 21 |
+| 🟢 DONE | checked by hand; set by a maintainer | 30 |
 | ⛔ NOT SUPPORTED | deliberately not implemented | 2 |
 
 ## How it fits together
@@ -138,7 +138,7 @@ with it on all four servers and none failed.
 component: code, tests, coverage. [docs/rigs.md](docs/rigs.md) has the suites
 run and skipped on each server.
 
-Of the specifications, 21 are marked DONE: a maintainer has checked them by
+Of the specifications, 30 are marked DONE: a maintainer has checked them by
 hand. The others are tested by the suites above alone.
 
 <!-- stats:overview -->
