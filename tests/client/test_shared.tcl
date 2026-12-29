@@ -162,6 +162,24 @@ test shared-moving-audience-retracts-old {a key published to another audience is
             [dict get [$::_client shared get -jid $acc -key profile-style] audience]
     } -result {{} b presence}
 
+test shared-moving-audience-retracts-old-when-the-event-comes-first {the server's event for the item at its new audience comes before the publish is answered: the old item is retracted all the same} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared publish -key cover -value a -audience open
+        shared_settle
+        $::_client conn clear
+        $::_client shared publish -key cover -value b -audience presence
+        foreach st [$::_client conn get_written] {
+            set item [lindex [xsearch $st pubsub publish item] 0]
+            if {$item ne ""} break
+        }
+        shared_event $acc $BASE/presence [list cover [lindex [dict get $item children] 0]]
+        set early [dict get [$::_client shared get -jid $acc -key cover] audience]
+        shared_settle
+        list $early [::drafts_srv item $acc $BASE/open cover] \
+            [xsearch [::drafts_srv item $acc $BASE/presence cover] value -get body]
+    } -result {presence {} b}
+
 test shared-retract {retract takes our item away and tells it} \
     {*}$shared_env -body {
         shared_up

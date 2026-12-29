@@ -909,6 +909,8 @@ tacky::type tacky_shared {
         }
         set ts [tacky::clock microseconds]
         set item [dict create value $value type $type ts $ts audience $aud blobs $blobs]
+        set cur [$self Item [$self Own] $key]
+        set was [dict getdef $cur audience ""]
         set xml [j item -id $key {
             j shared -ns $BASE -ts $ts -type $type {
                 j value -body $value
@@ -918,7 +920,7 @@ tacky::type tacky_shared {
             }
         }]
         $self Probe $aud [Node $aud] [mymethod PublishProbed [Node $aud] $xml [Fields $aud] \
-            [mymethod OnPublished $key $item $command $onerror]]
+            [mymethod OnPublished $key $item $was $command $onerror]]
         return
     }
 
@@ -926,7 +928,10 @@ tacky::type tacky_shared {
         dict getdef [$self Meta types] $h application/octet-stream
     }
 
-    method OnPublished {key item command onerror made stanza} {
+    # WAS: the audience the key had when this publish went out. The server's
+    # event for the new item may come before its answer, and the item held
+    # then names the new audience already.
+    method OnPublished {key item was command onerror made stanza} {
         set own [$self Own]
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
@@ -949,8 +954,10 @@ tacky::type tacky_shared {
         set cur [$self Item $own $key]
         $self PutItem $own $key $item
         $self Tell $own $key $item
-        if {$cur ne "" && [dict get $cur audience] ne $aud} {
-            $client pubsub retract -node [Node [dict get $cur audience]] -id $key \
+        if {$cur ne ""} { lappend was [dict get $cur audience] }
+        foreach old [lsort -unique $was] {
+            if {$old eq $aud} continue
+            $client pubsub retract -node [Node $old] -id $key \
                 -command [list apply {{r} {}}] -onerror [mymethod OnStaleFailed $key]
         }
         $self Sweep
