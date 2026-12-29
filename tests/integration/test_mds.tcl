@@ -670,6 +670,76 @@ namespace eval ::test::mds_int {
             set out
         } -result {told told told}
 
+    # The same for a chat marked unread, an entry of the sync store.
+    test mds-int-inactive-b-is-told-a-mark-at-once \
+        {B inactive while A marks a chat unread, then takes the mark away: B has each while it is inactive still} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable B
+            set a [tacky client $ROMEO]
+            foreach {c other} [list $a $B $B $a] {
+                set dev [$other omemo device_id]
+                waitUntil {[lsearch -exact [lmap r [$c omemo trust_list -jid $ROMEO] {dict get $r device}] $dev] >= 0}
+                $c omemo SetTrust -jid $ROMEO -device $dev -state trusted
+            }
+            set body "m [clock milliseconds]"
+            [tacky client $JULIET] message send -chat $ROMEO -body $body
+            waitUntil {[row $a $JULIET $body] ne "" && [row $B $JULIET $body] ne ""}
+            readOnA $JULIET $body
+            set marks {{c} { expr {[llength [[$c sync tier open] own_list unread/]] > 0} }}
+            set out {}
+            foreach on {1 0} {
+                waitUntil {[[$a sync tier open] quiet] && [[$B sync tier open] quiet]}
+                settle 1500
+                $B set_active 0
+                settle 1000
+                tacky chatlist mark_unread -acc $ROMEO -jid $JULIET -on $on
+                set began [clock milliseconds]
+                if {[catch {waitUntil {[apply $marks $B] == $on} 6000}]} {
+                    lappend out held
+                } else {
+                    lappend out told
+                    puts "mark $on at an inactive B after [expr {[clock milliseconds] - $began}] ms"
+                }
+                $B set_active 1
+                settle 500
+            }
+            set out
+        } -result {told told}
+
+    # The same for a 1:1 read, whose marker's carbon is all B hears of it
+    # where the server gives a 1:1 message no stanza-id (Openfire). A marker
+    # goes only to a party that sees our presence: the two are contacts.
+    test mds-int-inactive-b-is-told-a-chat-read-at-once \
+        {B inactive while A reads a 1:1, three times: nothing is left unread on B while it is inactive still} \
+        {*}$common -constraints withServer -body {
+            variable ROMEO
+            variable JULIET
+            variable B
+            server_befriend $ROMEO $JULIET
+            set out {}
+            foreach n {1 2 3} {
+                set body "c$n [clock milliseconds]"
+                [tacky client $JULIET] message send -chat $ROMEO -body $body
+                waitUntil {[row [tacky client $ROMEO] $JULIET $body] ne "" && [row $B $JULIET $body] ne ""}
+                settle 1000
+                $B set_active 0
+                settle 1000
+                readOnA $JULIET $body
+                set began [clock milliseconds]
+                if {[catch {waitUntil {[$B message messagestore unreadCount $JULIET] == 0} 5000}]} {
+                    lappend out held
+                } else {
+                    lappend out told
+                    puts "1:1 read at an inactive B after [expr {[clock milliseconds] - $began}] ms"
+                }
+                $B set_active 1
+                settle 500
+            }
+            set out
+        } -result {told told told}
+
     # == A room's private chat ==============================================
     #
     # As Gajim and Dino publish it (Conversations never does): the item the

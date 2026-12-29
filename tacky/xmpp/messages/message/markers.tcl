@@ -126,7 +126,7 @@ tacky::type tacky_message_markers {
     # ever get a sealed one.
     method SendMarker {toJid element nss refId {chatJid ""}} {
         set content [lmap ns $nss { j $element -ns $ns -id $refId }]
-        set write [list WriteMarker $toJid $element $content [new_wire_id]]
+        set write [list WriteMarker $toJid $element $content [new_wire_id] $chatJid]
         if {$chatJid eq ""} {
             $self {*}$write ""
             return
@@ -135,7 +135,7 @@ tacky::type tacky_message_markers {
     }
 
     # The marker stanza SendMarker built, sealed in $enc or, "", clear.
-    method WriteMarker {toJid element content rid enc} {
+    method WriteMarker {toJid element content rid chatJid enc} {
         $client write [j message -to $toJid -type chat -id $rid {
             if {$enc ne ""} {
                 j origin-id -ns urn:xmpp:sid:0 -id $rid
@@ -149,6 +149,7 @@ tacky::type tacky_message_markers {
                 j store -ns urn:xmpp:hints
             }
         }]
+        if {$element eq "displayed" && $chatJid ne ""} { $message mds marked $chatJid }
     }
 
     # Whether the other party of a chat can see our presence anyway, the one

@@ -11635,6 +11635,38 @@ test message-mds-not-published-without-a-stanza-id {a message the server never a
         list [msg_written_marker displayed urn:xmpp:chat-markers:0] $n
     } -result {oid2 0}
 
+test message-mds-a-marker-alone-pings-our-other-devices-too {a read with no stanza-id to publish goes to our devices as the marker's carbon alone, which Openfire holds back from an inactive one: they are pinged after the marker; with markers off nothing went out, and nobody is; so too when an older line has an id the node holds} \
+    {*}$msg_common \
+    -body {
+        set old $::tacky_mds::HELD_WAIT_MS
+        set ::tacky_mds::HELD_WAIT_MS 20
+        $::_client conn configure -bound-jid $acc/res
+        $::_client configure -jid $acc/res
+        tacky_own_pep_known $::_client
+        msg_contact alice@example.com
+        oo::objdefine $::_client.presence method resources {args} {
+            dict create phone {client {features https://ns.another.im/verify/0}}
+        }
+        msg_store [lmap n {1 2 3 4} {
+            msg_msg timestamp ${n}200000 origin_id oid$n server_id [expr {$n == 3 ? "sid3" : ""}] raw_xml [string map [list oid2 oid$n] $::msg_markable_xml]
+        }]
+        set out {}
+        foreach {n on} {1 0 2 1 3 1 4 1} {
+            tacky setting set -acc $acc -key send_chat_markers -value $on
+            $::_client conn clear
+            tacky message mark_displayed -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com ${n}200000]
+            foreach p [mds_publishes] { mds_answer $p result }
+            after 80 {set ::mds_waited 1}; vwait ::mds_waited
+            lappend out [msg_written_marker_count displayed urn:xmpp:chat-markers:0] [mds_pings]
+            foreach s [$::_client conn get_written] {
+                if {![llength [xsearch $s ping -ns urn:xmpp:ping]]} continue
+                $::_client conn feed [j iq -type result -from $acc/phone -id [xsearch $s -get @id]]
+            }
+        }
+        set ::tacky_mds::HELD_WAIT_MS $old
+        set out
+    } -result {0 {} 1 user@test.example.com/phone 1 user@test.example.com/phone 1 user@test.example.com/phone}
+
 # XEP-0490 1.1.0: outgoing messages SHOULD NOT mark the chat as displayed.
 # Read up to our own reply, the read point is the peer's message above it.
 

@@ -263,6 +263,48 @@ test chatunread-a-mark-is-an-entry {a mark is an entry unread/<chat> {"ts":N} at
             [dict get [[chatunread_T] own_get unread/alice@example.com] del]
     } -result {{2 1} {} 1 1}
 
+test chatunread-a-mark-wakes-our-inactive-devices {a mark made here, and one taken away, are followed by one ping each to our other device, once the server has them; an entry of another kind, and a mark another device made, by none} \
+    {*}$chatunread_env -body {
+        set old $::tacky_mds::HELD_WAIT_MS
+        set ::tacky_mds::HELD_WAIT_MS 20
+        chatunread_roster bob@example.com
+        chatunread_msg bob@example.com 1000000
+        set o [chatunread_other]
+        chatunread_up
+        oo::objdefine $::_client.presence method resources {args} {
+            dict create phone {client {features https://ns.another.im/verify/0}}
+        }
+        # The pings since the last look, each answered.
+        set pings {{} {
+            after 60 {set ::chatunread_waited 1}
+            vwait ::chatunread_waited
+            set n 0
+            foreach s [$::_client conn get_written] {
+                if {![llength [xsearch $s ping -ns urn:xmpp:ping]]} continue
+                incr n
+                $::_client conn feed [j iq -type result -from [xsearch $s -get @to] -id [xsearch $s -get @id]]
+            }
+            $::_client conn clear
+            set n
+        }}
+        apply $pings
+        set out {}
+        tacky chatlist mark_unread -acc $acc -jid bob@example.com -on 1
+        chatunread_settle
+        lappend out [apply $pings]
+        tacky chatlist mark_unread -acc $acc -jid bob@example.com -on 0
+        chatunread_settle
+        lappend out [apply $pings]
+        [chatunread_T] own_set chatpin/bob@example.com {{"p":1}}
+        chatunread_settle
+        lappend out [apply $pings]
+        chatunread_remote $o unread/bob@example.com {{"ts":5}} [expr {[tacky::clock microseconds] + 1000000}]
+        lappend out [chatunread_flag bob@example.com] [apply $pings]
+        set ::tacky_mds::HELD_WAIT_MS $old
+        unset -nocomplain ::chatunread_waited
+        set out
+    } -result {1 1 0 1 0}
+
 test chatunread-no-change-writes-nothing {marking a marked chat or unmarking one that is not marked writes nothing to the store} \
     {*}$chatunread_env -body {
         chatunread_up

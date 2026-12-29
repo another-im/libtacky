@@ -395,6 +395,11 @@ tacky::type tacky_sync {
     variable RereadToken ""
     variable PublishToken ""
     variable MergeToken ""
+    # 1 while a chat marked unread here, or its mark taken away, is not on
+    # the server yet: our inactive devices are woken for it, as for a read
+    # (mds.tcl wakeOthers), once the head is there, the last event of it.
+    # Other entries wait until the device is looked at.
+    variable MarkOwed 0
     # A refused bucket publish tried again (OnPublished): the token and the
     # wait before the next try (0 while nothing failed).
     variable RetryToken ""
@@ -2093,6 +2098,7 @@ tacky::type tacky_sync {
         }
         dict unset OwnRefused $key
         if {!$wrote} { return 0 }
+        if {[HasPrefix $key unread/]} { set MarkOwed 1 }
         $self Tell tacky $key $e 0
         return 1
     }
@@ -2105,6 +2111,7 @@ tacky::type tacky_sync {
         if {$ts eq "" || [TooFar $ts]} { set ts [$self Stamp tacky $key] } else { $self Saw $ts }
         set e [dict create value "" ts $ts dev [$self Dev] del 1 u 1]
         if {![$self Write tacky $key $e]} { return 0 }
+        if {[HasPrefix $key unread/]} { set MarkOwed 1 }
         $self Tell tacky $key $e 0
         return 1
     }
@@ -2401,6 +2408,10 @@ tacky::type tacky_sync {
         if {$serial == $ReadSerial} { set HeadOut 0 }
         if {[xsearch $stanza -get @type] ne "error"} {
             if {$serial == $ReadSerial} { set RetryMs 0 }
+            if {$MarkOwed && [$self quiet]} {
+                set MarkOwed 0
+                $client message mds wakeOthers
+            }
             [$self tier open] OldRun
             return
         }

@@ -151,6 +151,13 @@ tacky::type tacky_mds {
     # nothing for so long is pinged again.
     variable Pinged {}
     typevariable PING_AGAIN_MS 600000
+    # A read with no stanza-id to publish (publishAt), whose marker to the
+    # other side is all our devices hear of it, by its carbon: chat -> 1
+    # until something is published for it; and chat -> when its last marker
+    # was written, the two coming in either order (marked).
+    variable NoId {}
+    variable MarkedAt {}
+    typevariable MARKED_MS 2000
 
     destructor {
         foreach t [list $FetchTimer $HeldTimer] {
@@ -167,6 +174,8 @@ tacky::type tacky_mds {
         set Down 0
         set Published {}
         set Pinged {}
+        set NoId {}
+        set MarkedAt {}
         set Seen {}
         set Known 0
         set Answered 0
@@ -694,17 +703,22 @@ tacky::type tacky_mds {
         set serverId [$messagestore newestInboundServerId $chatJid $ts $own]
         if {$serverId eq ""} {
             jlog inform "XEP-0490: $chatJid's read point not published: no message of the other side up to it has a stanza-id"
+            $self ByMarker $chatJid
             return
         }
         if {[dict exists $Published $chatJid]} {
             set held [dict get $Published $chatJid]
+            # Read past the newest line with an id, to one that has none.
+            set idTs [$self Ts $chatJid $serverId]
+            if {$idTs ne "" && [llength [$messagestore inboundRowsBetween $chatJid $idTs $ts $own 1]]} {
+                $self ByMarker $chatJid
+            }
             if {$held eq $serverId} {
                 jlog inform "XEP-0490: $chatJid's read point not published: the node holds it already"
                 return
             }
             set heldTs [$self Ts $chatJid $held]
-            set ourTs [$self Ts $chatJid $serverId]
-            if {$heldTs ne "" && $ourTs ne "" && $heldTs >= $ourTs} {
+            if {$heldTs ne "" && $idTs ne "" && $heldTs >= $idTs} {
                 jlog inform "XEP-0490: $chatJid's read point not published: the node's is as new or newer"
                 return
             }
@@ -744,6 +758,7 @@ tacky::type tacky_mds {
             set by [jid bare [$client cget -jid]]
         }
         dict set Published $chatJid $serverId
+        dict unset NoId $chatJid
         $client pubsub publishPrivate $NODE [j item -id $item {
             j displayed -ns $NODE {
                 j stanza-id -ns urn:xmpp:sid:0 -by $by -id $serverId
@@ -754,9 +769,7 @@ tacky::type tacky_mds {
     # A refusal forgets the item, so the next read publishes it again.
     method OnPublished {chatJid serverId stanza} {
         if {[xsearch $stanza -get @type] ne "error"} {
-            if {$HeldTimer eq ""} {
-                set HeldTimer [tacky::clock after $HELD_WAIT_MS [mymethod ReleaseHeld]]
-            }
+            $self wakeOthers
             return
         }
         if {[dict exists $Published $chatJid]
@@ -765,6 +778,30 @@ tacky::type tacky_mds {
         }
         jlog inform "XEP-0490: publishing $chatJid's read point refused: [dict get [stanza_error $stanza] condition]"
     }
+
+    # A read our devices hear of by the marker's carbon alone.
+    method ByMarker {chatJid} {
+        dict set NoId $chatJid 1
+        if {[tacky::clock milliseconds] - [dict getdef $MarkedAt $chatJid 0] < $MARKED_MS} { $self wakeOthers }
+    }
+
+    # A displayed marker went out for a 1:1 chat. Where the read had no
+    # stanza-id (Openfire gives a 1:1 message none), its carbon is what an
+    # inactive device of ours is owed, and Openfire holds that back too.
+    method marked {chatJid} {
+        dict set MarkedAt $chatJid [tacky::clock milliseconds]
+        if {[dict exists $NoId $chatJid]} { $self wakeOthers }
+    }
+
+    # The server took something our other devices are to hear of at once: a
+    # read point, or a chat marked unread (devices/sync.tcl). They are pinged
+    # a moment later.
+    method wakeOthers {} {
+        if {$HeldTimer eq ""} {
+            set HeldTimer [tacky::clock after $HELD_WAIT_MS [mymethod ReleaseHeld]]
+        }
+    }
+
     # A device of ours that is inactive (XEP-0352) is not told what we just
     # published until something else reaches it: ejabberd (queue_pep) and
     # Openfire hold a PEP event back, and a room read sends nothing else. The
@@ -812,9 +849,7 @@ tacky::type tacky_mds {
         lassign [dict getdef $Pinged $res {0 0}] since again
         if {$since != $at} return
         dict unset Pinged $res
-        if {$again && [xsearch $stanza -get @type] eq "result" && $HeldTimer eq ""} {
-            set HeldTimer [tacky::clock after $HELD_WAIT_MS [mymethod ReleaseHeld]]
-        }
+        if {$again && [xsearch $stanza -get @type] eq "result"} { $self wakeOthers }
     }
 
     # Whether a resource's caps name anything of this library's own.
