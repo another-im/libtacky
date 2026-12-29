@@ -320,8 +320,13 @@ tacky::type tacky_mds {
 
     method Reread {} {
         set RereadTimer ""
-        # Active meanwhile: read then (refetch).
+        # Active meanwhile: read then (refetch). And nothing unread here is
+        # nothing to learn: the one event that came was all, as with each
+        # line read in an open chat over there.
         if {[$client active]} return
+        set any 0
+        dict for {_ t} [$messagestore unreadTallies] { if {[dict get $t unread] > 0} { set any 1; break } }
+        if {!$any} return
         set RereadAt [tacky::clock milliseconds]
         $self refetch
     }
@@ -871,7 +876,14 @@ tacky::type tacky_mds {
     # A presence of our other device, gone or come: the ping it left
     # unanswered went with its old stream, and the next read pings it again.
     # (A phone keeps its resource when its link is lost.)
-    method deviceCame {args} { dict unset Pinged [dict getdef $args -resource ""] }
+    # What was published after that ping is owed one still.
+    method deviceCame {args} {
+        set res [dict getdef $args -resource ""]
+        if {![dict exists $Pinged $res]} return
+        set again [lindex [dict get $Pinged $res] 1]
+        dict unset Pinged $res
+        if {$again} { $self wakeOthers }
+    }
 
     # Answered, or refused, as by the server for a device that left.
     method OnPong {res at stanza} {

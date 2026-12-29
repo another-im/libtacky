@@ -11802,11 +11802,12 @@ proc msg_mds_fetches {} {
     return $out
 }
 
-test message-mds-a-ping-of-ours-has-an-inactive-device-read-the-node {pinged by another device of the account while inactive, this one reads the read points' node, once for pings that come close together and once more after the last; not while active, nor for a ping from the server, a contact or itself} \
+test message-mds-a-ping-of-ours-has-an-inactive-device-read-the-node {pinged by another device of the account while inactive, this one reads the read points' node, once for pings that come close together and once more after the last; not while active, nor for a ping from the server, a contact or itself, nor with nothing unread here} \
     {*}$msg_emit_common \
     -body {
         set old $::tacky_mds::REREAD_MS
         set ::tacky_mds::REREAD_MS 100
+        msg_store [list [msg_msg timestamp 5700000 server_id sid7]]
         $::_client conn configure -bound-jid $acc/res
         $::_client configure -jid $acc/res
         $::_client conn fire_ready 0
@@ -11823,10 +11824,12 @@ test message-mds-a-ping-of-ours-has-an-inactive-device-read-the-node {pinged by 
         $::_client set_active 0
         lappend out [apply $pings 30 test.example.com $acc alice@example.com/x $acc/res] \
             [apply $pings 30 $acc/desk] [apply $pings 30 $acc/desk $acc/desk] [apply $pings 120]
+        tacky message mark_own_read -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com 5700000]
+        lappend out [apply $pings 200 $acc/desk]
         set ::tacky_mds::REREAD_MS $old
         unset -nocomplain ::mds_pn
         set out
-    } -result {0 0 1 0 1}
+    } -result {0 0 1 0 1 0}
 
 # ejabberd's mod_client_state keeps one PEP event per sender and node while
 # a session is inactive, so the items our other devices published for

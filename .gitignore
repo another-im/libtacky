@@ -11,6 +11,7 @@ tests/.run-one.tcl
 tests/.run-one-*.tcl
 # tests/run.tcl -j: per-suite tcltest tmpdirs, removed after a run
 tests/client/.tmp/
+tests/integration/.tmp/
 
 *.serena
 

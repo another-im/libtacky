@@ -9,8 +9,8 @@ For the host application
 - matrix: the handbook says what the answer of `set_encrypted` means: the switch has begun. It is done when `<State>` has `encrypted` 1 (#195)
 
 Fixes
-- message: what was read on one device is told at once to our others that are inactive (XEP-0352). Plain ejabberd and Openfire held it back until the app was opened there, so the phone in the pocket kept its count and its notice. The reading device pings them (XEP-0199), only those that run this library, also where the server gives a message no stanza-id and its displayed marker is all they hear. The same for a chat marked unread by hand, and for the mark taken away. Several chats read at once are all told, where ejabberd kept the last alone
-- message: in a MUX channel a line said in the same second as one that had just come live, read from the archive after a lock, stood above it
+- message: what was read on one device is told at once to our others that are inactive (XEP-0352). Plain ejabberd and Openfire held it back until the app was opened there, so the phone in the pocket kept its count and its notice. The reading device pings them (XEP-0199), only those that run this library, also where the server gives a message no stanza-id and its displayed marker is all they hear. The same for a chat marked unread by hand, and for the mark taken away. Several chats read at once are all told, where ejabberd kept the last alone (a device whose store is locked still hears of the last alone, and of the rest when it is unlocked)
+- message: in a MUX channel a line said in the same second as one that had just come live, read from the archive after a lock, stood above it (since 1.5-rc7; lines stored so before stay where they are)
 - mam: on ejabberd two messages of one microsecond have one archive id. When a page ended between them, the second was never fetched (#190)
 - webrtc: a call joined with the microphone off let its first few milliseconds out (#191)
 - muxvoice: a guest without OMEMO who joined a member who was alone in the voice channel was never let in (#192)

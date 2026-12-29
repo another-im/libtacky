@@ -680,8 +680,8 @@ namespace eval ::test::mds_int {
             set a [tacky client $ROMEO]
             foreach {c other} [list $a $B $B $a] {
                 set dev [$other omemo device_id]
-                waitUntil {[lsearch -exact [lmap r [$c omemo trust_list -jid $ROMEO] {dict get $r device}] $dev] >= 0}
-                $c omemo SetTrust -jid $ROMEO -device $dev -state trusted
+                # (not before the device's key is in)
+                waitUntil {![catch {$c omemo SetTrust -jid $ROMEO -device $dev -state trusted}]}
             }
             set body "m [clock milliseconds]"
             [tacky client $JULIET] message send -chat $ROMEO -body $body
