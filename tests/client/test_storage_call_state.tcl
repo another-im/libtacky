@@ -6400,3 +6400,59 @@ test keep-an-answer-to-the-join-before-a-lock-is-not-the-next-joins \
         }
         list [llength [lsort -unique $ids]] [$f muc is_joined -jid $keep_room]
     } -result {2 1}
+
+# A room's own presence, with its avatar's hash (XEP-0486).
+proc keep_room_avatar {c hash} {
+    global keep_room
+    $c conn feed [j presence -from $keep_room -to alice@example.com/res {
+        j x -ns vcard-temp:x:update { j photo -body $hash }
+    }]
+}
+
+# What $c asked for the room's vCard, answered with PNG; how often it asked.
+proc keep_room_vcard {c png} {
+    global keep_room
+    set n 0
+    foreach st [$c conn get_written] {
+        if {[xsearch $st -get @to] ne $keep_room || ![llength [xsearch $st vCard -ns vcard-temp]]} continue
+        incr n
+        $c conn feed [j iq -type result -from $keep_room -to alice@example.com/res -id [xsearch $st -get @id] {
+            j vCard -ns vcard-temp { j PHOTO { j TYPE -body image/png; j BINVAL -body [binary encode base64 $png] } }
+        }]
+    }
+    $c conn clear
+    update
+    return $n
+}
+
+test keep-a-rooms-own-presence-is-not-held-over-a-lock \
+    {in a room whose avatar's hash came in a presence of its own, before the lock and during it: what is handed over is the contacts' presences alone; the room, joined after the unlock, says its hash again, and the picture is fetched and told} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set old [string cat \x89PNG\r\n\x1a\n old]
+        set new [string cat \x89PNG\r\n\x1a\n new]
+        set a [callstate_ready alice@example.com]
+        keep_presence $a peer@example.com/phone
+        keep_join $a
+        keep_room_avatar $a [::tacky::xmpp::sha1hex $old]
+        set asked [keep_room_vcard $a $old]
+        set held [list [lsort [dict keys [set [$a info vars Ledger]]]]]
+        t storage close_main
+        set c [t client alice@example.com]
+        keep_room_avatar $c [::tacky::xmpp::sha1hex $new]
+        keep_presence $c peer@example.com/laptop
+        lappend held [lsort [dict keys [set [$c info vars Ledger]]]]
+        $c conn clear
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f avatar visible -jid $keep_room
+        keep_join $f
+        closetest_capture
+        keep_room_avatar $f [::tacky::xmpp::sha1hex $new]
+        lappend asked [keep_room_vcard $f $new]
+        list $held $asked [lmap e $::closetest_events {
+            if {[lindex $e 0] ne "avatar"} continue
+            list [lindex $e 1] [dict getdef [lrange $e 2 end] -jid ""] \
+                [expr {[dict getdef [lrange $e 2 end] -hash ""] eq [::tacky::xmpp::sha1hex $new]}]
+        }]
+    } -result {{peer@example.com/phone {peer@example.com/laptop peer@example.com/phone}} {1 1} {{<Update> room@muc.example.com 1}}}

@@ -11,6 +11,9 @@ For the host application
 - mux: `<ChannelsChanged>` with nothing named no longer comes after a lock on the same session. What changed during the lock is told by name (#186)
 - disco, mucsub: `disco info` and `mucsub supported` of a service (an address with no `@`) are answered from what it said on this session, for an hour, after a lock too; each question went to the server (#186)
 
+Fixes
+- client: a room's own presence, which announces its avatar, is not held in memory with the contacts' while the device is locked. It named the room
+
 Build
 - `tackyd-json.exe`, the JSON daemon for Windows x64, one file: `make docker-windows` builds it, `make release-tackyd-windows` packages it, and `make release-windows` does so too
 

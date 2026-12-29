@@ -801,8 +801,10 @@ tacky::type tacky_client {
         return $out
     }
 
-    # The ledger's note of an inbound presence (see above). A room's
-    # occupants are not kept: rooms are joined by each full client.
+    # The ledger's note of an inbound presence (see above). A room's own
+    # (its avatar, XEP-0486) and its occupants' are not kept: rooms are joined
+    # by each full client, and the ledger is in memory while the device is
+    # locked.
     method LedgerNote {stanza} {
         set from [dict getdef [dict get $stanza attrs] from ""]
         if {$from eq ""} return
@@ -810,6 +812,7 @@ tacky::type tacky_client {
         if {[xsearch $stanza x -ns http://jabber.org/protocol/muc#user -get node] ne ""} return
         switch -- $type {
             "" - available {
+                if {[jid resource $from] eq "" && [$self IsOurRoom $from]} return
                 dict unset Ledger $from
                 dict set Ledger $from $stanza
                 if {[dict size $Ledger] > $LEDGER_MAX} {
@@ -838,6 +841,16 @@ tacky::type tacky_client {
                 dict unset LedgerSubs [jid norm [jid bare $from]]
             }
         }
+    }
+
+    # Whether JID is a room of ours: one we are in or, in the call tier, one
+    # its hints have.
+    method IsOurRoom {jid} {
+        if {$options(-tier) ne "call"} {
+            return [expr {[$self has muc] && [$muc IsKnown $jid]}]
+        }
+        $self CallKept
+        expr {[::tacky::callinbox::room_hint $CallHints $jid] ne ""}
     }
 
     # The account is being disabled (account disable): what it has going
