@@ -478,6 +478,55 @@ namespace eval ::test::catchup_walk {
         waitUntil {[[::test::catchup_walk::c $::test::catchup_walk::B] conn isReady]}
     }
 
+    # walka's row of $chat in the list: {unread unread_more}.
+    proc unreadOf {chat} {
+        variable A
+        foreach e [[c $A] chatlist get] {
+            if {[dict get $e jid] eq $chat} { return [list [dict get $e unread] [dict get $e unread_more]] }
+        }
+        return none
+    }
+
+    test catchup-walk-int-a-new-device-says-its-count-is-of-a-part \
+        {160 lines from one contact and a first walk of one page (three at most): the row counts what is here and says unread_more; paged back to the chat's start the count is of all, the sign gone, and an <Item> said so} \
+        {*}$common -body {
+            variable HOST
+            away
+            for {set i 0} {$i < 160} {incr i} { line [c $C] $A "new device $i" }
+            flush [c $C]
+            settle 1000
+            server_tacky_destroy
+            # A store of its own, as a new device has.
+            server_tacky
+            set ::tacky_message::MaxCatchupPages 1
+            tacky account add -acc $A -password walkapass -domain $HOST -username walka
+            tacky account enable -acc $A
+            wait_events [list [list message <CatchupDone> -acc $A -jid ""]] $TIMEOUT
+            settle 1500
+            lassign [unreadOf $C] n more
+            # Openfire hands over the lines it kept for an account that was
+            # offline, beside its archive: there the count may be of all.
+            set part [expr {$n > 0 && ($n < 160 || $::env(TACKY_SERVER) eq "openfire")}]
+            set out [list $part $more]
+            set ::test::catchup_walk::Said {}
+            set l [tacky listen chatlist <Item> -acc $A [list apply {{chat ev} {
+                set e [dict get $ev -item]
+                if {[dict get $e jid] eq $chat} { set ::test::catchup_walk::Said [list [dict get $e unread] [dict get $e unread_more]] }
+            }} $C]]
+            set before ""
+            for {set page 0} {$page < 200} {incr page} {
+                set rows [wait_call [c $A] message history -chat $C -limit 50 {*}[if {$before ne ""} { list -before $before }]]
+                if {![llength $rows]} break
+                set before [tcl::mathfunc::min {*}[lmap r $rows { dict get $r timestamp }]]
+            }
+            settle 1500
+            tacky unlisten $l
+            lassign [unreadOf $C] all more
+            lappend out [expr {$all >= 160}] $more [expr {$::test::catchup_walk::Said eq [list $all 0]}]
+            puts "# new device: $n, then $all"
+            set out
+        } -result {1 1 1 0 1}
+
     # The id of a line to come, where the archive counts its lines.
     proc toCome {id} { expr {[string is wide -strict $id] ? $id + 30 : "later-$id"} }
 

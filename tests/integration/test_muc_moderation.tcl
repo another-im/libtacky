@@ -144,6 +144,28 @@ namespace eval ::test::muc_moderation_int {
                 [expr {[dict get $again -subject] eq $subject}]
         } -result {alice 1 1 1}
 
+    test muc-moderation-int-a-refused-subject-is-told \
+        {moderb has no voice in a moderated room and sets its subject: the room refuses, told as SubjectFailed with a condition; the subject stands} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable ROOM
+            lassign [call [c $A] muc get_config -jid $ROOM] ok form
+            call [c $A] muc set_config -jid $ROOM \
+                -form [::tacky::forms::apply $form {muc#roomconfig_moderatedroom 1}]
+            set subject "Moderation [clock microseconds]"
+            awaitEvent muc <Subject> -acc $B -jid $ROOM { [c $A] muc subject -jid $ROOM -body $subject }
+            lassign [call [c $A] muc role -jid $ROOM -nick bob -role visitor] r1
+            waitUntil {[[c $B] muc my_role -jid $ROOM] eq "visitor"}
+            set ev [awaitEvent muc <SubjectFailed> -acc $B -jid $ROOM {
+                [c $B] muc subject -jid $ROOM -body "not mine to say"
+            }]
+            puts "# refused subject: [dict get $ev -error] '[dict get $ev -text]'"
+            list $r1 [expr {[dict get $ev -error] in {forbidden not-allowed not-authorized}}] \
+                [expr {[[c $B] muc get_subject -jid $ROOM] eq $subject}]
+        } -result {ok 1 1}
+
     # Refused after it was sent: the others have the message still.
     test muc-moderation-int-a-retraction-without-voice-is-undone \
         {moderb writes a line, loses its voice and retracts the line: the room refuses, the row says again what it said, told as EditRefused with the room's condition; with voice back it goes} \
