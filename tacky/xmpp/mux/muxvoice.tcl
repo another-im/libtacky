@@ -912,7 +912,8 @@ tacky::type tacky_muxvoice {
             jlog warn "muxvoice: $jid: $sender's OMEMO binding is malformed: ignored"
         }
         if {$b eq ""} {
-            dict unset Sess $jid bindings $sender
+            # (`dict unset` fails where no sender had one yet)
+            if {[dict exists $Sess $jid bindings $sender]} { dict unset Sess $jid bindings $sender }
             return
         }
         dict set b pub $pub

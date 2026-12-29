@@ -1809,6 +1809,18 @@ test muxvoice-a-private-channel-names-each-participants-omemo-binding \
         set r
     } -result {{{{occupant_id occ-bob jid {} device 0 verify none trust {} verified 0}} 0} none bob@test.example.com 77 unknown 0 bad 0 none}
 
+test muxvoice-a-first-sender-without-a-binding-is-no-error \
+    {an empty binding of the first participant, before any was kept (a guest without OMEMO who joins a member who was alone), is taken as none and does not fail} \
+    {*}$vc_env -body {
+        pk_setup
+        set ::PRIV {muc_membersonly muc_nonanonymous}
+        joined
+        set r [list [catch { c muxvoice TakeBinding $VC occ-bob [lindex $::pk(bob) 1] "" } e] $e]
+        vk_cleanup
+        unset ::PRIV
+        set r
+    } -result {0 {}}
+
 test muxvoice-an-open-channel-binds-no-omemo \
     {a pairwise call in a channel that does not say it is members-only and non-anonymous (a lobby-like one): no binding sent or listed, the code alone} \
     {*}$vc_env -body {
