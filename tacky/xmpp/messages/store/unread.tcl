@@ -218,6 +218,15 @@ tacky::type tacky_messagestore_unread {
         return $out
     }
 
+    # Whether $chatJid may have more unread than are held: a hole stands above
+    # its read point (a first catch-up that ended short of it).
+    method unreadMore {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='hole'
+              AND timestamp > COALESCE((SELECT read_ts FROM chat_own_read
+                                        WHERE account_id=$account AND chat_jid=$chatJid), 0) LIMIT 1}
+    }
+
     method unreadCount {chatJid} {
         dict get [$self unreadTally $chatJid] unread
     }

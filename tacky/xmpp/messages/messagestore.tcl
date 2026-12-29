@@ -179,7 +179,7 @@ tacky::type tacky_messagestore {
         unread {
             unreadTail unreadTally CountUnread countedLive LiveUnread liveUnreadable
             liveUnreadables unreadAgainTally firstUnreadAgain setUnreadAgain lowerUnreadAgain
-            setMentionsMe clearUnreadAgain unreadAgainCounts unreadCount unreadTallies
+            setMentionsMe clearUnreadAgain unreadAgainCounts unreadCount unreadTallies unreadMore
             mentionAt notifyPolicy notifyChats
             setNotifyPolicy dropNotifyPolicy
         }
@@ -263,7 +263,7 @@ tacky::type tacky_messagestore {
     delegate method matrixHandled to placeholders as matrixHide
     # part -> the options it takes beside its three.
     typevariable Parts {
-        holes {}
+        holes {-client}
         insert {-client}
         paging {}
         threads {}

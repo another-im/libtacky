@@ -2072,3 +2072,30 @@ test chatlist-secret-chats-unanswered-the-list-stands \
         dict keys [by_jid [c chatlist get]]
     } -result alice@example.com
 
+test chatlist-more-unread-than-are-here {unread_more: a hole above the read point while something is unread; closing it re-emits the row once, and one below the read point or with nothing unread is none} \
+    {*}$chatlist_common -body {
+        set ::tacky_chatlist::HOLES_MS 0
+        set ms [list c message messagestore]
+        proc ::moreOf {jid} { set e [dict get [by_jid [c chatlist get]] $jid]; list [dict get $e unread] [dict get $e unread_more] }
+        chatlist_chat_insert alice@example.com timestamp 5000000 server_id s5 from_jid alice@example.com
+        update; after 5; update
+        set out [list [moreOf alice@example.com]]
+        set ::told {}
+        tacky listen chatlist <Item> {apply {{ev} { lappend ::told [dict get $ev -item unread_more] }}}
+        {*}$ms hole add alice@example.com older 5000000
+        update; after 5; update
+        lappend out [moreOf alice@example.com]
+        {*}$ms hole removeBetween alice@example.com 0 5000000
+        {*}$ms hole removeBetween alice@example.com 0 5000000
+        update; after 5; update
+        lappend out [moreOf alice@example.com] $::told
+        # below the read point; then nothing unread under a hole above
+        chatlist_chat_insert alice@example.com timestamp 6000000 server_id s6 from_jid alice@example.com
+        {*}$ms hole add alice@example.com older 5000000
+        {*}$ms markOwnRead alice@example.com 5000000
+        lappend out [moreOf alice@example.com]
+        {*}$ms hole add alice@example.com newer 6000000
+        lappend out [moreOf alice@example.com]
+        {*}$ms markOwnRead alice@example.com 6000000
+        lappend out [moreOf alice@example.com]
+    } -result {{1 0} {1 1} {1 0} {1 0} {1 0} {1 1} {0 0}}

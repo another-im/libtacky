@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Changes since 1.5-rc7.
+
+For the host application
+- wire: `ErrorDetail` has `text`, the words a server, room or service gave with its refusal, at most 500 characters, absent when it gave none. They are a stranger's: show them quoted, and keep them out of logs (#187)
+- muc: `<SubjectFailed>` says that a room did not take a subject of ours, with the condition and the room's words. Nobody was told (#187)
+- chatlist: `unread_more` on a row says that `unread` is of a part, because the archive holds more than this device has read of it, as on a new device. Draw "11+". It goes once the history down to the read point is here (#188)
+- mux: `<ChannelsChanged>` with nothing named no longer comes after a lock on the same session. What changed during the lock is told by name (#186)
+- disco, mucsub: `disco info` and `mucsub supported` of a service (an address with no `@`) are answered from what it said on this session, for an hour, after a lock too; each question went to the server (#186)
+
+Build
+- `tackyd-json.exe`, the JSON daemon for Windows x64, one file: `make docker-windows` builds it, `make release-tackyd-windows` packages it, and `make release-windows` does so too
+
 ## 1.5-rc7 — 2026-12-29
 
 Changes since 1.5-rc6.

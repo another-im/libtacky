@@ -29,7 +29,9 @@
 #
 # Each entry also carries `unread`: how many of the other side's messages
 # sit past our own read watermark (see message mark_own_read), and
-# `unread_mentions`: how many of those named us. A chat with history carries
+# `unread_mentions`: how many of those named us. `unread_more` (since 1.5.0)
+# is 1 while the archive may hold more unread than this device has read of
+# it: a new device's first catch-up ends at the newest 1000. A chat with history carries
 # its newest message as `last_message` (a `history` dict), and `last_activity`
 # is that message's timestamp. Rendering a preview from it is the frontend's job.
 # An OMEMO message this device cannot read (a run, a placeholder) is never
@@ -167,6 +169,11 @@ tacky::type tacky_chatlist {
 
     variable client
 
+    # The chats whose holes moved, told together (OnHoles).
+    typevariable HOLES_MS 500
+    variable HolesOf {}
+    variable HolesTimer ""
+
     constructor args {
         $self configurelist $args
         set client $options(-client)
@@ -211,6 +218,8 @@ tacky::type tacky_chatlist {
         # chats:<Updated> skips as backfill, yet they move the unread tally:
         # one re-emit per chat the walk brought anything for.
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchupDone]
+        # A hole placed or closed moves `unread_more` alone.
+        $client bus subscribe $self messagestore:<Holes> [mymethod OnHoles]
         # A room subscribed to or unsubscribed from (MUC/Sub): bus only,
         # -jid the room's bare JID.
         $client bus subscribe $self mucsub:<Changed> [mymethod OnRoomState]
@@ -283,6 +292,7 @@ tacky::type tacky_chatlist {
 
     destructor {
         catch {$client bus unsubscribe $self}
+        catch {tacky::clock after cancel $HolesTimer}
     }
 
     # -- the whole list -------------------------------------------------
@@ -1366,6 +1376,7 @@ tacky::type tacky_chatlist {
         dict set entry unread $unread
         dict set entry unread_mentions $mentions
         dict set entry unread_again [dict getdef $tally again 0]
+        dict set entry unread_more [$self More $chatJid $tally]
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
         dict set entry closed [expr {$chatJid in $closed}]
         dict set entry marked_unread [dict exists $marks $chatJid]
@@ -1530,6 +1541,7 @@ tacky::type tacky_chatlist {
         dict set entry unread [dict get $tally unread]
         dict set entry unread_mentions [dict get $tally mentions]
         dict set entry unread_again [dict getdef $tally again 0]
+        dict set entry unread_more [$self More $chatJid $tally]
         dict set entry pinned [expr {[lsearch -exact $pins $chatJid] + 1}]
         dict set entry closed [expr {$chatJid in $closed}]
         dict set entry marked_unread [dict exists $marks $chatJid]
@@ -1728,6 +1740,27 @@ tacky::type tacky_chatlist {
         array set opts $args
         if {$opts(-jid) eq "" || !$opts(-count)} return
         $self EmitIfChat $opts(-jid)
+    }
+
+    # Whether the count of the unread is of a part: there are some, and a
+    # hole above the read point (messagestore unreadMore).
+    method More {chatJid tally} {
+        expr {[dict get $tally unread] > 0 && [$client message messagestore unreadMore $chatJid]}
+    }
+
+    # Told once the pages that move them have settled: a walk places holes
+    # and closes them again within one.
+    method OnHoles {args} {
+        foreach jid [dict get $args -jids] { dict set HolesOf $jid 1 }
+        if {$HolesTimer eq ""} { set HolesTimer [tacky::clock after $HOLES_MS [mymethod TellHoles]] }
+    }
+    method TellHoles {} {
+        set HolesTimer ""
+        set chats $HolesOf
+        set HolesOf {}
+        foreach jid [dict keys $chats] {
+            if {[$client message messagestore unreadCount $jid] > 0} { $self EmitIfChat $jid }
+        }
     }
 
     # Only a change to the tail row is a chat-list change.

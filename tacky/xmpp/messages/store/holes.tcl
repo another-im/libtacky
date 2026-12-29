@@ -4,7 +4,7 @@
 # meet, or looked for.
 
 tacky::type tacky_messagestore_holes {
-    store_part
+    store_part -client
 
     # Bounds of the gap immediately $direction of $anchor, inclusive of the
     # anchor on its side; holes are found via timestamp > lo AND timestamp < hi.
@@ -54,6 +54,7 @@ tacky::type tacky_messagestore_holes {
             $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid, kind)
                 VALUES ($account, $ts, $jid, 'hole')}
         }
+        $self HolesMoved [list $jid]
         return 1
     }
 
@@ -64,6 +65,7 @@ tacky::type tacky_messagestore_holes {
             lassign [GapBounds $db $account $jid $direction $anchor] lo hi
             $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
                 AND kind='hole' AND timestamp > $lo AND timestamp < $hi}
+            if {[$db changes]} { $self HolesMoved [list $jid] }
         }
         return
     }
@@ -74,6 +76,7 @@ tacky::type tacky_messagestore_holes {
         set hi [Int $hiTs]
         $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
             AND kind='hole' AND timestamp > $lo AND timestamp < $hi}
+        if {[$db changes]} { $self HolesMoved [list $jid] }
         return
     }
 
@@ -84,7 +87,7 @@ tacky::type tacky_messagestore_holes {
     # run): the account's holes, each chat's archived row asked by the key.
     method "hole removeAboveArchived" {loTs} {
         set lo [Int $loTs]
-        Hinted eval $db {DELETE FROM chat_message WHERE rowid IN (
+        set chats [Hinted eval $db {DELETE FROM chat_message WHERE rowid IN (
             SELECT h.rowid FROM chat_message h INDEXED BY chat_message_hole
             WHERE h.account_id=$account AND h.kind='hole'
               AND h.timestamp > $lo AND h.timestamp < 9223372036854775807
@@ -92,8 +95,18 @@ tacky::type tacky_messagestore_holes {
               AND (EXISTS (SELECT 1 FROM chat_message m WHERE m.account_id=$account
                         AND m.chat_jid=h.chat_jid AND m.kind='message' AND m.server_id != '')
                    OR EXISTS (SELECT 1 FROM chat_unreadable_msg u WHERE u.account_id=$account
-                        AND u.chat_jid=h.chat_jid AND u.server_id != '')))}
+                        AND u.chat_jid=h.chat_jid AND u.server_id != '')))
+            RETURNING chat_jid}]
+        $self HolesMoved [lsort -unique $chats]
         return
+    }
+
+    # The holes of these chats are others now: a chat's count of the unread
+    # may be whole, or no more (unreadMore; chatlist listens).
+    method HolesMoved {chats} {
+        if {[llength $chats] && $options(-client) ne ""} {
+            $options(-client) bus publish messagestore:<Holes> -jids $chats
+        }
     }
 
     # Whether $jid holds a citizen strictly between $loTs and $hiTs.
