@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Changes since 1.5-rc8.
+
+For the host application
+- vcard: `set_visibility` calls `-onerror` when one of the nodes could not be changed, and names it; it answered success. `visibility` goes on saying the level that is so (#193)
+- matrix: the handbook says what the answer of `set_encrypted` means: the switch has begun. It is done when `<State>` has `encrypted` 1 (#195)
+
+Fixes
+- mam: on ejabberd two messages of one microsecond have one archive id. When a page ended between them, the second was never fetched (#190)
+- webrtc: a call joined with the microphone off let its first few milliseconds out (#191)
+- muxvoice: a guest without OMEMO who joined a member who was alone in the voice channel was never let in (#192)
+- shared: an item published to another audience stayed readable for the old one when the server's event came before its answer (#194)
+
 ## 1.5-rc8 — 2026-12-29
 
 Changes since 1.5-rc7.
