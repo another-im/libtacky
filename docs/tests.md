@@ -4,38 +4,29 @@
 
 The table is in the [README](../README.md#status-and-tests).
 
-Of 1.5-rc6's runs (the cases by name are in [rigs.md](rigs.md), Measured):
+Of 1.5-rc7's runs (the cases by name are in [rigs.md](rigs.md), Measured):
 
-- All of one commit, the version's own. After it came the mend of the store's
-  head below, tests, the figures and the documents. With the mend the unit
-  suites were run whole again, and against each of the four servers the suites
-  of the account's store: all passed.
-- A run of the unit suites after that ended one of them with a crash (the
-  webrtc media library, a timer's task while its thread was being closed; as
-  old as the timer). Made to happen at once with the timer sped up, mended,
-  and 45,000 openings and closings without one after. The builds were made and
-  tested again with it, and the call suites run again on ejabberd.
-  There one case failed (`test_groupcall`: a row still read as live after all
-  three had left), as it had with rc1 and rc2; the suite passed three times
-  after. The cause is not known.
-- `test_chatlist_sync`, on ejabberd and on MongooseIM: a fault of the library,
-  older than this version. The head of the account's store stayed unsent until
-  the next change when another device's could not be read. Mended; the suite
-  passed eight times of eight on ejabberd after.
-- `test_apps`, on all four: the test expected no row for the info of an app's
-  update, which is one now. Mended, and passed on all four.
-- Openfire, `test_push_wakes`: anotherim-server wakes a phone that has signed
-  out for the rooms its account follows alone, not for bookmarked ones. The
-  test expects that now, and has a case for a followed room.
+- All of one commit. After it came the mend of the library below, those of two
+  tests, the figures and the documents. With the mends the unit suites were
+  run whole again; the part of the suites that had failed on ejabberd (46
+  suites) and the one on MongooseIM (46) whole; and the suites of Matrix and
+  of Megolm on all four servers. None failed.
+- ejabberd, `test_matrix_gateway`, eight cases: a fault of the library, older
+  than this version. Before a new key of a room is sent out, each
+  device that needs it and shows as online is asked for a one-time key. One whose connection had died shows so for minutes, and the message
+  waited a minute for it. It waits five seconds now. It depends on which suites
+  ran just before, so the earlier runs did not have it.
+- MongooseIM, `test_ticks`, two cases: the test waited for a contact's device
+  list without asking for it, and MongooseIM does not send it to every new
+  device. A chat that is opened asks. The test does now.
+- `test_album`, not in this run but in one of the repeats: it counted the calls
+  of the suite before it. Mended.
+- MongooseIM resumes a session on a FAST token without proving that it knows
+  the token (XEP-0484). The library refuses such an answer and signs in with
+  the password. `test_connection_interrupts` tries the resume without a token
+  there.
 - Openfire, `test_stream_caps`: this server refuses messages of more than 64
   levels, so the one the case needs never reaches the archive. Not changed.
-- Openfire, `test_catchup_rooms`: two lines of a room stood in the wrong order
-  at the edge between two pages of the archive. Twice in seven runs; not mended.
-- MongooseIM, `test_two_devices`: a new device counted three older messages as
-  unread after its owner had answered them elsewhere. Passed three times after;
-  not mended.
-- ejabberd, `test_calls`: a call through the TURN relay did not connect in time.
-  Passed twice after; the cause is not known.
 - Rooms that limit how fast a user may write need a rig of their own
   (`test_room_rate`, skipped in the table); last run for 1.5-rc5.
 - Skipped are the cases for what a server does not have, and those that need
@@ -52,8 +43,8 @@ cases no server runs. `make stats` regenerates it, from a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,761 | 1,974 | 99.6 % procs |
-|  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,925 | 3,934 | 97.4 % lines |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,785 | 1,995 | 99.6 % procs |
+|  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,925 | 3,934 | 97.6 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,854 | 9,084 | 98.2 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 782 | 611 | 97.7 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 886 | 1,638 | 99.8 % lines |
@@ -70,14 +61,14 @@ cases no server runs. `make stats` regenerates it, from a
 | **omemo** | C | `ext/omemo`: the `tacky::omemo` binding | 1,049 | 440 | 98.8 % lines |
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,302 | 4,454 | 99.7 % lines |
 | **openpgp** | C | `ext/openpgp`: the `tacky::openpgp` binding; the protocol is tacky/xmpp's | 596 | 171 | 91.8 % lines |
-|  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.0 % lines |
+|  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.1 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 164,708 | 311,189 | 98.9 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,239 | 11,978 | -- |
-| **total** (without *everything else*) | Tcl 172,568 · C/C++ 28,609 · Rust 27,684 | | **228,861** | **359,666** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.3 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 166,568 | 316,076 | 98.9 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,239 | 11,979 | -- |
+| **total** (without *everything else*) | Tcl 174,452 · C/C++ 28,609 · Rust 27,684 | | **230,745** | **364,574** | Tcl 98.9 % procs · Rust 98.5 % lines · C 97.4 % lines |
 
-*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-27 at commit `v1.5-rc5-11-g55551febf`.
+*code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-29 at commit `v1.5-rc6-68-gaeabe2985`.
 <!-- /stats:architecture -->
 
 The media C and C++ have no coverage figure: the coverage run uses the
@@ -88,8 +79,8 @@ default `webrtc` build, and libwebrtc is not measured.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 403 | 14095 |
-| Tacky integration suites (tests/integration, need a server) | 145 | 976 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 406 | 14247 |
+| Tacky integration suites (tests/integration, need a server) | 147 | 987 |
 | Rust: tacky-core | 67 | 530 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
@@ -102,7 +93,7 @@ default `webrtc` build, and libwebrtc is not measured.
 | Tcl extensions (ext/*) | 29 | 1728 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 45 | 44 |
 | C++: tacky-media: webrtc (ctest programs) | 8 | 6 |
-| **total** | **773** | **17916** |
+| **total** | **778** | **18079** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
