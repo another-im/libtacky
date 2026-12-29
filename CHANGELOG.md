@@ -13,6 +13,7 @@ Fixes
 - message: in a MUX channel a line said in the same second as one that had just come live, read from the archive after a lock, stood above it (since 1.5-rc7; lines stored so before stay where they are)
 - mam: on ejabberd two messages of one microsecond have one archive id. When a page ended between them, the second was never fetched (#190)
 - webrtc: a call joined with the microphone off let its first few milliseconds out (#191)
+- calls: who answered a video call with the camera on was not seen by a caller that takes video and sends none, until the camera was switched off and on again
 - muxvoice: a guest without OMEMO who joined a member who was alone in the voice channel was never let in (#192)
 - shared: an item published to another audience stayed readable for the old one when the server's event came before its answer (#194)
 
