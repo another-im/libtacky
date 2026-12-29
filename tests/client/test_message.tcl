@@ -11405,6 +11405,7 @@ test message-mds-a-published-read-pings-our-other-devices {ejabberd and Openfire
             msg_msg timestamp ${n}100000 origin_id oid$n server_id sid$n
         }]
         msg_store [list [msg_msg chat_jid bob@example.com from_jid bob@example.com timestamp 5100000 origin_id bid1 server_id bsid1]]
+        msg_store [list [msg_msg chat_jid bob@example.com from_jid bob@example.com timestamp 6100000 origin_id bid2 server_id bsid2]]
         set read {{chat ts type} {
             $::_client conn clear
             tacky message mark_displayed -acc $::acc -chat $chat -id [row_id $::acc $chat $ts]
@@ -11435,9 +11436,16 @@ test message-mds-a-published-read-pings-our-other-devices {ejabberd and Openfire
         $::_client conn clear
         $::_client conn feed [j iq -type result -from $acc/phone -id [xsearch $ping -get @id]]
         set awake [apply $wait]
+        # The phone's ping is unanswered again; its link lost, it is back
+        # under the same resource, and web is not.
+        $::_client conn feed [j presence -from $acc/phone -type unavailable]
+        $::_client conn feed [j presence -from $acc/phone]
+        $::_client conn feed [j presence -from alice@example.com/web]
+        apply $read bob@example.com 6100000 result
+        set back [apply $wait]
         set ::tacky_mds::HELD_WAIT_MS $old
-        list $alone $refused $early $both $asleep $awake
-    } -result {{} {} {} {user@test.example.com/phone user@test.example.com/web} {} user@test.example.com/phone}
+        list $alone $refused $early $both $asleep $awake $back
+    } -result {{} {} {} {user@test.example.com/phone user@test.example.com/web} {} user@test.example.com/phone user@test.example.com/phone}
 
 # Quiet while syncing: nothing an archived row would make this client say
 # goes out before the sync settles. What the host does is the user's and

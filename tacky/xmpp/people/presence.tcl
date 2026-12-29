@@ -738,6 +738,11 @@ tacky::type tacky_presence {
 
         set bare [jid norm [jid bare $from]]
         set resource [jid resource $from]
+        # A device of ours went, or is there anew: what it still owes an
+        # answer to is over (messages/mds.tcl).
+        if {$resource ne "" && $bare eq [jid norm [jid bare [$client cget -jid]]]} {
+            $client bus publish presence:<OwnDevice> -resource $resource
+        }
 
         if {$type_ eq "unavailable"} {
             if {[info exists Presence($bare)]} {

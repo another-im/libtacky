@@ -868,6 +868,11 @@ tacky::type tacky_mds {
             -payload [j ping -ns urn:xmpp:ping] -command [mymethod OnPong $res $at]
     }
 
+    # A presence of our other device, gone or come: the ping it left
+    # unanswered went with its old stream, and the next read pings it again.
+    # (A phone keeps its resource when its link is lost.)
+    method deviceCame {args} { dict unset Pinged [dict getdef $args -resource ""] }
+
     # Answered, or refused, as by the server for a device that left.
     method OnPong {res at stanza} {
         lassign [dict getdef $Pinged $res {0 0}] since again

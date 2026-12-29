@@ -870,6 +870,7 @@ tacky::type tacky_message {
         # thinned by the server (mds refetch).
         $client bus subscribe $self <Active> [list $mds refetch]
         $client bus subscribe $self disco:<Pinged> [list $mds pinged]
+        $client bus subscribe $self presence:<OwnDevice> [list $mds deviceCame]
         # What this module reads and writes, so a peer's client knows to
         # send it (XEP-0030 disco, the caps hash): corrections (XEP-0308),
         # retractions (XEP-0424), fallback spans (XEP-0428), styling
