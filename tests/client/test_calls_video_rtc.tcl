@@ -113,6 +113,7 @@ proc vc_relay {src srcFull dst dstBare} {
         if {$::vc_nomux} { set st [vc_strip_mux $st] }
         if {$::vc_audio_only} { set st [vc_accept_audio_only $st] }
         if {$::vc_one_way && $src eq "c2"} { set st [vc_send_only $st] }
+        if {$::vc_takes_video && $src eq "c"} { set st [vc_take_only $st] }
         set child ""
         if {[llength [dict get $st children]]} {
             set child [dict get [lindex [dict get $st children] 0] tag]
@@ -136,6 +137,20 @@ proc vc_send_only {st} {
     set jn [lindex [dict get $st children] 0]
     dict set jn children [lmap c [dict get $jn children] {
         if {[dict get $c tag] eq "content"} { dict set c attrs senders responder }
+        set c
+    }]
+    dict set st children [list $jn]
+    return $st
+}
+# Juliet's session-initiate as of a caller that takes video and sends none.
+set ::vc_takes_video 0
+proc vc_take_only {st} {
+    if {[xsearch $st jingle -ns urn:xmpp:jingle:1 -get @action] ne "session-initiate"} { return $st }
+    set jn [lindex [dict get $st children] 0]
+    dict set jn children [lmap c [dict get $jn children] {
+        if {[dict get $c tag] eq "content" && [xsearch $c description -get @media] eq "video"} {
+            dict set c attrs senders responder
+        }
         set c
     }]
     dict set st children [list $jn]
@@ -658,6 +673,37 @@ test video-rtc-camera-off-ends-the-self-view {juliet turns her camera off in a v
         if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
         set r
     } -result {{1 0 0 1 1 0 0} {1 0 0 1 1 0 0} {1 0 0 1 1 0 0} 1 0}
+
+foreach vc_camera {on off} {
+    test video-rtc-caller-that-only-takes-video-camera-$vc_camera "juliet's client takes video and sends none: romeo, who answers with his camera $vc_camera, is seen from the start, or from when he turns it on" \
+        -constraints {nativeMedia renegotiates} {*}$vc_env -body {
+            set J $::test::vc::JBARE
+            set R $::test::vc::RBARE
+            set ::vc_takes_video 1
+            set waits {}
+            set r {}
+            try {
+                set sid [c.calls start -to $R -video 1]
+                lappend waits [vc_wait {[vc_has $R <Incoming>]}]
+                if {$vc_camera eq "off"} { c2.calls set_video -sid $sid -on 0 }
+                c2.calls accept -sid $sid
+                lappend waits [vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}]
+                if {$vc_camera eq "off"} {
+                    vc_run 1500
+                    # (one camera for both in this process: juliet's use of it alone)
+                    lappend r [dict get [vc_cam] users] [vc_has $R <VideoPreview>]
+                    c2.calls set_video -sid $sid -on 1
+                }
+                lappend waits [vc_wait {[vc_frames c $sid incoming] > 5 && [vc_has $R <VideoPreview>]}]
+                lappend r [expr {[vc_frames c $sid incoming] > 5}] [dict get [vc_cam] users] \
+                    [vc_has $R <VideoPreview>] [vc_has $R <VideoTrack>] [vc_has $R <Warning>] [vc_has $R <Failed>]
+                c.calls hangup -sid $sid
+                lappend waits [vc_wait {[vc_has $R <Ended>]}]
+                if {0 in $waits} { lappend r {*}[vc_diag] }
+                set r
+            } finally { set ::vc_takes_video 0 }
+        } -result [expr {$vc_camera eq "off" ? {1 0 1 2 1 0 0 0} : {1 2 1 0 0 0}}]
+}
 
 test video-rtc-camera-off-closes-the-device {the device behind it: closed while nobody's video is on, held for romeo's while juliet's is off, opened again with her video, or not when no camera is there: a <Warning>, her video off, the call up, and the next try opens it; hung up while off} \
     -constraints {nativeMedia webrtcMedia} {*}$vc_env -body {

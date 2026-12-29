@@ -1254,6 +1254,11 @@ tacky::type tacky_calls {
             return
         }
         $self ShipDescription $sid $jingle $sdpType $KEY_WAIT_STEPS
+        # A caller that only takes video sends none, so no track of its
+        # brought our camera up (pictures OnTrack).
+        if {$sdpType eq "answer" && [$record has $sid] && [$record get $sid video_local]} {
+            $self NativeCameraUp $sid
+        }
     }
 
     # Send the session-initiate or session-accept, sealing its fingerprints

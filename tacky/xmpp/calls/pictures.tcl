@@ -209,7 +209,8 @@ tacky::type tacky_calls_pictures {
     }
 
     # The camera of a video content the peer added, answered with it off
-    # (PeerRenegotiationAnswer), comes up once we may send on it.
+    # (PeerRenegotiationAnswer), comes up once we may send on it; that of a
+    # call whose caller takes video and sends none, as we answer it.
     method NativeCameraUp {sid} {
         if {![$calls can ownsPc] || ![$calls can renegotiate]} return
         set call [$record get $sid]
