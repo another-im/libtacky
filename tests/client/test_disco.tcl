@@ -379,6 +379,23 @@ test disco-ask-a-new-caps-ver-asks-the-sender-again \
         list $same [llength $plain] [llength [disco_asks_to tg.example]]
     } -result {1 2 1}
 
+test disco-info-a-kept-answer-is-given-before-the-client-goes {a kept answer asked for in the turn the account closes reaches the host, once, and no background error follows} \
+    {*}$disco_common \
+    -body {
+        set ::got {}
+        set ask [list c disco info -jid tg.example -command {apply {{d} { lappend ::got ok }}} \
+            -onerror {apply {{m} { lappend ::got error }}}]
+        {*}$ask
+        disco_answer [lindex [disco_asks_to tg.example] end] result
+        update
+        {*}$ask
+        set before $::got
+        c shutdown "account closed"
+        set closed $::got
+        update
+        list $before $closed $::got
+    } -result {ok {ok ok} {ok ok}}
+
 # The TG5B review of 1.2.14, L6: a room occupant's presence is from
 # room@service/nick, whose bare JID is the room; the occupant's new caps
 # ver says nothing of the room, whose kept answer stays.

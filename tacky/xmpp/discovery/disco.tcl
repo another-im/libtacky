@@ -207,7 +207,9 @@ tacky::type tacky_disco {
     }
 
     destructor {
-        if {$CarriedTimer ne ""} { catch {tacky::clock after cancel $CarriedTimer} }
+        foreach timer [list $CarriedTimer $OwedTimer] {
+            if {$timer ne ""} { catch {tacky::clock after cancel $timer} }
+        }
         catch {$client bus unsubscribe $self}
         catch {$client iq unhandler get $NS_INFO}
         catch {$client iq unhandler get $NS_ITEMS}
@@ -230,11 +232,15 @@ tacky::type tacky_disco {
         # may have changed with nobody telling.
         if {$jid ne "" && [string first @ $jid] < 0 && [string first / $jid] < 0} {
             set key [list [AnswerKey $jid] $opts(-node)]
-            set stanza [dict getdef $Answers $key stanza ""]
+            # (One from before a lock that is still to be handed out is in
+            # Carried, or on its entry.)
+            set entry [dict getdef $Answers $key [dict getdef $Carried $key {}]]
+            set stanza [dict getdef $entry stanza [dict getdef $entry carried ""]]
             set kept [expr {$stanza ne "" && [xsearch $stanza -get @type] eq "result"
-                && [tacky::clock milliseconds] - [dict get $Answers $key at] < $CARRY_MS}]
+                && [tacky::clock milliseconds] - [dict get $entry at] < $CARRY_MS}]
             if {$kept} {
-                tacky::clock after idle [list {*}$done $stanza]
+                lappend Owed [list {*}$done $stanza]
+                if {$OwedTimer eq ""} { set OwedTimer [tacky::clock after idle [mymethod handOwed]] }
             } else {
                 $self ask $jid -node $opts(-node) -fresh [expr {$stanza ne ""}] -command $done
             }
@@ -244,6 +250,20 @@ tacky::type tacky_disco {
         if {$opts(-node) ne ""} { set nodeAttr [list -node $opts(-node)] }
         $client iq request -type get -to $jid \
             -payload [j query -ns $NS_INFO {*}$nodeAttr] -command $done
+    }
+
+    # Describe's kept answers, given once the event loop is idle, or as the
+    # client goes (client.tcl shutdown, HandOver), as the iq layer answers
+    # what is still out.
+    variable Owed {}
+    variable OwedTimer ""
+    method handOwed {} {
+        if {$OwedTimer ne ""} { tacky::clock after cancel $OwedTimer; set OwedTimer "" }
+        set owed $Owed
+        set Owed {}
+        foreach cmd $owed {
+            if {[catch $cmd err]} { $self Log error "disco info: a kept answer's handler failed: $err" }
+        }
     }
 
     # The answer goes to the host, and on the bus as disco:<Info> -jid J

@@ -143,7 +143,7 @@ tacky::type tacky_messagestore {
     foreach {part names} {
         holes {
             {hole add} {hole remove} {hole removeBetween} {hole removeAboveArchived}
-            citizenBetween {hole above} {hole list}
+            citizenBetween {hole above} {hole list} HolesMoved
         }
         insert {
             store EphemeralRow relocate moveChat copyOf

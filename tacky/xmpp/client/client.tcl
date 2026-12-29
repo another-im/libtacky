@@ -612,6 +612,7 @@ tacky::type tacky_client {
         # which has no handler for its answer, and one unacknowledged be
         # replayed for nothing. A handler that asks again is refused.
         $iq configure -refuse "account handed over"
+        if {[$self has disco]} { catch {$self disco handOwed} }
         catch {$iq failAll "account handed over"}
         set conn ""
         set options(-enabled) 0
@@ -1328,6 +1329,7 @@ tacky::type tacky_client {
         # Off the network from here (-enabled, `write`): what the handlers
         # answered below would write is not held for a next session.
         $self configure -enabled 0
+        if {[$self has disco]} { catch {$self disco handOwed} }
         $iq failAll $reason
         set ShuttingDown 0
     }

@@ -876,6 +876,21 @@ test muc-a-refused-subject-is-told {the room's refusal of a subject of ours, by 
         list [expr {$id ne ""}] $::got
     } -result {1 {room@muc.example.com forbidden {Only moderators}}}
 
+test muc-a-refused-subject-that-puts-us-out {the refusal of a subject that says too that we are no longer in the room (110, role none) is both <SubjectFailed> and <Left>} \
+    {*}$muc_common \
+    -body {
+        set ::got {}
+        foreach e {<Left> <SubjectFailed>} { tacky listen muc $e [list apply {{e ev} { lappend ::got $e }} $e] }
+        muc_join room@muc.example.com me
+        c muc subject -jid room@muc.example.com -body "new topic"
+        c.conn feed [j message -from room@muc.example.com -type error -id [xsearch [lindex [c.conn get_written] end] -get @id] {
+            j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            j x -ns http://jabber.org/protocol/muc#user { j item -affiliation none -role none; j status -code 110 }
+        }]
+        update
+        lsort $::got
+    } -result {<Left> <SubjectFailed>}
+
 test muc-invite-refusal-only-from-its-room {an error bearing our invitation's id from anyone but its room is no refusal} \
     {*}$muc_common \
     -body {

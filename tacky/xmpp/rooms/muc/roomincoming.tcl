@@ -88,9 +88,11 @@ tacky::type tacky_muc_incoming {
     # which files anything from a bare jid into a 1:1 chat - a phantom
     # conversation with the room, holding whatever body the error echoed back.
     method TakeError {from stanza} {
-        if {[$muc InviteBounced $from $stanza] || [$muc SubjectRefused $from $stanza]} { return 1 }
+        if {[$muc InviteBounced $from $stanza]} { return 1 }
+        # A refused subject may say as well that we are out (OnRoomError).
+        set subject [$muc SubjectRefused $from $stanza]
         set room [jid norm [jid bare $from]]
-        if {![$muc IsKnown $room]} { return 0 }
+        if {![$muc IsKnown $room]} { return $subject }
         $self OnRoomError $room $stanza [expr {[jid resource $from] ne ""}]
         return 1
     }

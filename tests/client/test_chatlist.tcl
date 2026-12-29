@@ -2099,3 +2099,20 @@ test chatlist-more-unread-than-are-here {unread_more: a hole above the read poin
         {*}$ms markOwnRead alice@example.com 6000000
         lappend out [moreOf alice@example.com]
     } -result {{1 0} {1 1} {1 0} {1 0} {1 0} {1 1} {0 0}}
+
+test chatlist-more-unread-ends-with-a-page-stored-over-the-hole {a page stored over a hole, with a row we had in it, takes the hole and is told as <Holes>} \
+    {*}$chatlist_common -body {
+        set ms [list c message messagestore]
+        chatlist_chat_insert alice@example.com timestamp 1000000 server_id s1 from_jid alice@example.com
+        chatlist_chat_insert alice@example.com timestamp 5000000 server_id s5 from_jid alice@example.com
+        {*}$ms hole add alice@example.com older 5000000
+        set ::holes {}
+        c bus subscribe holesTest messagestore:<Holes> {apply {{args} { lappend ::holes $args }}}
+        set had [{*}$ms unreadMore alice@example.com]
+        {*}$ms store [lmap {ts id} {1000000 s1 3000000 s3 5000000 s5} {
+            dict create timestamp $ts chat_jid alice@example.com from_jid alice@example.com body $id \
+                server_id $id own_id "" raw_xml ""
+        }]
+        c bus unsubscribe holesTest
+        list $had [{*}$ms unreadMore alice@example.com] $::holes
+    } -result {1 0 {{-jids alice@example.com}}}

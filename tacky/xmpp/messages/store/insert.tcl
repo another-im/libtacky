@@ -26,6 +26,7 @@ tacky::type tacky_messagestore_insert {
         }
         set confirmed {}
         set inserted {}
+        set holed 0
         $db transaction {
             set batchMin ""
             set batchMax ""
@@ -145,9 +146,11 @@ tacky::type tacky_messagestore_insert {
             if {$hadRealOverlap || ($hadDeleted && [llength $inserted])} {
                 $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
                     AND kind='hole' AND timestamp > $batchMin AND timestamp < $batchMax}
+                set holed [$db changes]
             }
             $ms FlushMarks
         }
+        if {$holed} { $ms HolesMoved [list $jid] }
         if {$options(-client) ne "" && [llength $inserted]} {
             # -expiring: whether a row stored has a countdown running, the
             # only rows ephemeral's timer (Arm) has to look again for;
