@@ -39,7 +39,7 @@ HOST_GOALS    := help subtree-push subtree-dry-run docker-windows test-tacky-pro
                  test-tacky-mongooseim test-tacky-openfire test-tacky-rigs gate \
                  test-integration host-swift ios-ext-libs ios-lib \
                  android-ext-libs android-lib webrtc-android webrtc-macos
-WINDOWS_GOALS := win-ext-libs win-lib
+WINDOWS_GOALS := win-ext-libs win-lib win-tackyd
 GOALS         := $(or $(MAKECMDGOALS),all)
 DELEGATE      := $(if $(IN_CONTAINER)$(HOST)$(filter-out 0,$(MAKELEVEL)),,$(filter-out $(HOST_GOALS),$(GOALS)))
 
@@ -481,7 +481,8 @@ host-swift:
 	$(MAKE) -f $(TACKY_DIR)/platforms/ios.mk TACKY_DIR=$(TACKY_DIR) libtacky-ios
 
 ## docker-windows: from the host, what a Windows host links and ships --
-##   dist/libtacky-win.a (platforms/windows.mk: MinGW-w64) and
+##   dist/libtacky-win.a (platforms/windows.mk: MinGW-w64),
+##   dist/tackyd-json.exe (the daemon over it) and
 ##   dist/libtackymedia_webrtc-win.dll (tacky-media's win-webrtc:
 ##   clang-cl, the MSVC CRT from xwin) -- in libtacky's Windows image
 ##   (docker/windows.Dockerfile), every tree under _build/windows
@@ -1154,6 +1155,17 @@ win-lib:
 	@mkdir -p dist
 	cp -f $(W_BASEDIR)/_build-win/libtacky.a dist/libtacky-win.a
 	@echo "dist/libtacky-win.a ready"
+
+# tackyd-json for Windows: embed/tackyd.c over that archive, one file that
+# needs no DLL but Windows' own (-static: libgcc, winpthread and ssp in it).
+# Calls want libtackymedia_webrtc.dll, by --webrtc-lib, as everywhere.
+.PHONY: win-tackyd
+win-tackyd: dist/tackyd-json.exe
+dist/tackyd-json.exe: embed/tackyd.c embed/tacky.h dist/libtacky-win.a
+	mkdir -p $(WIN_BUILD)
+	$(W_CC) -O2 -Wall -Wextra $(EMBED_CFLAGS) -c -o $(WIN_BUILD)/tackyd.o embed/tackyd.c
+	$(W_CXX) -static -mconsole -s -o $@ $(WIN_BUILD)/tackyd.o dist/libtacky-win.a $(RELEASE_LIBS_PRIVATE_windows) -lshell32
+	@echo "$@ ready"
 
 # The release archives (release.mk: make release).
 include $(TACKY_DIR)/release.mk

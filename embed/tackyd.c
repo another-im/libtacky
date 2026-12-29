@@ -21,19 +21,32 @@
  * events notwithstanding: tacky_destroy waits for a callback in flight, and
  * this one returns. A reader gone (EPIPE; SIGPIPE is ignored) drops the
  * frames too.
+ *
+ * On Windows (dist/tackyd-json.exe) the same holds with what is there
+ * instead: Ctrl-C, Ctrl-Break and the console's close stop it as the signals
+ * do; a parent with no console ends stdin. The arguments are taken as UTF-16
+ * and given on as UTF-8.
  */
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#ifndef _WIN32
 #include <poll.h>
+#endif
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
 #include <sys/select.h>
 #include <unistd.h>
+#endif
 
 #include "tacky.h"
 
@@ -48,8 +61,95 @@
 /* A frame is written as two pieces; the lock keeps them together. */
 static pthread_mutex_t out_lock = PTHREAD_MUTEX_INITIALIZER;
 static int out_dead;                /* under out_lock: frames are dropped */
-static volatile sig_atomic_t stopped;
 static atomic_int stopping;         /* the loop is over: writes are bounded */
+
+#ifdef _WIN32
+/* Nothing here waits in a call that cannot be left: a ReadFile and a
+ * WriteFile each have a thread of their own, and the process ends over one
+ * that is still waiting. (Cancelling them is no answer: it needs a driver
+ * that takes it, and hits nothing between two calls.) */
+static HANDLE in_h, out_h;
+static HANDLE stop_ev;              /* a console event, or the reader is done */
+static HANDLE ended_ev;             /* the backend is destroyed */
+static CRITICAL_SECTION send_lock;  /* the reader's tacky_send against the stop */
+static int closed;                  /* under send_lock: no more tacky_send */
+static int read_status;
+static HANDLE out_free;             /* signalled: the writer has no frame */
+static HANDLE out_full;             /* signalled: it has one */
+static char *out_frame;
+static size_t out_len;
+static atomic_ulong out_moved;      /* the writer's pieces, to see it move */
+static atomic_int out_failed;
+
+static DWORD WINAPI write_frames(LPVOID arg) {
+    (void)arg;
+    for (;;) {
+        size_t at = 0;
+
+        WaitForSingleObject(out_full, INFINITE);
+        while (at < out_len && !atomic_load(&out_failed)) {
+            DWORD w = 0;
+
+            if (!WriteFile(out_h, out_frame + at, out_len - at > CHUNK ? CHUNK : (DWORD)(out_len - at), &w, NULL)) {
+                atomic_store(&out_failed, (int)GetLastError());
+            } else if (w == 0) {
+                Sleep(10);          /* a non-blocking pipe that is full */
+            } else {
+                atomic_fetch_add(&out_moved, 1);
+            }
+            at += w;
+        }
+        free(out_frame);
+        SetEvent(out_free);
+    }
+    return 0;
+}
+
+/* Until the writer has no frame: 1, or 0 once, stopping, it has not moved
+ * for STOP_WRITE_MS. */
+static int out_ready(void) {
+    unsigned long moved = atomic_load(&out_moved), now;
+    int still = 0;
+
+    while (WaitForSingleObject(out_free, 50) == WAIT_TIMEOUT) {
+        now = atomic_load(&out_moved);
+        still = atomic_load(&stopping) && now == moved ? still + 50 : 0;
+        moved = now;
+        if (still >= STOP_WRITE_MS) return 0;
+    }
+    return 1;
+}
+
+static void on_emit(void *ud, const char *json, size_t len) {
+    char head[32];
+    size_t hn = (size_t)snprintf(head, sizeof head, "%llu\n", (unsigned long long)len);
+    int dead = 0, error = 0;
+
+    (void)ud;
+    pthread_mutex_lock(&out_lock);
+    if (!out_dead) {
+        if (!out_ready()) {
+            dead = 1;
+        } else if ((error = atomic_load(&out_failed)) != 0 || !(out_frame = malloc(hn + len))) {
+            dead = 1;
+            SetEvent(out_free);
+        } else {
+            memcpy(out_frame, head, hn);
+            memcpy(out_frame + hn, json, len);
+            out_len = hn + len;
+            SetEvent(out_full);
+        }
+    }
+    if (dead) {
+        out_dead = 1;
+        if (error) fprintf(stderr, "tackyd-json: writing stdout: error %d: frames to stdout are dropped from here on\n", error);
+        else fprintf(stderr, "tackyd-json: %s: frames to stdout are dropped from here on\n",
+                     atomic_load(&stopping) ? "stopping, and stdout takes nothing" : "out of memory");
+    }
+    pthread_mutex_unlock(&out_lock);
+}
+#else
+static volatile sig_atomic_t stopped;
 static int wake[2] = { -1, -1 };    /* written once stopping: a wait ends */
 
 /* n bytes to stdout: 0, or -1 when it failed or, stopping, waited too long. */
@@ -90,11 +190,7 @@ static void on_emit(void *ud, const char *json, size_t len) {
     }
     pthread_mutex_unlock(&out_lock);
 }
-
-static void on_signal(int sig) {
-    (void)sig;
-    stopped = 1;
-}
+#endif
 
 /* Hands every whole frame in buf[0..*have) to the backend and keeps the
  * rest. Returns 0, or 1 when the stream is out of step. */
@@ -126,6 +222,127 @@ static int take_frames(tacky *t, char *buf, size_t *have) {
         *have -= at;
     }
     return 0;
+}
+
+#ifdef _WIN32
+/* Ctrl-C, Ctrl-Break, the console closed, on a thread of the system's. For
+ * the last the process ends as this returns, so it waits for the backend's
+ * destroy (Windows allows it about five seconds). */
+static BOOL WINAPI on_console(DWORD what) {
+    SetEvent(stop_ev);
+    if (what != CTRL_C_EVENT && what != CTRL_BREAK_EVENT) WaitForSingleObject(ended_ev, STOP_DESTROY_MS);
+    return TRUE;
+}
+
+/* The reader's thread: stdin until its end, a stream out of step, or the stop. */
+static DWORD WINAPI read_stdin(LPVOID arg) {
+    char *buf = NULL;
+    size_t have = 0, cap = 0;
+
+    while (read_status == 0) {
+        DWORD n = 0, e = 0;
+        int stop;
+
+        if (cap - have < CHUNK && !(buf = realloc(buf, cap = 2 * cap + CHUNK))) {
+            fprintf(stderr, "tackyd-json: out of memory\n");
+            read_status = 1;
+            break;
+        }
+        if (!ReadFile(in_h, buf + have, cap - have > (1u << 30) ? 1u << 30 : (DWORD)(cap - have), &n, NULL)) {
+            e = GetLastError();
+            n = 0;
+            /* (Ctrl-C at a console ends the read under way) */
+            if (e == ERROR_OPERATION_ABORTED) continue;
+            if (e != ERROR_BROKEN_PIPE && e != ERROR_HANDLE_EOF) {
+                fprintf(stderr, "tackyd-json: reading stdin: error %lu\n", (unsigned long)e);
+                read_status = 1;
+                break;
+            }
+        }
+        if (n == 0) {  /* the end of stdin */
+            if (have > 0) {
+                fprintf(stderr, "tackyd-json: stdin ended inside a frame (%llu bytes of it dropped)\n",
+                        (unsigned long long)have);
+                read_status = 1;
+            }
+            break;
+        }
+        have += n;
+        EnterCriticalSection(&send_lock);
+        stop = closed;
+        if (!stop) read_status = take_frames(arg, buf, &have);
+        LeaveCriticalSection(&send_lock);
+        if (stop) return 0;
+    }
+    SetEvent(stop_ev);
+    return 0;
+}
+
+/* The command line's arguments but the first, as UTF-8, NULL after the last. */
+static char **arguments(void) {
+    int n = 0, i;
+    wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+    char **out = w ? calloc((size_t)n + 1, sizeof *out) : NULL;
+
+    for (i = 1; out && i < n; i++) {
+        int len = WideCharToMultiByte(CP_UTF8, 0, w[i], -1, NULL, 0, NULL, NULL);
+        if (len <= 0 || !(out[i - 1] = malloc((size_t)len))) return NULL;
+        WideCharToMultiByte(CP_UTF8, 0, w[i], -1, out[i - 1], len, NULL, NULL);
+    }
+    if (w) LocalFree(w);
+    return out;
+}
+
+int main(void) {
+    char **args = arguments();
+    int status;
+    tacky *t;
+
+    if (!args) { fprintf(stderr, "tackyd-json: the arguments could not be read\n"); return 1; }
+    in_h = GetStdHandle(STD_INPUT_HANDLE);
+    if (!in_h || in_h == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "tackyd-json: stdin is not open: there is nothing to read requests from\n");
+        return 1;
+    }
+    out_h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!out_h || out_h == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "tackyd-json: stdout is not open: there is nowhere to answer\n");
+        return 1;
+    }
+    InitializeCriticalSection(&send_lock);
+    stop_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ended_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    out_free = CreateEventW(NULL, FALSE, TRUE, NULL);
+    out_full = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!stop_ev || !ended_ev || !out_free || !out_full || !CreateThread(NULL, 0, write_frames, NULL, 0, NULL)) {
+        fprintf(stderr, "tackyd-json: cannot start: error %lu\n", (unsigned long)GetLastError());
+        return 1;
+    }
+    t = tacky_create((const char *const *)args, on_emit, NULL);
+    if (!t) { fprintf(stderr, "tackyd-json: cannot start the backend\n"); return 1; }
+    SetConsoleCtrlHandler(on_console, TRUE);
+    if (!CreateThread(NULL, 0, read_stdin, t, 0, NULL)) {
+        fprintf(stderr, "tackyd-json: cannot start: error %lu\n", (unsigned long)GetLastError());
+        read_status = 1;
+        SetEvent(stop_ev);
+    }
+    WaitForSingleObject(stop_ev, INFINITE);
+    atomic_store(&stopping, 1);
+    EnterCriticalSection(&send_lock);
+    closed = 1;
+    status = read_status;
+    LeaveCriticalSection(&send_lock);
+    tacky_destroy_wait(t, STOP_DESTROY_MS);
+    /* The last frame, unless nobody takes it. */
+    out_ready();
+    SetEvent(ended_ev);
+    fflush(stderr);
+    ExitProcess((UINT)status);
+}
+#else
+static void on_signal(int sig) {
+    (void)sig;
+    stopped = 1;
 }
 
 int main(int argc, char **argv) {
@@ -205,3 +422,4 @@ int main(int argc, char **argv) {
     free(buf);
     return status;
 }
+#endif

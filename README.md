@@ -12,7 +12,8 @@ contributors stays under its authors' own notices.
 ## What you get
 
 - `dist/libtacky.a`: the whole library, Tcl included, behind `embed/tacky.h`.
-- `dist/tackyd-json`: the same library over stdin and stdout.
+- `dist/tackyd-json`: the same library over stdin and stdout; for Windows
+  `dist/tackyd-json.exe` (`make docker-windows`).
 - A wasm build for a browser worker (`make wasm`).
 - Builds for Linux, Windows, Android and iOS (`platforms/`).
 - Tcl packages under `tacky::*`: session, client, component, HTTP, and

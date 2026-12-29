@@ -4,11 +4,15 @@
 # --error-detail. examples/tackyd-json/test.tcl speaks the
 # protocol to it; this file checks the framing embed/tackyd.c does itself.
 #
-#   tclsh9.0 tests/tackyd.tcl path-to-tackyd-json
+#   tclsh9.0 tests/tackyd.tcl path-to-tackyd-json ?signals 0|1?
+#
+# signals 0 is for the Windows daemon under wine, by a script that runs
+# `wine dist/tackyd-json.exe "$@"`: no signal reaches it, nor a closed stdin.
 #
 # Each case starts a daemon of its own and waits for its exit status.
 
 set bin [lindex $argv 0]
+set signals [expr {[llength $argv] > 1 ? [lindex $argv 1] : 1}]
 set dir [file join [file tempdir] tackyd-ends-[pid]]
 file mkdir $dir
 set fails 0
@@ -109,6 +113,25 @@ check "a frame larger than one read comes back whole" {[string length [reply $p 
 close $p write
 check "the end of stdin exits 0" {[status $p] == 0}
 
+# A parent that stops reading and closes stdin: the replies fill the pipe, a
+# write waits, and the stop bounds it all the same.
+set p [start]
+set big [string repeat x 300000]
+puts -nonewline $p [frame "\[\"setting\",\"set\",{\"key\":\"big\",\"value\":\"$big\"}\]"]
+for {set i 10} {$i < 14} {incr i} {
+    puts -nonewline $p [frame "\[\"setting\",\"get\",{\"key\":\"big\"},$i\]"]
+}
+after 2000
+set pid [pid $p]
+set t0 [clock milliseconds]
+close $p write
+set gone [exits_within $pid 15000]
+set took [expr {[clock milliseconds] - $t0}]
+if {!$gone} { catch {exec kill -KILL $pid} }
+check "a parent that stopped reading and closes stdin sees the daemon exit ($took ms)" {$gone && $took < 6000}
+check "with 0" {[status $p] == 0}
+
+if {$signals} {
 # SIGTERM, with stdin still open.
 set p [start]
 puts -nonewline $p [frame {["account","list",{},1]}]
@@ -139,6 +162,7 @@ fconfigure $p -blocking 0
 catch {read $p}
 fconfigure $p -blocking 1
 check "and exit 0" {[status $p] == 0}
+}
 
 # The end of stdin inside a frame: the part is dropped, said so, and the
 # exit is 1.
@@ -154,10 +178,12 @@ check "and says so" {[string match "*stdin ended inside a frame*" [slurp $err]]}
 # Started with stdin closed: there is nothing to read, said so, exit 1 --
 # not a loop on a descriptor that is not there (or one some other open took
 # the number of).
+if {$signals} {
 set p [open "|[list sh -c {exec "$0" "$@" <&-} $bin {*}[daemon_args]] 2>$err" r]
 check "a daemon started with stdin closed exits" {[exits_within [pid $p] 10000]}
 catch {exec kill -KILL [pid $p]}
 check "with 1, saying why" {[status $p] == 1 && [string match "*stdin is not open*" [slurp $err]]}
+}
 
 # A frame of 128 MiB arriving over two thousand reads: taken as fast as it
 # arrives (each read is not followed by a copy of everything held so far).

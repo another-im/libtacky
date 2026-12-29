@@ -100,7 +100,11 @@ browser backend `wasm/` (when emcc is there; `WASM=0` leaves it out) and
 `SHA256SUMS`. Beside it `libtacky-<version>-wasm.tar.zst`, the browser
 backend alone, and `tackyd-json-<version>-linux-x86_64`. `make
 release-android` and `make release-windows` package what `android-lib`
-with `webrtc-android`, or `docker-windows`, left in `dist/`.
+with `webrtc-android`, or `docker-windows`, left in `dist/`. `make
+release-tackyd-windows` adds the daemon for Windows alone,
+`tackyd-json-<version>-windows-x86_64.exe`, one file with no DLL beside it;
+calls need `libtackymedia_webrtc.dll` of the Windows package
+(`--webrtc-lib`).
 
 The Linux files run on glibc 2.34 and later (Debian 12, Ubuntu 22.04,
 EL9). `make release` builds them in an image of its own, Rocky Linux 9

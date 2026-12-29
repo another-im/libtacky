@@ -123,6 +123,13 @@ NOTICES_SQLCIPHER := --part 'SQLCipher|$(SQLCIPHER_VER)|$(SQLCIPHER_TAR):LICENSE
     --part 'SQLite (in SQLCipher)|$(SQLCIPHER_VER)|$(SQLCIPHER_TAR):SQLITE_LICENSE.md'
 NOTICES_LIBRESSL := --part 'LibreSSL|$(LIBRESSL_VER)|$(LIBRESSL_TAR):COPYING'
 NOTICES_ZLIB := --part 'zlib (in Tcl)|$(TCL_VER)|$(DEPSDIR)/$(TCL_TAR):compat/zlib/LICENSE'
+# The MinGW runtime linked into tackyd-json.exe, its texts as
+# docker/in-image-windows.sh leaves them from the toolchain's packages.
+MINGW_LICENCES ?= $(abspath _build/windows/licences)
+MINGW_VER       = $(shell cat $(MINGW_LICENCES)/VERSION 2>/dev/null)
+NOTICES_MINGW   = --part 'mingw-w64 runtime|$(MINGW_VER)|$(MINGW_LICENCES)/crt/COPYING|$(MINGW_LICENCES)/crt/DISCLAIMER|$(MINGW_LICENCES)/crt/DISCLAIMER.PD' \
+    --part 'winpthreads|$(MINGW_VER)|$(MINGW_LICENCES)/winpthreads/COPYING' \
+    --part 'libgcc, libssp and libstdc++|$(shell cat $(MINGW_LICENCES)/VERSION.gcc 2>/dev/null)|$(MINGW_LICENCES)/gcc/COPYING3|$(MINGW_LICENCES)/gcc/COPYING.RUNTIME'
 # The crates merged into an archive: $(call notices-crates,TARGET[,core's cargo flags])
 notices-crates = --rust-doc '$(RELEASE_RUST_DOC)' --crates '$(TACKY_CORE_DIR)/Cargo.toml|$(1)|$(2)' \
     $(foreach c,tacky-crypto $(foreach p,$(filter-out matrixrtc chatmail,$(PROTOCOLS)),tacky-$(p)),--crates '$(TACKY_DIR)/$(c)/Cargo.toml|$(1)|')
@@ -140,7 +147,7 @@ PYTHON3 ?= python3
 # where the image has no zstd program).
 TARZST = $(PYTHON3) $(TACKY_DIR)/tools/release/tarzst.py
 
-.PHONY: release release-build release-wasm release-glibc release-android release-windows install fetch vendor wasm-core
+.PHONY: release release-build release-wasm release-glibc release-android release-windows release-tackyd-windows install fetch vendor wasm-core
 
 ## wasm-core: only tacky-core for wasm32-unknown-emscripten, release
 ##   (platforms/wasm.mk's lib/libtacky_core.a under dist/wasm)
@@ -209,6 +216,9 @@ release: release-build release-glibc handbook
 ##   dist/ (libtacky-<ver>-android-arm64 / -windows-x86_64 and .tar.zst);
 ##   their THIRD-PARTY reads the crates and tarballs of this clone, which
 ##   `make fetch` leaves
+## release-tackyd-windows: dist/tackyd-json.exe (docker-windows) as
+##   tackyd-json-<ver>-windows-x86_64.exe and its THIRD-PARTY;
+##   release-windows makes it too
 release-android:
 	@for f in dist/libtacky-android.a dist/libtackymedia_webrtc-android.so dist/webrtc-android.jar; do \
 	    test -f $$f || { echo "release-android: no $$f (make android-lib webrtc-android in the android image)" >&2; exit 1; }; done
@@ -227,7 +237,16 @@ release-android:
 
 # docker/in-image-windows.sh's own copy of the prebuilt.
 RELEASE_WINDOWS_WEBRTC ?= $(abspath _build/windows/webrtc)
-release-windows:
+release-tackyd-windows:
+	@test -f dist/tackyd-json.exe || { echo "release-tackyd-windows: no dist/tackyd-json.exe (make docker-windows)" >&2; exit 1; }
+	mkdir -p $(RELEASE_DIR)
+	$(NOTICES_PY) --out $(RELEASE_NOTICES)/tackyd-json-windows --title 'tackyd-json of $(NOTICES_TITLE) (windows-x86_64)' \
+	    $(NOTICES_ARCHIVE) $(NOTICES_ZLIB) $(NOTICES_MINGW) $(call notices-crates,x86_64-pc-windows-gnu)
+	cp -f dist/tackyd-json.exe $(RELEASE_DIR)/tackyd-json-$(RELEASE_VERSION)-windows-x86_64.exe
+	cp -f $(RELEASE_NOTICES)/tackyd-json-windows $(RELEASE_DIR)/tackyd-json-$(RELEASE_VERSION)-windows-x86_64.THIRD-PARTY
+	cd $(RELEASE_DIR) && sha256sum $$(ls *.tar.zst tackyd-json-* 2>/dev/null) > SHA256SUMS
+
+release-windows: release-tackyd-windows
 	@for f in dist/libtacky-win.a dist/libtackymedia_webrtc-win.dll; do \
 	    test -f $$f || { echo "release-windows: no $$f (make docker-windows)" >&2; exit 1; }; done
 	$(NOTICES_PY) --out $(RELEASE_NOTICES)/windows-x86_64/THIRD-PARTY --title '$(NOTICES_TITLE) (windows-x86_64)' \

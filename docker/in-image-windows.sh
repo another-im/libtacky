@@ -7,7 +7,8 @@
 #      staticlibs cross-built with MinGW-w64, then the
 #      Makefile's win-lib -> dist/libtacky-win.a (Windows is webrtc-only
 #      since 2026-10-05; the archive carries the binding tacky::media::rtc,
-#      which opens the DLL of step 2 by path)
+#      which opens the DLL of step 2 by path); then win-tackyd, the JSON
+#      daemon over it -> dist/tackyd-json.exe
 #   2. tacky-media's win-webrtc: libtackymedia_webrtc, the libwebrtc
 #      implementation of the media header, clang-cl over the MSVC CRT that
 #      xwin lays down -> dist/libtackymedia_webrtc-win.dll
@@ -62,6 +63,19 @@ if [ "$goal" != webrtc ]; then
     # 2026-10-25 #27). nm prints each member as "\nNAME:" then its symbols.
     awk '/^$/ {m=""} /^[^ ].*:$/ {m=$0} m=="shim.o:" && / U Tackymedia_Init$/ {f=1} END {exit !f}' <<<"$nm_out" \
         || { echo "in-image-windows.sh: the archive's shim.o does not call Tackymedia_Init (a stale shim)" >&2; exit 1; }
+    echo "==> the daemon (win-tackyd)"
+    make HOST=1 JOBS="$J" WIN_BUILD="$W/tacky" win-tackyd
+    # One file: nothing but Windows' own DLLs is asked for.
+    exe_p=$(x86_64-w64-mingw32-objdump -p dist/tackyd-json.exe)
+    ! grep -iq 'DLL Name: \(libstdc++\|libgcc\|libwinpthread\|libssp\|zlib\)' <<<"$exe_p" \
+        || { echo "in-image-windows.sh: dist/tackyd-json.exe asks for a MinGW runtime DLL" >&2; exit 1; }
+    # The licence texts of what -static put into it (release.mk NOTICES_MINGW).
+    for p in crt winpthreads gcc; do
+        mkdir -p "$W/licences/$p"
+        cp -f "/usr/share/licenses/mingw64-$p"/* "$W/licences/$p/"
+    done
+    rpm -q --qf '%{VERSION}' mingw64-crt > "$W/licences/VERSION"
+    rpm -q --qf '%{VERSION}' mingw64-gcc > "$W/licences/VERSION.gcc"
     [ "$goal" = lib ] && { ls -l dist/libtacky-win.a; exit 0; }
 fi
 
@@ -87,6 +101,6 @@ grep -q ' tacky_media_open$' <<<"$pe_p" \
 
 echo "==> done"
 out=("$dll")
-[ "$goal" = webrtc ] || out=(dist/libtacky-win.a "$dll")
+[ "$goal" = webrtc ] || out=(dist/libtacky-win.a dist/tackyd-json.exe "$dll")
 ls -l "${out[@]}"
 sha256sum "${out[@]}"
