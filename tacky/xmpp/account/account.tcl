@@ -1297,7 +1297,7 @@ tacky::type tacky_account {
         if {$name eq [$self ChosenResource $jid]} return
         if {$name eq ""} {
             set op [::tacky::core::storage::op_module_delete $id account resource]
-            set res [if {$options(-client-name) ne ""} {string cat $options(-client-name)} else {GenResource}]
+            set res [$self ResourceFor ""]
         } else {
             set op [::tacky::core::storage::op_module_put_text $id account resource $name]
             set res $name
@@ -1308,9 +1308,12 @@ tacky::type tacky_account {
     }
 
     # Stable per-account resource: the user's own where there is one
-    # (ChosenResource). With a -client-name it is that name
-    # verbatim ("Example (Qt)"); a stored resource from before the name,
-    # or from another host's build, is replaced once. Without one it is
+    # (ChosenResource). With a -client-name it is that name and a random
+    # number ("Example (Qt) 482913", since 1.5): with the name alone every
+    # device of an account asked for the same one, and where Bind 2 does not
+    # make it unlike, each threw the one before off its stream. One stored
+    # as the name alone stays; one from before the name, or from another
+    # host's build, is replaced once. Without a name it is
     # tacky.<hex>, generated and persisted on first use. Either kind is
     # reused across reconnects; see reroll_resource for conflicts.
     tackymethod resource {args} {
@@ -1330,8 +1333,9 @@ tacky::type tacky_account {
 
     # A resource the server refused as taken (a bind's <conflict/>), or one
     # another stream took (a stream <conflict/>, client.tcl OnReplaced): with a client
-    # name, the name plus a counter ("Example (Qt) 2", then 3, ...), so
-    # two desktops of one user stay apart and readable; without one, a fresh
+    # name, the number after it counted on ("Example (Qt) 482914"; of the
+    # name alone "Example (Qt) 2", then 3), so two desktops of one user
+    # stay apart and readable; without one, a fresh
     # tacky.<hex>. Persisted, as the first one was.
     tackymethod reroll_resource {args} {
         set jid [dict get $args -acc]
@@ -1356,7 +1360,8 @@ tacky::type tacky_account {
             return [GenResource]
         }
         if {$stored eq $name || [IsNumbered $name $stored]} { return $stored }
-        return $name
+        if {$chosen ne ""} { return $name }
+        return "$name [expr {200000 + int(rand()*800000)}]"
     }
 
     method NextResource {stored {chosen ""}} {

@@ -16,6 +16,7 @@ Fixes
 - calls: who answered a video call with the camera on was not seen by a caller that takes video and sends none, until the camera was switched off and on again
 - muxvoice: a guest without OMEMO who joined a member who was alone in the voice channel was never let in (#192)
 - omemo: on Openfire up to 5.1 a new device stood on no OMEMO list for half a minute or more, and nobody could write to it encrypted meanwhile (since 1.5-rc7). Its first bundle was published before the server had said what it takes, with a value such an Openfire never answers. A bundle that goes unanswered for 5 seconds is now looked for and published again
+- account: each installation asks for a resource of its own, the client's name and a random number. All of an account's devices asked for the same one, so on a server without Bind 2 each threw the one before off. One stored already stays
 - shared: an item published to another audience stayed readable for the old one when the server's event came before its answer (#194)
 
 ## 1.5-rc8 — 2026-12-29

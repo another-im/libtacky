@@ -173,8 +173,10 @@ tacky_test account-reroll-changes {reroll_resource yields a new persisted resour
     } -result 1
 
 # With a -client-name (backend's, what the hosts pass: "Example (Qt)") the
-# resource is that name, a stored resource of another kind is replaced once,
-# and a conflict rerolls to "<name> 2", "<name> 3", ... (account.tcl).
+# resource is that name and a random number, so that no two devices of an
+# account ask for one; a stored resource of another kind is replaced once,
+# one that is the name alone stays, and a conflict counts the number on
+# (account.tcl).
 set named {
     -backend-args {-client-name {Example (Qt)}}
     -setup {
@@ -183,28 +185,37 @@ set named {
     }
 }
 
-tacky_test account-resource-client-name {resource is the client name verbatim} \
+tacky_test account-resource-client-name {resource is the client name and a number of six digits, stored, the same at each call and another at each installation} \
     {*}$named \
     -body {
-        wait_call tacky account resource -acc user@example.com
-    } -result {Example (Qt)}
+        set a [wait_call tacky account resource -acc user@example.com]
+        set again [wait_call tacky account resource -acc user@example.com]
+        set stored [wait_call tacky account get -acc user@example.com -field resource]
+        tacky account add -acc other@example.com
+        set b [wait_call tacky account resource -acc other@example.com]
+        list [regexp {^Example \(Qt\) [2-9][0-9]{5}$} $a] [expr {$a eq $again}] [expr {$a eq $stored}] [expr {$a ne $b}]
+    } -result {1 1 1 1}
 
-tacky_test account-resource-client-name-persisted {the client name is what the row stores} \
+tacky_test account-reroll-numbers {a conflict counts the number on, kept afterwards} \
     {*}$named \
     -body {
-        wait_call tacky account resource -acc user@example.com
-        wait_call tacky account get -acc user@example.com -field resource
-    } -result {Example (Qt)}
-
-tacky_test account-reroll-numbers {a conflict rerolls to the name with a counter, kept afterwards} \
-    {*}$named \
-    -body {
-        wait_call tacky account resource -acc user@example.com
+        set r [wait_call tacky account resource -acc user@example.com]
         set a [wait_call tacky account reroll_resource -acc user@example.com]
         set b [wait_call tacky account reroll_resource -acc user@example.com]
         set c [wait_call tacky account resource -acc user@example.com]
-        list $a $b $c
-    } -result {{Example (Qt) 2} {Example (Qt) 3} {Example (Qt) 3}}
+        set n [lindex $r end]
+        list [expr {[lindex $a end] - $n}] [expr {[lindex $b end] - $n}] [expr {$b eq $c}]
+    } -result {1 2 1}
+
+tacky_test account-resource-name-alone-stays {a resource stored as the client name alone, as before 1.5, stays, and a conflict makes it "<name> 2"} \
+    {*}$named -modes direct \
+    -body {
+        set acct [set [tacky info vars account]]
+        [$acct cget -store] commit [list \
+            [::tacky::core::storage::op_account_settings [$acct Id user@example.com] -resource {Example (Qt)}]]
+        list [wait_call tacky account resource -acc user@example.com] \
+            [wait_call tacky account reroll_resource -acc user@example.com]
+    } -result {{Example (Qt)} {Example (Qt) 2}}
 
 tacky_test account-resource-chosen {`set -resource` is asked for instead of the client name, survives a reroll with a counter, and an empty one goes back; one no JID can carry is refused and changes nothing} \
     {*}$named -modes direct \
@@ -220,9 +231,9 @@ tacky_test account-resource-chosen {`set -resource` is asked for instead of the 
         }
         lappend out [res]
         tacky account set -acc user@example.com -resource ""
-        lappend out [res]
+        lappend out [regexp {^Example \(Qt\) [2-9][0-9]{5}$} [res]]
     } -cleanup { catch {rename res {}} } \
-    -result {{my desk} {my desk} {my desk 2} {my desk 2} 1 1 {my desk 2} {Example (Qt)}}
+    -result {{my desk} {my desk} {my desk 2} {my desk 2} 1 1 {my desk 2} 1}
 
 tacky_test account-resource-chosen-without-a-client-name {without a client name an empty -resource goes back to a random one} \
     {*}$common -modes direct \
@@ -250,8 +261,8 @@ tacky_test account-resource-replaces-old-kind {a stored tacky.<hex> resource is 
         set acct [set [tacky info vars account]]
         [$acct cget -store] commit [list \
             [::tacky::core::storage::op_account_settings [$acct Id user@example.com] -resource tacky.0badf00d]]
-        wait_call tacky account resource -acc user@example.com
-    } -result {Example (Qt)}
+        regexp {^Example \(Qt\) [2-9][0-9]{5}$} [wait_call tacky account resource -acc user@example.com]
+    } -result 1
 
 # -- websocket_url ---------------------------------------------------------
 # The endpoint an account dials instead of its domain's TCP port (RFC 7395);
