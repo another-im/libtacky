@@ -387,7 +387,7 @@ tacky::type tacky_message_roomwalks {
         }
         # (Left meanwhile: OnMucPeek closes it, whatever the answer.)
         if {[dict getdef $mamResult last ""] eq ""} { dict set mamResult last $from }
-        $self OnMucPeek $roomChatJid $run $mamResult 1
+        $self OnMucPeek $roomChatJid $run $mamResult $from
     }
 
     # A room left (OnMucLeft): $roomJid as muc named it.
@@ -694,9 +694,11 @@ tacky::type tacky_message_roomwalks {
     # below it marks the span between, which paging fills on demand until
     # the room's walk, put in line here, comes through it.
     #
-    # $onward 1: no peek but all that followed where the room was read to
-    # (OnMucOnward).
-    method OnMucPeek {roomChatJid run mamResult {onward 0}} {
+    # $onward: no peek but all that followed this id, where the room was read
+    # to (OnMucOnward). Its row, which the page does not bring, is what the
+    # page's first line comes after: one that came live stands at its
+    # arrival, above a line the archive stamps at the whole second.
+    method OnMucPeek {roomChatJid run mamResult {onward ""}} {
         if {![$syncs current $roomChatJid $run]} return
         if {![dict exists $RoomWalkStart $roomChatJid]} {
             # Left while the page was in flight (OnMucLeft): nothing to
@@ -734,13 +736,13 @@ tacky::type tacky_message_roomwalks {
         # the room's newest the moment they are in.
         $self PageComes $roomChatJid
         $store transaction {
-            lassign [$archivepage fileAhead $mamResult $roomChatJid "" 1] perChatCount floor mins top - firsts
+            lassign [$archivepage fileAhead $mamResult $roomChatJid "" 1 "" 0 $onward] perChatCount floor mins top - firsts
             # From a stored id the page closes the gap by holding it: a
             # live row's stamp is our clock's, and the page's floor the
             # server's, so the two say nothing of order between them --
             # nor does the server's `complete` under the page's start
             # bound, our clock's too (RoomPeekStart).
-            if {$onward} {
+            if {$onward ne ""} {
                 set gap 0
             } elseif {[dict get $start mode] eq "after"} {
                 set gap [expr {[dict get $start value] ni [ProvenIds $mamResult]}]

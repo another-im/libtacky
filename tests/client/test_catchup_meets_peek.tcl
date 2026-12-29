@@ -281,4 +281,25 @@ test catchup-meets-peek-a-room-asks-nothing-twice \
             [::meet::holes $::meet::room?join] [$::_client message roomwalks syncing $::meet::room?join]
     } -result {2 r120 1 0 0}
 
+test catchup-meets-peek-a-room-asked-onward-goes-below-its-live-line \
+    {a line came live and the phone locked; the next two, of the same second by the archive's whole-second stamps, are asked after it at the unlock: they stand below it} \
+    {*}$meetEnv -body {
+        ::meet::read
+        ::meet::back
+        ::meet::join
+        ::meet::serve
+        set us [expr {[clock microseconds] / 1000000 * 1000000}]
+        set msg {{i} { j message -type groupchat -from $::meet::room/bob -id g$i {
+            j body -body "said $i"
+            j stanza-id -ns urn:xmpp:sid:0 -id r$i -by $::meet::room
+        } }}
+        $::_client conn feed [apply $msg 1]
+        foreach i {1 2 3} { ::meet::put $::meet::room r$i $us [apply $msg $i] }
+        # As the unlock's join has it, the room read to r1 by this session.
+        oo::objdefine $::_client.message.roomwalks { method OnwardFrom {args} { return r1 }; export OnwardFrom }
+        $::_client message roomwalks catchUp $::meet::room?join
+        ::meet::serve
+        list [lindex $::meet::afters end] [::meet::bodies $::meet::room?join]
+    } -result {r1 {{said 0} {said 1} {said 2} {said 3}}}
+
 cleanupTests
