@@ -31,6 +31,11 @@ if [ -z "$CTR" ]; then
     exit 1
   fi
 fi
+# The servers' output into a file of the container's (`logs` reads it): in the
+# user's journal, podman's default, a server at debug wrote so much that lines
+# of others were dropped.
+CTR_LOG=()
+case "${CTR##*/}" in podman*) CTR_LOG=(--log-driver k8s-file) ;; esac
 
 # ─── Constants ───────────────────────────────────────────────────────────────
 

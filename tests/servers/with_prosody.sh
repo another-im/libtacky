@@ -459,7 +459,7 @@ if [ -n "${RIG_RESTARTS-}" ]; then
 fi
 # The host's network, or inside tests/servers/with_pod.sh the rig's pod,
 # where a suite may cut the calls' UDP (lib_net_args), as ejabberd's.
-"$CTR" run -d \
+"$CTR" run -d ${CTR_LOG[@]+"${CTR_LOG[@]}"} \
   --name "${CONTAINER_NAME}" \
   $(lib_net_args) \
   -v "${TEST_DIR}/conf/prosody.cfg.lua":/etc/prosody/prosody.cfg.lua:ro \

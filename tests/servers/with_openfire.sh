@@ -311,7 +311,7 @@ fi
 
 # ─── Start Openfire ──────────────────────────────────────────────────────────
 
-"$CTR" run -d \
+"$CTR" run -d ${CTR_LOG[@]+"${CTR_LOG[@]}"} \
   --name "${CONTAINER_NAME}" \
   ${S2S_NET[@]+"${S2S_NET[@]}"} \
   ${S2S_PUBLISH[@]+"${S2S_PUBLISH[@]}"} \

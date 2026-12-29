@@ -734,7 +734,7 @@ DATABASE_MOUNT=()
 [ -n "${RIG_RESTARTS-}" ] || case $("$CTR" --version 2>/dev/null) in
   *[Pp]odman*) DATABASE_MOUNT=(--tmpfs /opt/ejabberd/database:rw,mode=1777) ;;
 esac
-"$CTR" run -d \
+"$CTR" run -d ${CTR_LOG[@]+"${CTR_LOG[@]}"} \
   --name "${CONTAINER_NAME}" \
   $(lib_net_args) \
   ${DATABASE_MOUNT[@]+"${DATABASE_MOUNT[@]}"} \

@@ -494,7 +494,7 @@ lib_pull_image "$PG_IMAGE"
 # Nothing of it outlives the rig: no waiting for the disk, which on a
 # loaded machine made an iq's answer take seconds.
 
-"$CTR" run -d \
+"$CTR" run -d ${CTR_LOG[@]+"${CTR_LOG[@]}"} \
   --name "${PG_CONTAINER}" \
   -p "127.0.0.1:${PORT_HOST}:${PORT_HOST}" \
   -p "127.0.0.1:${HTTP_PORT_HOST}:${HTTP_PORT_HOST}" \
@@ -516,7 +516,7 @@ lib_wait_for_ready PostgreSQL 60 1 _pg_ready "$PG_CONTAINER"
 
 lib_pull_image "$S3_IMAGE"
 
-"$CTR" run -d \
+"$CTR" run -d ${CTR_LOG[@]+"${CTR_LOG[@]}"} \
   --name "${S3_CONTAINER}" \
   --network "container:${PG_CONTAINER}" \
   --user 0:0 \
@@ -548,7 +548,7 @@ EOF
 
 # ─── Start MongooseIM ────────────────────────────────────────────────────────
 
-"$CTR" run -d \
+"$CTR" run -d ${CTR_LOG[@]+"${CTR_LOG[@]}"} \
   --name "${CONTAINER_NAME}" \
   --network "container:${PG_CONTAINER}" \
   -v "${TEST_DIR}/conf/mongooseim.toml":/usr/lib/mongooseim/etc/mongooseim.toml:ro \

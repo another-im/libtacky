@@ -86,7 +86,8 @@ if [ -n "${MUX_SRC:-}" ]; then
   }
   what="source, $src"
 else
-  "$engine" run -d --rm --name "$name" --network host -e COMPONENT_SECRET="$XMPP_COMPONENT_SECRET" \
+  logdriver=(); [ "$engine" = podman ] && logdriver=(--log-driver k8s-file)
+  "$engine" run -d --rm ${logdriver[@]+"${logdriver[@]}"} --name "$name" --network host -e COMPONENT_SECRET="$XMPP_COMPONENT_SECRET" \
     -v "$data:/var/lib/mux:Z" "$img" -data /var/lib/mux "${margs[@]}" >/dev/null
   trap '"$engine" logs "$name" > "${MUX_LOG:-/dev/null}" 2>&1 || true; "$engine" stop -t 5 "$name" >/dev/null 2>&1 || true' EXIT
   logs() { "$engine" logs "$name" 2>&1 || true; }
