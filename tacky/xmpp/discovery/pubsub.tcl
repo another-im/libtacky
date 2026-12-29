@@ -93,6 +93,7 @@
 #                                            (a pubsub/pep identity)
 #     $client pubsub ownFeature $var      -> unknown|supported|unsupported
 #     $client pubsub ownFeatures          -> every feature named, {} until then
+#     $client pubsub ownAwaited           -> 1 while the answer is still to come
 #     bus pubsub:<OwnInfo> -pep P -features {...}   when the answer lands
 #                                            (-pep unknown -features {} for
 #                                            an answer that says neither)
@@ -215,6 +216,7 @@ tacky::type tacky_pubsub {
     variable Allowed
     variable Pep unknown
     variable OwnFeatures {}
+    variable OwnAwaited 0
     variable OwnKnown 0
     # 1 once our disco#info failed with nothing to read this session: what
     # it would have said stays unknown, and a private publish is refused.
@@ -505,6 +507,7 @@ tacky::type tacky_pubsub {
         set OwnFeatures {}
         set OwnKnown 0
         set OwnUnsure 0
+        set OwnAwaited 1
         ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnOwnInfo]
         $self StopRecheck
         set KeptDue [expr {[$client kind] eq "client" && [llength $Kept]
@@ -627,6 +630,7 @@ tacky::type tacky_pubsub {
         set OwnFeatures {}
         set OwnKnown 0
         set OwnUnsure 0
+        set OwnAwaited 0
         if {[$client kind] eq "client"} {
             set RosterKnown 0
             set Held {}
@@ -652,10 +656,12 @@ tacky::type tacky_pubsub {
             return
         }
         set OwnUnsure 0
+        set OwnAwaited 1
         ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnOwnInfo]
     }
 
     method OnOwnInfo {stanza} {
+        set OwnAwaited 0
         if {[xsearch $stanza -get @type] ne "result"} {
             # Only an answer that says "nothing here" is a no; a timeout
             # leaves it unknown: an item is still published, a private one
@@ -734,6 +740,7 @@ tacky::type tacky_pubsub {
     # Every feature the account's disco#info named, sorted; {} before it
     # answered.
     method ownFeatures {} { return $OwnFeatures }
+    method ownAwaited {} { return $OwnAwaited }
 
     method ownFeature {var} {
         if {!$OwnKnown} { return unknown }

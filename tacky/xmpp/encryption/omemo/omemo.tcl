@@ -240,6 +240,7 @@ source [file join [file dirname [info script]] .. mediaseal.tcl]
 namespace eval ::xmpp::client::omemo {
     variable NS_PUBSUB       http://jabber.org/protocol/pubsub
     variable NS_PUBSUB_OWNER http://jabber.org/protocol/pubsub#owner
+    variable CONFIG_NODE_MAX http://jabber.org/protocol/pubsub#config-node-max
     variable NS_EME          urn:xmpp:eme:0
     variable NS_HINTS        urn:xmpp:hints
     variable NS_DISCO_ITEMS  http://jabber.org/protocol/disco#items
@@ -487,6 +488,13 @@ namespace eval ::xmpp::client::omemo {
     variable FIRST_PREKEYS 25
     variable FIRST_FILL_MS 30000
     variable FIRST_LIST_HOLD_MS 10000
+    # How long the first :2 bundle waits for our server's features
+    # (AwaitFeatures), and the max_items it asks without them.
+    variable FEATURES_WAIT_MS 5000
+    variable MAX_ITEMS_NUMBER 1000
+    # How long the publish of a bundle our lists wait for may go unanswered
+    # before the server is asked whether it has it (BundleUnanswered).
+    variable BUNDLE_ANSWER_MS 5000
     # The spent pre-keys a store holds at most (tacky-omemo's
     # MAX_SPENT_PREKEYS, a bundle's worth), past which the store wipes its
     # oldest held one to hold the next. Since 1.3.8 (SpentRoom) none a
@@ -1274,6 +1282,7 @@ tacky::type tacky_omemo {
         # the old node of a type not moved yet is kept to be read once. A
         # stub client of a test may have no pte_seal or sync.
         $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
+        $client bus subscribe $self pubsub:<OwnInfo> [list $publishing FeaturesTold]
         $migrate declare
     }
 

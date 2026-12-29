@@ -105,8 +105,20 @@ tacky::type omemo_test_client {
     # Handlers are kept here (feed dispatches to them); a publish goes
     # through the real pubsub module's (publishItem, publishPrivate), made
     # on first use so its <Ready> disco#info is never written.
-    method pubsub {cmd node args} {
+    # What our server's disco#info said (own_info): "" not asked, "?" asked
+    # and no answer yet, else its features.
+    variable OwnInfo ""
+    method own_info {features} {
+        set OwnInfo $features
+        if {$features ni {"" "?"}} { $bus publish pubsub:<OwnInfo> -pep supported -features $features }
+    }
+    method pubsub {cmd {node ""} args} {
         switch -- $cmd {
+            ownAwaited { return [expr {$OwnInfo eq "?"}] }
+            ownFeature {
+                if {$OwnInfo in {"" "?"}} { return unknown }
+                return [expr {$node in $OwnInfo ? "supported" : "unsupported"}]
+            }
             handler   { set PubsubHandlers($node) [lindex $args end] }
             unhandler { unset -nocomplain PubsubHandlers($node) }
             publishItem - publishPrivate {

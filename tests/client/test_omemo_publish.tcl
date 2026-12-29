@@ -62,6 +62,14 @@ proc ::test::ompub::flags {node {from 0}} {
     }
 }
 
+# Whether the server's lists of juliet name $dev: the 0.3 one, the :2 one.
+proc ::test::ompub::onLists {dev} {
+    lmap p {legacy v2} {
+        set node [srv item $::test::ompub::JBARE [::xmpp::client::omemo::devicesNode $p] current]
+        expr {$node ne "" && $dev in [::xmpp::client::omemo::deviceListFromNode $node]}
+    }
+}
+
 # -- handle ---------------------------------------------------------------------
 
 test omemo-handle-appears-at-ready {handle is empty before the identity exists and is the module after, answering for this device} \
@@ -178,6 +186,81 @@ test omemo-publish-lists-wait-for-every-bundle {a new device goes on neither lis
         }
         list $legacyBundle $listed
     } -result {1 {0 0 1 1}}
+
+# The max_items of each publish of the :2 bundle juliet has written.
+proc ::test::ompub::asked {} {
+    lmap s [c written] {
+        if {[xsearch $s pubsub publish -get @node] ne [::xmpp::client::omemo::bundlesNode v2]} continue
+        set n none
+        xsearch $s pubsub publish-options x field -script f {
+            if {[xsearch $f -get @var] eq "pubsub#max_items"} { set n [xsearch $f value -get body] }
+        }
+        set n
+    }
+}
+
+test omemo-publish-first-bundle-waits-for-the-features {the OMEMO 2 bundle of a new device asks max_items "max", which Openfire before OF-3416 never answers: it waits for our server's features, a while, and asks a number when they do not come; with a node there that has "max" it waits for nothing} \
+    {*}$common -body {
+        set was $::xmpp::client::omemo::FEATURES_WAIT_MS
+        set b [::xmpp::client::omemo::bundlesNode v2]
+        set out {}
+        foreach {how ms} {told 60000 late 50 fits 60000} {
+            set ::xmpp::client::omemo::FEATURES_WAIT_MS $ms
+            if {$how eq "fits"} { srv form $b {pubsub#access_model open pubsub#max_items max} }
+            c own_info ?
+            c ready
+            ::test::ompub::settle
+            lappend out $how [::test::ompub::asked] [::test::ompub::onLists [c omemo device_id]]
+            if {$how eq "told"} { c own_info $::xmpp::client::omemo::CONFIG_NODE_MAX }
+            if {$how eq "late"} { after 150 {set ::ompub_t 1}; vwait ::ompub_t }
+            ::test::ompub::settle
+            lappend out [::test::ompub::asked] [::test::ompub::onLists [c omemo device_id]]
+            c destroy
+            srv destroy
+            omemo_fake_server create srv
+            omemo_test_client create c -jid $::test::ompub::JULIET
+        }
+        set out
+    } -cleanup {
+        set ::xmpp::client::omemo::FEATURES_WAIT_MS $was
+        jlog configure -logproc $::ompub_sink
+        catch {c destroy}
+        catch {srv destroy}
+        unset -nocomplain ::ompub_log ::ompub_sink ::ompub_t
+    } -result {told {} {0 0} max {1 1} late {} {0 0} 1000 {1 1} fits max {1 1} max {1 1}}
+
+test omemo-publish-unanswered-bundle-goes-up-again {a server that never answers the first publish of a bundle is asked for it after a while: it goes up again, once, and the new device on both lists; one that answers is not asked} \
+    {*}$common -body {
+        set was $::xmpp::client::omemo::BUNDLE_ANSWER_MS
+        set ::xmpp::client::omemo::BUNDLE_ANSWER_MS 50
+        set b [::xmpp::client::omemo::bundlesNode v2]
+        set out {}
+        foreach lost {1 0} {
+            if {$lost} { srv hold $b }
+            c ready
+            ::test::ompub::settle
+            if {$lost} { srv swallow c; srv unhold $b }
+            set dev [c omemo device_id]
+            set early [::test::ompub::onLists $dev]
+            foreach _ {1 2} {
+                after 150 {set ::ompub_t 1}; vwait ::ompub_t
+                ::test::ompub::settle
+            }
+            lappend out $early [::test::ompub::onLists $dev] [llength [lsearch -all \
+                [lmap s [c written] { xsearch $s pubsub publish -get @node }] $b]]
+            c destroy
+            srv destroy
+            omemo_fake_server create srv
+            omemo_test_client create c -jid $::test::ompub::JULIET
+        }
+        set out
+    } -cleanup {
+        set ::xmpp::client::omemo::BUNDLE_ANSWER_MS $was
+        jlog configure -logproc $::ompub_sink
+        catch {c destroy}
+        catch {srv destroy}
+        unset -nocomplain ::ompub_log ::ompub_sink ::ompub_t
+    } -result {{0 0} {1 1} 2 {1 1} {1 1} 1}
 
 test omemo-publish-nothing-encrypted-before-we-are-listed {while our lists wait for our bundles nothing is encrypted from this device (a peer would not find it on our lists), and <SelfReady> wakes the held sends once the lists go out} \
     {*}$common -body {

@@ -124,6 +124,10 @@ DISPLAY_NAME="Openfire"
 IMAGE="tacky-openfire:$(cat "$SCRIPT_DIR"/openfire/Dockerfile "$SCRIPT_DIR"/openfire/OfProps.java \
   "$SCRIPT_DIR"/openfire/of-entrypoint "$SCRIPT_DIR"/openfire/of-register \
   "$SCRIPT_DIR"/openfire/patches/*.patch | sha256sum | cut -c1-12)"
+# XMPP_OPENFIRE_STOCK=1: 5.1.2 without the patches, as people run it. The
+# OMEMO bot does not get its bundle out there; our own clients must.
+OF_PATCHED=1
+if [ "${XMPP_OPENFIRE_STOCK-}" = 1 ]; then IMAGE="${IMAGE}-stock"; OF_PATCHED=0; fi
 MAX_WAIT=120
 INTERVAL=2
 CONTAINER_NAME="openfire-rig-${PORT_HOST}-$$"
@@ -306,7 +310,7 @@ chmod 644 "${TEST_DIR}/conf/props"
 
 if ! "$CTR" image exists "$IMAGE" 2>/dev/null && ! "$CTR" image inspect "$IMAGE" >/dev/null 2>&1; then
   echo ">>> Building ${IMAGE} (Openfire from its release tarball; a minute, once)"
-  "$CTR" build --network host -t "$IMAGE" "${SCRIPT_DIR}/openfire"
+  "$CTR" build --network host --build-arg OF_PATCHED="$OF_PATCHED" -t "$IMAGE" "${SCRIPT_DIR}/openfire"
 fi
 
 # ─── Start Openfire ──────────────────────────────────────────────────────────

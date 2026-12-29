@@ -297,7 +297,12 @@ tacky::type tacky_omemo_publish {
     # when the server will not have them. $maxItems asks for max_items=max,
     # which :2's one bundles node needs.
     method Publish {node itemId item maxItems onDone} {
-        $client pubsub publishItem $node [j item -id $itemId { j #as-is $item }] [publishFields $maxItems] \
+        set fields [publishFields $maxItems]
+        if {$maxItems && $Unsure
+                && [$client pubsub ownFeature $::xmpp::client::omemo::CONFIG_NODE_MAX] eq "unknown"} {
+            dict set fields pubsub#max_items $::xmpp::client::omemo::MAX_ITEMS_NUMBER
+        }
+        $client pubsub publishItem $node [j item -id $itemId { j #as-is $item }] $fields \
             [mymethod OnPublished [$omemo Generation] $onDone $node]
     }
 
@@ -460,8 +465,62 @@ tacky::type tacky_omemo_publish {
         set FirstTimer ""
     }
 
+    # A bundle our lists wait for, its publish unanswered for
+    # BUNDLE_ANSWER_MS: a server that lost the request would have the lists
+    # wait for its timeout. Our bundle is read, and goes up again when it is
+    # not there as it should be; once a connection.
+    variable AskedAgain {}
+    variable AnswerTimers {}
+    method AwaitBundleAnswer {p} {
+        if {$p in $AskedAgain || [dict exists $AnswerTimers $p]} return
+        dict set AnswerTimers $p [tacky::clock after $::xmpp::client::omemo::BUNDLE_ANSWER_MS \
+            [mymethod BundleUnanswered [$omemo Generation] $p]]
+    }
+    method BundleUnanswered {gen p} {
+        dict unset AnswerTimers $p
+        if {[$omemo Stale $gen "$p bundle's publish"]
+                || ![dict exists $ListHeld $p] || $p in $BundlesUp} return
+        lappend AskedAgain $p
+        jlog inform "OMEMO $p bundle: no answer to its publish yet, our lists wait for it; looking whether it is there"
+        $self PublishBundle $p 1
+    }
+
+    # The :2 bundle asks max_items "max", which Openfire before OF-3416
+    # (every release through 5.1.x) never answers: until our server's
+    # disco#info has said whether it takes it (pubsub.tcl MaxItemsFor), the
+    # bundle waits, unless the node is there and has it (NodeFits). Our lists
+    # wait for its answer then anyhow. Without the features in
+    # FEATURES_WAIT_MS it asks a number. 1 when the bundle waits.
+    variable Parked {}
+    variable ParkedTimer ""
+    variable Unsure 0
+    method AwaitFeatures {p bundle holdList gone} {
+        if {[prof $p perDevice] || $NodeFits || $Unsure
+                || [catch {$client pubsub ownAwaited} awaited] || $awaited ne "1"} { return 0 }
+        if {[llength $Parked]} { set holdList [expr {$holdList || [lindex $Parked 2]}] }
+        set Parked [list $p $bundle $holdList $gone]
+        if {$ParkedTimer eq ""} {
+            set ParkedTimer [tacky::clock after $::xmpp::client::omemo::FEATURES_WAIT_MS [mymethod FeaturesTold]]
+        }
+        return 1
+    }
+    method FeaturesTold {args} {
+        if {![llength $Parked]} return
+        set parked $Parked
+        $self Unpark
+        if {[$client pubsub ownFeature $::xmpp::client::omemo::CONFIG_NODE_MAX] eq "unknown"} { set Unsure 1 }
+        $self DoPublishBundle {*}$parked
+    }
+    method Unpark {} {
+        set Parked {}
+        tacky::clock after cancel $ParkedTimer
+        set ParkedTimer ""
+    }
+
     # $gone: the spent pre-keys $bundle leaves out (AfterFetchOwnBundle).
     method DoPublishBundle {p bundle {holdList 0} {gone {}}} {
+        if {[$self AwaitFeatures $p $bundle $holdList $gone]} return
+        if {$holdList} { $self AwaitBundleAnswer $p }
         set Device [$omemo DeviceId]
         set perDevice [prof $p perDevice]
         $self Publish [bundlesNode $p $Device] [expr {$perDevice ? "current" : $Device}] \
@@ -661,6 +720,11 @@ tacky::type tacky_omemo_publish {
         set RepublishToken ""
         set RepublishAt 0
         set BundlesUp {}
+        dict for {p timer} $AnswerTimers { tacky::clock after cancel $timer }
+        set AnswerTimers {}
+        set AskedAgain {}
+        $self Unpark
+        set Unsure 0
     }
     method down {} {
         set ListHeld {}
@@ -673,6 +737,7 @@ tacky::type tacky_omemo_publish {
     method closed {} {
         set SpentSince 0
         set BundleThere {}
+        $self Unpark
     }
 }
 # The module's procs by their bare names, as its methods call them.

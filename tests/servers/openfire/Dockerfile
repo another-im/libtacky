@@ -27,9 +27,11 @@ RUN curl -fsSL -o of.tar.gz \
 # One fix from Openfire's main branch, in no release yet (patches/): the
 # five pubsub classes it touches, rebuilt from the release's own source
 # against its jars and put into its xmppserver jar.
+# OF_PATCHED=0 leaves them out: the release as it is.
+ARG OF_PATCHED=1
 ARG OF_SRC_SHA256=a4b61de6279d84313f5d08d254124e65e9ea6cc0083507e00655b90f290a5019
 COPY patches /opt/patches
-RUN set -e; \
+RUN set -e; [ "$OF_PATCHED" = 1 ] || exit 0; \
     apt-get update -qq && apt-get install -y -qq --no-install-recommends patch >/dev/null; \
     curl -fsSL -o src.tar.gz "https://github.com/igniterealtime/Openfire/archive/refs/tags/v${OF_VERSION}.tar.gz"; \
     echo "${OF_SRC_SHA256}  src.tar.gz" | sha256sum -c -; \
