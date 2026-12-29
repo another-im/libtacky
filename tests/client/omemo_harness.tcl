@@ -30,6 +30,10 @@ package provide tacky::omemoharness 0.1
 
 package require tacky::core::type
 package require tacky::xmpp::client
+# The fake server answers no disco#info of the account's own, so a bundle
+# would wait for its features (publish.tcl AwaitFeatures); the case of that
+# wait sets its own.
+set ::xmpp::client::omemo::FEATURES_WAIT_MS 0
 package require tacky::omemo 0.2
 package require tacky::omemov2standin
 package require tcltest
