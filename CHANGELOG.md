@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 1.5-rc8 — 2026-12-29
 
 Changes since 1.5-rc7.
 
@@ -12,10 +12,11 @@ For the host application
 - disco, mucsub: `disco info` and `mucsub supported` of a service (an address with no `@`) are answered from what it said on this session, for an hour, after a lock too; each question went to the server (#186)
 
 Fixes
+- message: a new device that has read only the newest part of the archive keeps, for every chat, the mark that there is more below. A lock or a reconnect soon after took it from the quiet ones, and `unread_more` with it (#188)
 - client: a room's own presence, which announces its avatar, is not held in memory with the contacts' while the device is locked. It named the room
 
 Build
-- `tackyd-json.exe`, the JSON daemon for Windows x64, one file: `make docker-windows` builds it, `make release-tackyd-windows` packages it, and `make release-windows` does so too
+- `tackyd-json.exe`, the JSON daemon for Windows x64, one file: `make docker-windows` builds it, `make release-tackyd-windows` packages it, and `make release-windows` does so too. Checked under Wine only, not yet on a real Windows
 
 ## 1.5-rc7 — 2026-12-29
 
