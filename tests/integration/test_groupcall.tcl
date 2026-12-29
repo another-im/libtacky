@@ -643,7 +643,7 @@ namespace eval ::test::groupcall_int {
             variable ROOM
             liveCall
             tacky muc leave -acc $JULIET -jid $ROOM
-            waitUntil {[llength [events $ROMEO <PeerLeft>]] > 0}
+            waitUntil {[llength [events $ROMEO <PeerLeft>]] > 0 && [has $JULIET <Left>]}
             list [dict get [lindex [events $ROMEO <PeerLeft>] 0] -nick] \
                 [has $JULIET <Left>] [joined $ROMEO] [dict get [status $ROMEO] count]
         } -result {juliet 1 1 1}
