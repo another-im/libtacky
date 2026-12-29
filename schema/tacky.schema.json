@@ -8221,7 +8221,7 @@
             "jid": {"type": "jid", "required": true, "doc": "The Matrix chat: a 1:1 contact u%srv@<gateway> or a room on the gateway."}
           },
           "reply": "string",
-          "notes": "Errorcode {MATRIX FORBIDDEN} when our power level is below the room's; {MATRIX NOT_READY} while `olm_enabled` is 0 (since 1.5.0 for a gateway's chat too)."
+          "notes": "Errorcode {MATRIX FORBIDDEN} when our power level is below the room's; {MATRIX NOT_READY} while `olm_enabled` is 0 (since 1.5.0 for a gateway's chat too). The answer says that the switch has begun. `<State>` with `encrypted` 1 says that it is done; until then messages go out under the encryption the chat had. A failure after the answer is told by `<DecryptFailed>` with `code` `encryption_refused`."
         },
         "state": {
           "kind": "request",
@@ -14924,14 +14924,14 @@
         },
         "set_visibility": {
           "kind": "request",
-          "doc": "Choose who sees our profile, modern XMPP's three-way choice over XEP-0222 access models: `contacts` (everything for contacts only), `basic` (the picture and the nickname public, the rest for contacts) or `public` (everything public). The avatar's nodes (urn:xmpp:avatar:data and :metadata) and the nick's (XEP-0172) are configured to access_model open (basic, public) or presence (contacts), each that exists (one not there yet is skipped; from now on every avatar and nick publish carries the model), then the vCard4 item is published again at public or contacts with its vcard-temp mirror (`set` with `access`). Kept per account.",
+          "doc": "Choose who sees our profile, modern XMPP's three-way choice over XEP-0222 access models: `contacts` (everything for contacts only), `basic` (the picture and the nickname public, the rest for contacts) or `public` (everything public). The avatar's nodes (urn:xmpp:avatar:data and :metadata) and the nick's (XEP-0172) are configured to access_model open (basic, public) or presence (contacts), each that exists (one not there yet is skipped; from then on every avatar and nick publish carries the model), then the vCard4 item is published again at public or contacts with its vcard-temp mirror (`set` with `access`). Kept per account.",
           "since": "1.2.1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "level": {"type": "string", "required": true, "doc": "contacts, basic or public."}
           },
           "reply": "string",
-          "notes": "\"\" once every node and the vCard took it. A server with no PEP keeps only the choice and the vcard-temp (where contacts fails as `set` does). Before a level is chosen, avatar and nick publishes carry no access model (the server's default, presence on Prosody and ejabberd)."
+          "notes": "\"\" once every node and the vCard took it, and only then does `visibility` answer the new level. An error where one was refused or did not answer: what came before it may be changed already, so ask again. A server with no PEP keeps only the choice and the vcard-temp (where contacts fails as `set` does). Before a level is chosen, avatar and nick publishes carry no access model (the server's default, presence on Prosody and ejabberd)."
         },
         "visibility": {
           "kind": "request",

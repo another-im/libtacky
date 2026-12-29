@@ -744,6 +744,25 @@ test vcard4-visibility-publishes-carry-the-model {once chosen, an avatar and a n
         list $configured $v4models $models $configured2 $v4models2 [c vcard visibility]
     } -result {{urn:xmpp:avatar:data presence urn:xmpp:avatar:metadata presence http://jabber.org/protocol/nick presence} presence {http://jabber.org/protocol/nick presence urn:xmpp:avatar:data presence} {urn:xmpp:avatar:data open urn:xmpp:avatar:metadata open http://jabber.org/protocol/nick open} open public}
 
+test vcard4-visibility-of-a-node-that-stays-open-fails {a node whose configuration the server does not give for any other reason than that it is not there fails set_visibility, which says so and goes no further; visibility goes on answering the level that is so, and a later try that is taken moves it} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} [::tacky::vcardmap::apply4 "" {fn Ana}]
+        c vcard set_visibility -level public
+        vis_settle {}
+        c.conn clear
+        set ::vis_got {}
+        set call {c vcard set_visibility -level contacts -command {apply {{r} { lappend ::vis_got ok }}} \
+            -onerror {apply {{m} { lappend ::vis_got [string match *urn:xmpp:avatar:data* $m] }}}}
+        eval $call
+        v4_error [lindex [c.conn get_written] end] internal-server-error
+        set after [list $::vis_got [c vcard visibility] [llength [c.conn get_written]]]
+        c.conn clear
+        eval $call
+        vis_settle {}
+        list $after $::vis_got [c vcard visibility]
+    } -result {{1 public 1} {1 ok} contacts}
+
 test vcard4-visibility-refuses-a-bad-level {a level other than contacts, basic or public is refused before anything is sent} \
     {*}$v4_common \
     -body {

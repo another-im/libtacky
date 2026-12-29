@@ -1738,6 +1738,10 @@ tacky::type tacky_vcard {
     typevariable PICTURE_NODES {urn:xmpp:avatar:data urn:xmpp:avatar:metadata
         http://jabber.org/protocol/nick}
 
+    # The level of a set_visibility still under way, "" with none: what is
+    # published meanwhile goes by it already.
+    variable AskedLevel ""
+
     method Chosen {} {
         set v ""
         catch {set v [[$client store] module_get_text [$client account_id] vcard visibility]}
@@ -1754,7 +1758,8 @@ tacky::type tacky_vcard {
     # until a level is chosen (the server's default model, presence on the
     # usual servers), then its access model.
     method PictureFields {} {
-        set v [$self Chosen]
+        set v $AskedLevel
+        if {$v eq ""} { set v [$self Chosen] }
         if {$v eq ""} { return {} }
         list pubsub#access_model [expr {$v eq "contacts" ? "presence" : "open"}]
     }
@@ -1767,16 +1772,31 @@ tacky::type tacky_vcard {
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client vcard set_visibility $command \
             [dict getdef $args -onerror ""]]
-        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] vcard visibility $level]]
+        set AskedLevel $level
+        set onerror [mymethod VisibilityRefused $level $onerror]
         set nodes [expr {[$client pubsub pep] eq "unsupported" ? {} : $PICTURE_NODES}]
-        $self VisibilityNodes $nodes [lindex [$self PictureFields] 1] \
+        $self VisibilityNodes $nodes [expr {$level eq "contacts" ? "presence" : "open"}] \
             [mymethod VisibilityCard $level $command $onerror] $onerror
     }
 
-    # Each node that is there reconfigured in turn; one not there (or whose
-    # form the server will not give) is skipped: its first publish carries
-    # the model.
+    method VisibilityRefused {level onerror args} {
+        if {$AskedLevel eq $level} { set AskedLevel "" }
+        if {$onerror ne ""} { {*}$onerror {*}$args }
+    }
+
+    # The level, kept once the server has taken all of it: `visibility` goes
+    # by what is so, not by what was asked for.
+    method KeepLevel {level command args} {
+        if {$AskedLevel eq $level} { set AskedLevel "" }
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] vcard visibility $level]]
+        if {$command ne ""} { {*}$command "" }
+    }
+
+    # Each node that is there reconfigured in turn; one not there is
+    # skipped: its first publish carries the model. Any other answer to the
+    # request for its form (a refusal, a fault, none in time) leaves the
+    # node as it was, maybe open to everyone, so it fails the call.
     method VisibilityNodes {nodes model done onerror args} {
         if {![llength $nodes]} { {*}$done; return }
         set node [lindex $nodes 0]
@@ -1789,7 +1809,11 @@ tacky::type tacky_vcard {
     method OnVisibilityForm {node rest model done onerror stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             jlog inform "vcard: $node not reconfigured ([stanza_error_text $stanza])"
-            $self VisibilityNodes $rest $model $done $onerror
+            if {[dict get [stanza_error $stanza] condition] eq "item-not-found"} {
+                $self VisibilityNodes $rest $model $done $onerror
+            } else {
+                {*}$onerror "vcard set_visibility: $node could not be changed: [stanza_error_text $stanza]"
+            }
             return
         }
         $client pubsub set_configuration -jid [$client bare] -node $node \
@@ -1800,7 +1824,7 @@ tacky::type tacky_vcard {
 
     method VisibilityCard {level command onerror args} {
         set access [expr {$level eq "public" ? "public" : "contacts"}]
-        set done [list apply {{command args} { if {$command ne ""} { {*}$command "" } }} $command]
+        set done [mymethod KeepLevel $level $command]
         if {[$self Fields [$client bare]] eq "" && !$OwnV4Known} {
             $self KeepAccess $access
             {*}$done
