@@ -1,5 +1,12 @@
 # Changes
 
+## 1.5-rc10 — not released
+
+Changes since 1.5-rc9.
+
+Fixes
+- calls: a call answered as the connection broke was lost when the client came back on a new stream, not a resumed one: it refused the session it had asked for. It goes on, and so does a call under way when the server gives the same resource again; under another one it ends as before (#197)
+
 ## 1.5-rc9 — 2026-12-30
 
 Changes since 1.5-rc8.

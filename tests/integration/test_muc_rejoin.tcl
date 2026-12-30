@@ -1023,6 +1023,48 @@ namespace eval ::test::muc_rejoin {
             until {[llength $CallEnds] >= 2} 20000 "ended on both sides"
             list $before [llength $CallEnds]
         } -result {{} 2}
+
+    test muc-rejoin-a-call-answered-as-the-link-drops-over-a-fresh-session {answered while the link is down, the session a fresh one: the caller's session is taken, and both are in the call (issue #197)} \
+        {*}$common -constraints {withServer realMedia} -cleanup {
+            catch {tacky unlisten newstream}
+            ::test::muc_rejoin::cleanup
+        } -body {
+            variable ME
+            variable OWNER
+            variable CallEnds
+            set sid [ringMe]
+            whileDownFresh { tacky calls accept -acc $ME -sid $sid }
+            if {[catch {until {[callState $ME $sid] eq "active" && [callState $OWNER $sid] eq "active"} 40000}]} {
+                error "not both active: [callState $ME $sid], [callState $OWNER $sid], ends $CallEnds"
+            }
+            set before $CallEnds
+            tacky calls hangup -acc $OWNER -sid $sid
+            until {[llength $CallEnds] >= 2} 20000 "ended on both sides"
+            list $before [llength $CallEnds]
+        } -result {{} 2}
+
+    # Which it is is the server's doing: Bind 2 lets it name the resource.
+    test muc-rejoin-a-call-under-way-over-a-fresh-session {a call under way as the link drops, the session a fresh one: under the address we had it goes on, and the peer's hang-up ends it here; under another it is over} \
+        {*}$common -constraints {withServer realMedia} -cleanup {
+            catch {tacky unlisten newstream}
+            ::test::muc_rejoin::cleanup
+        } -body {
+            variable ME
+            variable OWNER
+            variable CallEnds
+            set sid [ringMe]
+            tacky calls accept -acc $ME -sid $sid
+            until {[callState $ME $sid] eq "active" && [callState $OWNER $sid] eq "active"} 40000 "both active"
+            set was [[c $ME] cget -jid]
+            whileDownFresh {}
+            sleep 2000
+            set same [expr {[[c $ME] cget -jid] eq $was}]
+            puts "    the address on the fresh session: [expr {$same ? "the same" : "another"}]"
+            set goes [expr {[callState $ME $sid] eq "active"}]
+            tacky calls hangup -acc $OWNER -sid $sid
+            until {[llength $CallEnds] >= 2} 20000 "ended on both sides"
+            list [expr {$goes == $same}] [callState $ME $sid] [llength $CallEnds]
+        } -result {1 {} 2}
 }
 
 cleanupTests
