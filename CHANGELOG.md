@@ -17,6 +17,7 @@ Fixes
 - archive: after an absence ejabberd was asked for one whole page too many, where the walk meets the newest page (#190)
 - sasl: over a WebSocket Openfire 5.1 refused the right password: it offers channel binding there and cannot check it. SCRAM is tried once more without, unless the account is pinned to channel binding
 - session: Openfire can lose the way to a new sign-in whose old session is just closing: it took everything and answered nothing, and the client stayed "connected" for good. Five seconds after a sign-in the server is asked for a word; when it acks and sends nothing for 10 seconds the client signs in again, at most twice in a row
+- ephemeral: in a chat set to OpenPGP the timer of a message stood beside the ciphertext as well, for the server to read; it is inside alone, as with OMEMO 2
 - microblog: the last reaction to somebody else's post could not be taken back on Prosody (#198)
 - microblog: the account's microblog is made with `pubsub#type`, as XEP-0472 asks (#199)
 

@@ -4160,10 +4160,11 @@ tacky::type tacky_message {
             set stanza [WithSilent $stanza]
         }
         # A row sent under a XEP-0466 timer carries it (ephemeral.tcl): an
-        # OMEMO 2 message inside its envelope alone (compose wire), any
-        # other beside its body or ciphertext, where a reader of the clear or
+        # OMEMO 2 or an OpenPGP message inside its envelope alone (compose
+        # wire), any other beside its body or ciphertext, where a reader of the clear or
         # of OMEMO 0.3 (alone or in a double envelope) finds it.
-        if {$row ne "" && [dict getdef $row eph_ttl 0] > 0 && [StanzaProfiles $stanza] ne "v2"} {
+        if {$row ne "" && [dict getdef $row eph_ttl 0] > 0 && [StanzaProfiles $stanza] ne "v2"
+                && ![llength [xsearch $stanza openpgp -ns urn:xmpp:openpgp:0]]} {
             set stanza [ephemeral::with $stanza [dict get $row eph_ttl]]
         }
         if {[IsRoomChatJid $chatJid]} { $self RoomCopyOut $chatJid $oid }
