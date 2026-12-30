@@ -235,8 +235,9 @@ proc meetings::of_row {row} {
     if {[dict getdef $row edited_ts 0] != 0
             && [string first [dict get $inv url] [dict getdef $row body ""]] < 0} { return "" }
     set state [dict getdef $row invite_state ""]
+    if {$state eq ""} { set state pending }
     dict create id [dict get $inv id] type [dict get $inv type] url [dict get $inv url] \
-        desc [dict get $inv desc] state [expr {$state eq "" ? "pending" : $state}]
+        desc [dict get $inv desc] state $state
 }
 
 # {id meeting} of a message's meeting invitation (its own id, as the
@@ -463,7 +464,7 @@ tacky::type tacky_meetings {
         # The row waits for an answer again.
         $self Move $chat $about ""
         $client emit meetings <Withheld> -jid $chat -id $about \
-            -answer [expr {$what eq "leave" ? "left" : $what}] -reason $why
+            -answer [if {$what eq "leave"} {string cat left} else {string cat $what}] -reason $why
     }
 
     # What became of the invitation $id of $chat, for its row, as of $ts (now
@@ -932,8 +933,10 @@ tacky::type tacky_meetings {
         set kind [dict get $a kind]
         # Another device of ours answered it, or took back ours.
         if {$isOwn} {
-            set sealed [expr {[dict get $known direction] eq "in" ? ![dict getdef $known clear 0] : [dict getdef $known sealed 0]}]
-            if {(!$sealed || [Sealed $msgNode])
+            set clear [if {[dict get $known direction] eq "in"} {dict getdef $known clear 0} else {
+                expr {![dict getdef $known sealed 0]}
+            }]
+            if {($clear || [Sealed $msgNode])
                     && [dict get $known direction] eq ($kind eq "retract" ? "out" : "in")} {
                 $self Move $chat $id [StateOf $kind] $ts
             }

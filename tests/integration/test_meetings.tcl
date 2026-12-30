@@ -120,7 +120,12 @@ namespace eval ::test::meetings_int {
             tacky meetings accept -acc $LATE -jid $chat -id [dict get [card $LATE $chat $url] meeting id]
             set late [state $LATE $chat $url]
             tacky meetings retract -acc $ROMEO -jid $chat -id $id
-            waitFor {[state $JULIET $chat $url] eq "retracted" && [state $LATE $chat $url] eq "retracted"} "retracted with both"
+            waitFor {[state $JULIET $chat $url] eq "retracted"} "retracted with Juliet"
+            # A room that vouches for no occupant ids (MongooseIM) does not say
+            # who wrote what the late one read: a nick alone takes nothing back.
+            if {[testConstraint notMongoose]} {
+                waitFor {[state $LATE $chat $url] eq "retracted"} "retracted with the late one"
+            }
             list $late [state $ROMEO $chat $url] [llength [lmap m \
                 [dict get [[tacky client $ROMEO] message messagestore get latest $chat] messages] {
                     if {![dict exists $m meeting]} continue; set m }]]
