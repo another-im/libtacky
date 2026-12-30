@@ -15,6 +15,9 @@ if 0 {
     <VideoPreview> with it. The host and remote backends' hosts mute their
     own tracks. The peer's
     own hold and mute arrive as <PeerState> and are in `list`.
+    A mute may come before there is a session, while the call is proposed,
+    rings or is being answered (since 1.5-rc10): the media starts silent, and
+    the peer is told once the call is taken (mute_due, TellDue).
 }
 
 tacky::type tacky_calls_holdmute {
@@ -50,9 +53,14 @@ tacky::type tacky_calls_holdmute {
     method set_mute {args} {
         array set opts {-sid "" -on 1 -media ""}
         array set opts $args
-        set sid [$self SessionFor set_mute $opts(-sid)]
+        set sid $opts(-sid)
+        if {![$record has $sid]} { error "set_mute: no such call $sid" }
         if {$opts(-media) ni {"" audio video}} {
             error "set_mute: -media must be audio or video"
+        }
+        if {![$record get $sid jingle]} {
+            $self MuteEarly $sid $opts(-media) [expr {$opts(-on) ? 1 : 0}]
+            return
         }
         if {$opts(-media) ne "" && [llength [$self ContentsOf $sid $opts(-media)]] == 0} {
             error "set_mute: call $sid has no $opts(-media)"
@@ -72,7 +80,33 @@ tacky::type tacky_calls_holdmute {
         return
     }
 
-    # The call a hold or mute is for: it must exist and have a session on
+    # A mute with no session yet: kept, and due to be told. No content says
+    # yet what the call will carry.
+    method MuteEarly {sid media on} {
+        if {$media eq "video" && ![$record get $sid video_local] && ![$record get $sid video_remote]} {
+            error "set_mute: call $sid has no video"
+        }
+        foreach m [expr {$media eq "" ? {audio video} : [list $media]}] {
+            $self SetMuted $sid $m $on 1
+            if {![$record has $sid]} return
+            $record set $sid mute_due [lsort -unique [list {*}[$record get $sid mute_due] $m]]
+        }
+    }
+
+    # The call is taken: the peer hears of the mutes set before there was a
+    # session, those that still stand; $told 1 when it did already.
+    method TellDue {sid {told 0}} {
+        if {![$record has $sid]} return
+        set due [$record get $sid mute_due]
+        if {![llength $due]} return
+        $record set $sid mute_due {}
+        if {$told} return
+        foreach media $due {
+            if {[$record has $sid] && [$record get $sid ${media}_muted]} { $self TellMute $sid $media }
+        }
+    }
+
+    # The call a hold is for: it must exist and have a session on
     # the wire to send session-info in.
     method SessionFor {verb sid} {
         if {![$record has $sid]} { error "$verb: no such call $sid" }

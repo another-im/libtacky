@@ -9,6 +9,8 @@ For the host application
 
 Fixes
 - meetings: an invitation in the clear with the id of a sealed message was told as if it were that message's. It is not told now, and an invitation of ours that went sealed is answered by a sealed answer only (#200)
+- meetings: `providers` and `services` answered, and a background error came with it, when the server's items were known already (#202)
+- calls: a mute asked for before the call has begun is kept, and the call begins muted. `groupcall set_mute` was dropped without a word while a call's room was being entered, and the microphone went out live; the same for its camera. `calls set_mute` was refused while a call rings (#203)
 - calls: a call answered as the connection broke was lost when the client came back on a new stream, not a resumed one: it refused the session it had asked for. It goes on, and so does a call under way when the server gives the same resource again; under another one it ends as before (#197)
 - read points: a device in the background that had just read them for another device's pings waited up to a minute at the next chat read there; 15 quiet seconds now start the wait over
 - archive: after an absence ejabberd was asked for one whole page too many, where the walk meets the newest page (#190)

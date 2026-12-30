@@ -2095,6 +2095,30 @@ proc gc_started_echo {call} {
         -jid user@test.example.com/res -role moderator -affiliation owner -preparing 1]
 }
 
+test groupcall-hosted-join-muted-while-the-room-is-entered \
+    {set_mute and set_video while a hosted call's room is entered count: <State> says so at once, and the leg starts with the microphone silent and the camera off; one refused leaves nothing of it for the next} \
+    {*}$groupcall_env -body {
+        set call call@muc.example.com
+        c.groupcall join -allow_clear 1 -jid $call -video 1
+        c.groupcall set_mute -jid $call -enabled 1
+        c.conn feed [j presence -from $call/[jid resource [gc_last_join]] -to user@test.example.com/res -type error {
+            j error -type auth { j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        c.groupcall join -allow_clear 1 -jid $call -video 1
+        set fresh [dict get [lindex [c.groupcall get -jid $call] 0] muted]
+        c.groupcall set_mute -jid $call -enabled 1
+        c.groupcall set_video -jid $call -on 0
+        set st [lindex [c.groupcall get -jid $call] 0]
+        gc_in_hosted $call [list [gc_presence bob -room $call -jid $BOB \
+            -contents [list audio [list $OPUS_111]]]]
+        gc_answer_services
+        set sid [gc_sid_of bob]
+        set in [lindex [c.groupcall get -jid $call] 0]
+        list $fresh [dict get $st phase] [dict get $st muted] [dict get $st camera] \
+            [gc_audio_muted $sid] [dict get $in muted] [dict get $in camera]
+    } -result {0 joining 1 0 1 1 0}
+
 # $nick ($full) arriving in the call's room announcing audio, then calling us.
 proc gc_late_peer {call nick full sid} {
     c.conn feed [gc_presence $nick -room $call -jid $full \

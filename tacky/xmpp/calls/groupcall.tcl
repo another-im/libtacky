@@ -673,7 +673,14 @@ tacky::type tacky_groupcall {
             return [{*}$way SetVideo -jid $opts(-jid) -on $opts(-on)]
         }
         set room [jid norm [jid bare $opts(-jid)]]
-        if {![info exists Rooms($room)]} return
+        if {![info exists Rooms($room)]} {
+            # Its room is still being entered (`join`): the call begins so.
+            if {![info exists Calls($room)]} return
+            if {$opts(-on)} { dict set Calls($room) video 1 }
+            dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
+            $self Touch $room
+            return
+        }
         # A camera turned on in a call joined without one (since
         # 1.3.0-rc9): each leg gets a video content (calls set_video on an
         # audio leg renegotiates where the backend can), our <muji/> names
@@ -724,9 +731,15 @@ tacky::type tacky_groupcall {
             return [{*}$way SetMute -jid $opts(-jid) -enabled $opts(-enabled)]
         }
         set room [jid norm [jid bare $opts(-jid)]]
-        if {![info exists Rooms($room)]} return
+        if {![info exists Rooms($room)] && ![info exists Calls($room)]} return
         set on [expr {$opts(-enabled) ? 1 : 0}]
         dict set StateX($room) muted $on
+        # Its room is still being entered (`join`): the call begins so
+        # (LegState).
+        if {![info exists Rooms($room)]} {
+            $self Touch $room
+            return
+        }
         dict for {nick peer} [dict get $Rooms($room) peers] {
             $self MuteLeg $room [dict get $peer sid]
         }
@@ -2417,7 +2430,14 @@ tacky::type tacky_groupcall {
         # as from someone not in the call.
         catch {$client HoldActive "muji $room" 1}
         $client muc SetPresenceExtension $room $NS [list [$self PreparingNode $device]]
-        if {$video} { $self OpenPreview $room }
+        if {!$video} return
+        # Turned off while the room was entered: it opens with set_video.
+        if {[info exists StateX($room)] && ![dict getdef $StateX($room) camera 1]
+                && [$client calls NativeBackend]} {
+            dict set Rooms($room) viewed 1
+            return
+        }
+        $self OpenPreview $room
     }
 
     # The self-view, held from joining to leaving. A camera that will not
@@ -2810,7 +2830,8 @@ tacky::type tacky_groupcall {
                 [j accept -ns $NS_INVITES -id $id] "" $room \
                 [dict getdef $Calls($room) clear 0]
         }
-        $self BeginJoin $room $video
+        # The camera may have been asked for meanwhile (set_video).
+        $self BeginJoin $room [dict get $Calls($room) video]
     }
 
     # Tell the chat we are out: <retract> for a call of ours nobody came to,

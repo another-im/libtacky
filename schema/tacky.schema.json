@@ -4990,7 +4990,7 @@
         },
         "set_mute": {
           "kind": "request",
-          "doc": "Stop or resume sending audio, video or both on a call (XEP-0167 session-info <mute/>, <unmute/>, naming the contents of that medium, or unnamed for both), and tell the peer. The mic goes to zero gain and the camera is let go (see set_video) where the backend owns them. Needs the Jingle session to exist; an error before that, for a call that is not live, or for a medium the call does not carry.",
+          "doc": "Stop or resume sending audio, video or both on a call (XEP-0167 session-info <mute/>, <unmute/>, naming the contents of that medium, or unnamed for both), and tell the peer. The mic goes to zero gain and the camera is let go (see set_video) where the backend owns them. Since 1.5-rc10 it counts from the propose on, while the call is proposed, rings or is being answered: the call begins muted, nothing of that medium goes out, `list` says so at once, and the peer is told when the call is taken (an error before that until then). An error for a call that is not live, or for a medium the call does not carry.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7170,7 +7170,7 @@
         },
         "set_mute": {
           "kind": "request",
-          "doc": "Our microphone off or on in the call (since 1.3.0). In a Muji call every leg tells its participant with XEP-0167's <mute/> or <unmute/> for its audio (calls set_mute), a leg that comes up later starting muted; in a MatrixRTC call the call's server is told (LiveKit's mute of our microphone's track, which stays published), so the others' clients show us muted. A media backend that owns the microphone stops sending it; a host or page that owns its own track follows <State>'s `muted`. Nothing outside a call we are in; set while a voice channel's join is asked, the call begins so (since 1.5.0).",
+          "doc": "Our microphone off or on in the call (since 1.3.0). In a Muji call every leg tells its participant with XEP-0167's <mute/> or <unmute/> for its audio (calls set_mute), a leg that comes up later starting muted; in a MatrixRTC call the call's server is told (LiveKit's mute of our microphone's track, which stays published), so the others' clients show us muted. A media backend that owns the microphone stops sending it; a host or page that owns its own track follows <State>'s `muted`. Nothing outside a call we are in; set while a voice channel's join is asked (since 1.5.0), or while the room of a call is being entered (`join`, <State> `joining`; since 1.5-rc10, as set_video there), the call begins so.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

@@ -553,6 +553,7 @@ tacky::type tacky_calls {
     delegate method SessionFor to holdmute
     delegate method SetMuted to holdmute
     delegate method TellMute to holdmute
+    delegate method TellDue to holdmute
     delegate method MuteLeg to holdmute
     delegate method ContentsOf to holdmute
     delegate method SendSessionInfo to holdmute
@@ -1443,6 +1444,7 @@ tacky::type tacky_calls {
                 $record unset $sid warned
                 $client emit calls <Active> -sid $sid \
                     -since [$record get $sid answered_ts]
+                $self TellDue $sid
             }
             ended      {
                 # The peer is told in Jingle too, as on a fatal media error:
@@ -1504,6 +1506,7 @@ tacky::type tacky_calls {
             $record set $sid state active
             $record unset $sid warned
             $client emit calls <Active> -sid $sid -since [dict get $call answered_ts]
+            $self TellDue $sid
             return
         }
         # Gone again meanwhile: the next connect looks anew.
@@ -3088,6 +3091,7 @@ tacky::type tacky_calls {
         $self ReleaseRtcpCandidates $sid $sdp
         if {$why eq "" && [llength $left]} { $self VideoLeftOut $sid }
         $self TellStanding $sid
+        $self TellDue $sid
         $self RenegSettled $sid
     }
 
@@ -3099,6 +3103,7 @@ tacky::type tacky_calls {
         if {[$record get $sid held]} {
             $self SendSessionInfo $sid [list [j hold -ns $::tacky_jingle::NS_RTP_INFO]]
         }
+        $self TellDue $sid 1
         foreach media {audio video} {
             if {[$record has $sid] && [$record get $sid ${media}_muted]} { $self TellMute $sid $media }
         }

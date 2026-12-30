@@ -1462,16 +1462,63 @@ test media-mute-without-media-is-one-unnamed-mute {set_mute with no medium sends
         media_session_infos
     } -result [list [list mute $MEDIA_INFO initiator {}] [list unmute $MEDIA_INFO initiator {}]]
 
-test media-mute-needs-a-session-and-the-medium \
-    {set_mute before the session exists, of a medium the call lacks, or of no call is an error} \
+# {microphone speaker}, the gains the call's audio was last attached with.
+proc media_attached_volumes {} {
+    set call [lindex [mockrtc::calls attach-audio] end]
+    list [media_opt $call -input-volume] [media_opt $call -output-volume]
+}
+
+test media-mute-before-the-session-is-kept-by-the-caller \
+    {set_mute while the call is proposed: the microphone is attached silent, the row says so, and the peer is told once it has taken the call} \
+    {*}$media_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.calls set_mute -sid $sid -on 1 -media audio
+        set row [dict get [lindex [c.calls list] 0] audio_muted]
+        c.conn feed [calls_jmi_in proceed $sid $::MEDIA_PEER]
+        media_answer_extdisco
+        mockrtc::fire [media_pc $sid] track track 555 kind audio mid audio
+        set volumes [media_attached_volumes]
+        mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+        set before [media_session_infos]
+        c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+        set told [media_session_infos]
+        mockrtc::fire [media_pc $sid] connectionState state connected
+        list $row $volumes $before $told [llength [media_session_infos]]
+    } -result [list 1 {0.0 1.0} {} [list [list mute $MEDIA_INFO initiator audio]] 1]
+
+test media-mute-before-the-session-is-kept-by-the-callee \
+    {set_mute while the call rings here and unset again tells nothing; set and left, the call begins muted and the peer is told once it is active} \
+    {*}$media_env -body {
+        set out {}
+        foreach {sid last} {tk-em1 0 tk-em2 1} {
+            c.conn feed [calls_jmi_in propose $sid $::MEDIA_PEER]
+            c.calls set_mute -sid $sid -on 1
+            c.calls accept -sid $sid
+            c.calls set_mute -sid $sid -on $last
+            c.conn feed [media_session_initiate $sid $::MEDIA_PEER]
+            media_answer_extdisco
+            c.conn clear
+            mockrtc::fire [media_pc $sid] track track 555 kind audio mid audio
+            lappend out [media_attached_volumes]
+            mockrtc::fire [media_pc $sid] connectionState state connected
+            lappend out [media_session_infos]
+            c.calls hangup -sid $sid
+        }
+        set out
+    } -result [list {1.0 1.0} {} {0.0 1.0} [list [list mute $MEDIA_INFO initiator audio]]]
+
+test media-mute-needs-a-call-and-the-medium \
+    {set_mute of a medium the call lacks, or of no call, and set_hold before the session exists are errors} \
     {*}$media_env -body {
         set sid [media_caller]
-        set out [list [catch {c.calls set_mute -sid $sid -on 1} e] $e]
+        set out [list [catch {c.calls set_mute -sid $sid -on 1 -media video} e] $e]
+        lappend out [catch {c.calls set_hold -sid $sid -on 1} e] $e
+        lappend out [catch {c.calls set_mute -sid tk-nosuch -on 1} e] $e
         set live [media_live_caller]
         lappend out [catch {c.calls set_mute -sid $live -on 1 -media video} e] $e
         lappend out [catch {c.calls set_hold -sid tk-nosuch -on 1} e] $e
         string map [list $sid SID $live LIVE] $out
-    } -result {1 {set_mute: call SID has no session yet} 1 {set_mute: call LIVE has no video} 1 {set_hold: no such call tk-nosuch}}
+    } -result {1 {set_mute: call SID has no video} 1 {set_hold: call SID has no session yet} 1 {set_mute: no such call tk-nosuch} 1 {set_mute: call LIVE has no video} 1 {set_hold: no such call tk-nosuch}}
 
 test media-volume-change-while-muted-stays-silent {a new capture volume while muted is not applied until unmute, which applies it} \
     {*}$media_env -body {

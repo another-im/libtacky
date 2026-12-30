@@ -56,6 +56,7 @@ tacky::type tacky_calls_record {
         {held             0      holdmute kept "1 while we hold the call"}
         {audio_muted      0      holdmute kept "1 while our microphone is muted"}
         {video_muted      0      {holdmute pictures renegotiation} kept "1 while our picture is off"}
+        {mute_due         {}     holdmute kept "the media muted before there was a session, for the peer to be told"}
         {peer_held        0      holdmute -  "1 while they hold it"}
         {peer_audio_muted 0      holdmute -  "1 while they say their microphone is muted"}
         {peer_video_muted 0      holdmute -  "1 while they say their picture is off"}
