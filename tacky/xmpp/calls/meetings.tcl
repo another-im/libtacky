@@ -589,6 +589,9 @@ tacky::type tacky_meetings {
             dict set Walks $w pending $rest
             dict set Walks $w inflight [expr {[dict get $Walks $w inflight] + 1}]
             ::tacky::disco::ask $client $ij [mymethod OnItemInfo $w $ij]
+            # A known item is answered within the ask, and the last one ends
+            # the walk there.
+            if {![dict exists $Walks $w]} return
         }
         if {[dict get $Walks $w left] > 0 || [dict get $Walks $w inflight] > 0
                 || [llength [dict get $Walks $w pending]]} return

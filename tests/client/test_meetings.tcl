@@ -148,6 +148,33 @@ test meetings-providers-are-walked-from-the-servers-items \
         list $asked $providers $bbb $jitsi [xsearch [lindex [mt_written iq] end] -get @to]
     } -result {{conference.montague.tld meet.montague.tld} {ok {{jid montague.tld types {jitsi galene}} {jid meet.montague.tld types {bbb jitsi}}}} meet.montague.tld montague.tld other.example}
 
+test meetings-a-walk-over-known-items-ends-once \
+    {items whose disco#info is known already are answered within the walk, the last one ending it: the answer comes, and no background error} \
+    {*}$mt_common -body {
+        set seen {}
+        set ::mt_bg {}
+        set was [interp bgerror {}]
+        interp bgerror {} {apply {{m o} { lappend ::mt_bg $m }}}
+        try {
+            foreach round {1 2} {
+                $::_client conn clear
+                mt_call providers
+                mt_answer_to montague.tld http://jabber.org/protocol/disco#info $::mtDisco
+                mt_answer_to montague.tld http://jabber.org/protocol/disco#items \
+                    [mt_items {conference.montague.tld meet.montague.tld}]
+                if {$round == 1} {
+                    foreach j {conference meet} {
+                        mt_answer_to $j.montague.tld http://jabber.org/protocol/disco#info \
+                            [mt_info {urn:xmpp:http:online-meetings:initiate:0 urn:xmpp:http:online-meetings#bbb}]
+                    }
+                }
+                lappend seen [lmap p [lindex $::mt_got 1] { dict get $p jid }]
+            }
+            update
+        } finally { interp bgerror {} $was }
+        list $seen $::mt_bg [lsearch -inline [mt_info_asks] meet*]
+    } -result {{{montague.tld conference.montague.tld meet.montague.tld} {montague.tld conference.montague.tld meet.montague.tld}} {} {}}
+
 test meetings-the-walk-is-bounded \
     {a server listing 80 items has only the first 50 asked} \
     {*}$mt_common -body {
