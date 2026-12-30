@@ -1200,6 +1200,7 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     Set $S auth_transient 0
     # The raw SCRAM retry, if this dial made one, was the account's way in.
     Set $S scram_raw_trial 0
+    if {[Get $S ws_unbound ""] ne ""} { Set $S ws_unbound 1 }
     liveness::Ready $S
     if {$jid ne "" && !$resumed} { Set $S bound_jid $jid }
     if {[llength $acked]} { sm::EmitAcked $S $acked }

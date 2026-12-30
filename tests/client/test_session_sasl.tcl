@@ -2611,6 +2611,44 @@ test pin-fallback-websocket-holds-the-pin-as-far-as-it-can {a TCP account pinned
     set r
 } -result {auth:SCRAM-SHA-256 {} response {} {} downgrade auth:PLAIN {} {} downgrade}
 
+test sasl-plus-refused-on-a-websocket-is-tried-unbound {Openfire 5.1 offers SCRAM-SHA-1-PLUS on its WebSocket and cannot check a binding there: refused with not-authorized, SCRAM goes once more without it on the same stream, and at once so on the session's next dial after it has signed in; refused again it is the password's, and nothing is kept. Not over TCP, not for another condition, not for an account pinned to -PLUS, whose configured WebSocket it is} -body {
+    set r {}
+    set plus [mechs SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN]
+    foreach {url pin link cond} [list wss://example.test/ws {} {transport websocket} not-authorized \
+            wss://example.test/ws {sasl2 0 mechanism plus} {transport websocket} not-authorized \
+            wss://example.test/ws {} {transport websocket} account-disabled \
+            "" {} {} not-authorized] {
+        arig::new -url $url -sasl-pin $pin
+        arig::open $link {exporter EXP}
+        feats $plus
+        set l [shape [out]]
+        el [failure $NS_SASL $cond]
+        lappend l [shape [out]] [auth_condition [notable]]
+        if {[lindex $l 1] ne ""} {
+            el [failure $NS_SASL not-authorized]
+            lappend l [shape [out]] [auth_condition [notable]] [::tacky::xmpp::session::Get $::arig::S ws_unbound ""]
+        }
+        lappend r $l
+    }
+    # The fallback of an account pinned to -PLUS, then a dial after a Ready.
+    arig::new -sasl-pin {sasl2 0 mechanism plus cb tls-exporter}
+    framed_open
+    mockstream::binding [arig::h] exporter EXP
+    feats $plus
+    set l [shape [out]]
+    el [failure $NS_SASL not-authorized]
+    lappend l [shape [out]]
+    ::tacky::xmpp::session::Set $::arig::S ws_unbound 1
+    lappend r $l
+    arig::new -url wss://example.test/ws
+    ::tacky::xmpp::session::Set $::arig::S ws_unbound 1
+    arig::open {transport websocket} {exporter EXP}
+    feats $plus
+    lappend r [shape [out]]
+} -cleanup {
+    cut
+} -result {{auth:SCRAM-SHA-256-PLUS auth:SCRAM-SHA-256 {} {} not-authorized {}} {auth:SCRAM-SHA-256-PLUS {} not-authorized} {auth:SCRAM-SHA-256-PLUS {} account-disabled} {auth:SCRAM-SHA-256-PLUS {} not-authorized} {auth:SCRAM-SHA-256-PLUS auth:SCRAM-SHA-256} auth:SCRAM-SHA-256}
+
 test token-alone-on-the-websocket-fallback-is-retried {an account holding a FAST token alone that the resolver's host-meta fallback put on a WebSocket which cannot take it (no SASL2, or SASL2 without FAST): nothing is sent, the token is kept, and it is a transport failure with the condition token-unusable, retried; final without -autoreconnect, and on a token the server refuses there} -body {
     set no "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism></authentication>"
     set fast "<authentication xmlns='$NS_SASL2'><mechanism>PLAIN</mechanism><inline><fast xmlns='$NS_FAST'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication>"

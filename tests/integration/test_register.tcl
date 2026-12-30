@@ -211,15 +211,15 @@ namespace eval ::test::register_int {
     # Prosody's mod_websocket offers SCRAM-*-PLUS over the listener's TLS,
     # and the session binds tls-exporter as it does on a stream.
     test register-int-scram-over-websocket \
-        {RFC 7395: an account with a wss:// endpoint signs in with SCRAM over the websocket, gs2 n on ejabberd (no -PLUS there), tls-exporter on Prosody} \
-        -constraints {withServer notMongoose notPlainOpenfire} \
+        {RFC 7395: an account with a wss:// endpoint signs in with SCRAM over the websocket, gs2 n on ejabberd (no -PLUS there), tls-exporter on Prosody, unbound at the second try on Openfire 5.1, which offers a -PLUS it cannot check} \
+        -constraints {withServer notMongoose} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
             variable TIMEOUT
             set jid [registered pw-ws]
             tacky account add -acc $jid -password pw-ws \
-                -websocket_url wss://127.0.0.1:$::env(XMPP_UPLOAD_PORT)/ws
+                -websocket_url wss://127.0.0.1:$::env(XMPP_UPLOAD_PORT)/ws[expr {$::env(TACKY_SERVER) eq "openfire" ? "/" : ""}]
             tacky account enable -acc $jid
             wait_events [list [list conn <State> -acc $jid -state connected]] $TIMEOUT
             set link [dict get [[tacky client $jid] conn status] link]

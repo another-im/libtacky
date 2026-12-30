@@ -1088,6 +1088,9 @@ proc ::tacky::xmpp::session::sasl::Start {S offered} {
     variable NS_SASL
     Put $S sasl2 0
     Put $S offered $offered
+    if {[Get $S framed] eq "1" && [Get $S ws_unbound ""] ne ""} {
+        set offered [lsearch -all -inline -not -glob $offered *-PLUS]
+    }
     # The pin first: an offer below what the account signed in with is said as
     # that, and no host is told to ask for a password on such a stream.
     if {![PinCheck $S $offered [Take $S cbtypes absent] 0]} return
@@ -1604,6 +1607,7 @@ proc ::tacky::xmpp::session::sasl::ForgetKeys {S} {
     Set $S scramkeys {}
     Set $S scram_raw 0
     Set $S scram_raw_trial 0
+    Set $S ws_unbound ""
 }
 
 # The raw retry's word, unless a Ready bore it out: dropped when the dial
@@ -1615,6 +1619,7 @@ proc ::tacky::xmpp::session::sasl::RawUnborne {S} {
         Set $S scram_raw 0
         Set $S scram_raw_trial 0
     }
+    if {[Get $S ws_unbound ""] eq "trial"} { Set $S ws_unbound "" }
 }
 
 # RFC 5802 §2.2 / RFC 7677: SCRAM hashes Normalize(password), the RFC 4013
@@ -1656,6 +1661,26 @@ proc ::tacky::xmpp::session::sasl::RawRetry {S kind cond} {
     Set $S scram_raw 1
     Set $S scram_raw_trial 1
     Log $S "SCRAM refused with the SASLprepped credentials; trying once more with them as they are"
+    return 1
+}
+
+# -PLUS refused with not-authorized on a WebSocket: Openfire 5.1 offers it
+# there and has no binding to compare with (mended in its main, OF-2535), so
+# the right password fails. 1: once more on the same stream without -PLUS.
+# Nothing is given up by it: a WebSocket that offers no -PLUS is signed in to
+# unbound anyway (`n`, the header), so whoever could make -PLUS fail could
+# have left it out. An account pinned to -PLUS is held to it, and so is a
+# certificate the rules want bound. Kept for the session once a Ready bore it
+# out, as the raw retry's word is (RawUnborne): `ws_unbound` "", trial or 1.
+proc ::tacky::xmpp::session::sasl::UnboundRetry {S kind cond} {
+    if {$kind ne "scram" || $cond ne "not-authorized" || [Get $S framed] ne "1" || [Get $S ws_unbound ""] ne ""
+            || ![string match *-PLUS [dict getdef [Get $S auth] sasl_mechanism ""]]
+            || ![llength [lsearch -all -inline -regexp [Take $S offered] {^SCRAM-SHA-(1|256)$}]]
+            || [Exception $S] || [Pinned $S]} { return 0 }
+    set pin [Pin $S]
+    if {$pin ne "" && [dict get $pin mechanism] eq "plus" && ![Fallback $S]} { return 0 }
+    Set $S ws_unbound trial
+    Log $S "channel-bound SCRAM refused on a WebSocket; trying once more unbound"
     return 1
 }
 
@@ -1860,7 +1885,7 @@ proc ::tacky::xmpp::session::sasl::Failure {S node} {
         }
         return
     }
-    if {[RawRetry $S $kind $cond]} {
+    if {[UnboundRetry $S $kind $cond] || [RawRetry $S $kind $cond]} {
         Start $S [Take $S offered]
         return
     }
