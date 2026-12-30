@@ -41,6 +41,8 @@ tacky::type tacky_omemo_publish {
         tacky::clock after cancel $FirstTimer
         tacky::clock after cancel $RepublishToken
         tacky::clock after cancel $OwnPruneToken
+        tacky::clock after cancel $ParkedTimer
+        dict for {p timer} $AnswerTimers { tacky::clock after cancel $timer }
     }
 
     # Whether our :2 list was republished this connection to put our label

@@ -262,6 +262,33 @@ test omemo-publish-unanswered-bundle-goes-up-again {a server that never answers 
         unset -nocomplain ::ompub_log ::ompub_sink ::ompub_t
     } -result {{0 0} {1 1} 2 {1 1} {1 1} 1}
 
+test omemo-publish-waits-end-with-the-client {a client closed while a bundle waits for the features, or for its answer, leaves no timer behind} \
+    {*}$common -body {
+        set was [list $::xmpp::client::omemo::FEATURES_WAIT_MS $::xmpp::client::omemo::BUNDLE_ANSWER_MS]
+        lassign {40 40} ::xmpp::client::omemo::FEATURES_WAIT_MS ::xmpp::client::omemo::BUNDLE_ANSWER_MS
+        set handler [interp bgerror {}]
+        set ::ompub_bg {}
+        interp bgerror {} {apply {{msg opts} { lappend ::ompub_bg $msg }}}
+        foreach asked {? ""} {
+            c own_info $asked
+            c ready
+            ::test::ompub::settle
+            c destroy
+            srv destroy
+            omemo_fake_server create srv
+            omemo_test_client create c -jid $::test::ompub::JULIET
+        }
+        after 120 {set ::ompub_t 1}; vwait ::ompub_t
+        set ::ompub_bg
+    } -cleanup {
+        lassign $was ::xmpp::client::omemo::FEATURES_WAIT_MS ::xmpp::client::omemo::BUNDLE_ANSWER_MS
+        interp bgerror {} $handler
+        jlog configure -logproc $::ompub_sink
+        catch {c destroy}
+        catch {srv destroy}
+        unset -nocomplain ::ompub_log ::ompub_sink ::ompub_t ::ompub_bg
+    } -result {}
+
 test omemo-publish-nothing-encrypted-before-we-are-listed {while our lists wait for our bundles nothing is encrypted from this device (a peer would not find it on our lists), and <SelfReady> wakes the held sends once the lists go out} \
     {*}$common -body {
         srv hold [::xmpp::client::omemo::bundlesNode v2]
