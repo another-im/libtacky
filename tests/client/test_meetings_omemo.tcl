@@ -157,7 +157,7 @@ test meetings-omemo-invite-rides-inside-the-envelope \
         list [llength $ms] [expr {[xsearch $m -get @id] eq $id}] $outside $clear $tags \
             [string match "*$::test::mtomemo::URL*" [::tacky::core::xml::write $m]] \
             [expr {[xsearch $m body -get body] eq $::xmpp::client::omemo::FALLBACK_BODY}]
-    } -result {1 1 {encrypted body encryption origin-id store} 0 {invite x body} 0 1}
+    } -result {1 1 {origin-id encrypted body encryption store} 0 {body invite x active request markable} 0 1}
 
 test meetings-omemo-legacy-only-peer-is-refused \
     {to a peer whose devices are on the 0.3 list alone, invite refuses ({MEETINGS ENCRYPTED}) and nothing goes to the peer} \
@@ -267,6 +267,13 @@ proc ::test::mtomemo::clearInvite {id url} {
     }]
     settle
 }
+proc ::test::mtomemo::cards {} {
+    variable ROMEO
+    lmap r [dict get [c message messagestore get latest $ROMEO] messages] {
+        if {![dict exists $r meeting]} continue
+        list [dict get $r meeting id] [dict get $r meeting url] [dict get $r encryption] [dict get $r meeting state]
+    }
+}
 proc ::test::mtomemo::invited {} {
     lmap e [events Invited] { list [dict get $e -id] [dict get $e -meeting url] [dict get $e -encryption] }
 }
@@ -281,8 +288,30 @@ test meetings-omemo-a-clear-invitation-does-not-take-a-sealed-messages-id \
         ::test::mtomemo::romeoSends minv6 [meetings::invite_children [list type jitsi url $::test::mtomemo::URL desc ""]]
         ::test::mtomemo::clearInvite minv6 https://evil.example/forged
         ::test::mtomemo::clearInvite minv7 https://meet.example/open
-        ::test::mtomemo::invited
-    } -result {{minv6 https://meet.example/RomeoAndJuliet omemo} {minv7 https://meet.example/open {}}}
+        list {*}[::test::mtomemo::invited] [::test::mtomemo::cards]
+    } -result {{minv6 https://meet.example/RomeoAndJuliet omemo} {minv7 https://meet.example/open {}} {{minv6 https://meet.example/RomeoAndJuliet omemo pending} {minv7 https://meet.example/open {} pending}}}
+
+test meetings-omemo-an-answer-that-cannot-go-is-withheld \
+    {romeo's sealed invitation is answered once his devices are 0.3 alone: refused at once; with his keys never coming, <Withheld> says so, and the card is pending again} \
+    {*}$::test::mtomemo::env -body {
+        ::test::mtomemo::up
+        ::test::mtomemo::romeoOffersV2
+        ::test::mtomemo::romeoSends minv9 [meetings::invite_children [list type jitsi url $::test::mtomemo::URL desc ""]]
+        c.meetings Move $::test::mtomemo::ROMEO minv9 accepted
+        set before [::test::mtomemo::cards]
+        c.meetings Withheld accept $::test::mtomemo::ROMEO x minv9 "its keys did not come"
+        list $before [::test::mtomemo::cards] [::test::mtomemo::events Withheld]
+    } -result {{{minv9 https://meet.example/RomeoAndJuliet omemo accepted}} {{minv9 https://meet.example/RomeoAndJuliet omemo pending}} {{-jid romeo@montague.lit -id minv9 -answer accept -reason {its keys did not come}}}}
+
+test meetings-omemo-our-invitation-is-a-sealed-row \
+    {our invitation to a contact on OMEMO 2 is an encrypted row with its meeting} \
+    {*}$::test::mtomemo::env -body {
+        ::test::mtomemo::up
+        ::test::mtomemo::romeoOffersV2
+        set id [c.meetings invite -jid $::test::mtomemo::ROMEO -url $::test::mtomemo::URL -type jitsi]
+        ::test::mtomemo::settle
+        string map [list $id ID] [::test::mtomemo::cards]
+    } -result {{ID https://meet.example/RomeoAndJuliet omemo pending}}
 
 test meetings-omemo-a-sealed-invitation-takes-the-place-of-a-clear-one \
     {an invitation in the clear came first by the id a sealed one has: the sealed one is told, and answered sealed with its own meeting} \

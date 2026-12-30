@@ -296,6 +296,9 @@ tacky::type tacky_messagestore_dress {
         }
         if {[dict getdef $d link_metadata ""] eq ""} { dict unset d link_metadata } else { $self Previews }
         if {[dict getdef $d quick ""] ne ""} { $self Buttons }
+        # An invitation to a meeting (XEP-0483), absent on any other row.
+        if {[dict getdef $d invite ""] ne "" && ![dict get $d retracted]
+                && [set meeting [meetings::of_row $d]] ne ""} { dict set d meeting $meeting }
         foreach k {body caption attachments kind call forward unstyled
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }

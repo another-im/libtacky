@@ -97,6 +97,9 @@ tacky::type tacky_message_parse {
             if {$invite ne ""} {
                 set invitesUs [expr {!$ours}]
                 if {$body eq ""} { set body [CallBody $invite $ours] }
+            } elseif {[$client has meetings]} {
+                set invite [$self MeetingInvite $chatJid $msgNode $ownId [dict get $args -server_id]]
+                if {$invite ne "" && $body eq ""} { set body [meetings::fallback_text $invite] }
             }
         }
         # A shared place (XEP-0080, or a geo: URI for a body), a contact
@@ -380,6 +383,13 @@ tacky::type tacky_message_parse {
             }
         }
         list $invite $state $ours
+    }
+
+    # An invitation to a meeting (XEP-0483), as meetings.tcl took it.
+    method MeetingInvite {chatJid msgNode ownId serverId} {
+        if {![llength [xsearch $msgNode invite -ns urn:xmpp:call-invites:0]]} { return "" }
+        set ours [expr {$ownId ne "" || [dict get [$message resolveSender $chatJid $msgNode] is_own]}]
+        $client meetings RowInvite $chatJid $msgNode $ours $serverId
     }
 
     # A service message (https://ns.another.im/service/0), which only the

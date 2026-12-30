@@ -1597,7 +1597,8 @@ tacky::type tacky_message {
         set msg [dict get $verdict msg]
         # An invitation is still matched by its words: the same one twice is
         # one to the reader.
-        if {[dict getdef $msg invite ""] ne ""} { return $verdict }
+        set invite [dict getdef $msg invite ""]
+        if {$invite ne "" && [dict getdef $invite kind ""] ne "meeting"} { return $verdict }
         if {[IsMucChatJid $chatJid]} {
             if {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]} {
                 dict set verdict msg live 1
@@ -6900,7 +6901,7 @@ tacky::type tacky_message {
         # fallback) or an answer naming one is told to the meetings module
         # too. A sealed one is told once it is opened (Open), its envelope's
         # and never what lies beside the ciphertext.
-        if {!$sealed} { $self ObserveMeeting $chatJid $msgNode [lindex $ids 0] $LiveUndelayed }
+        if {!$sealed} { $self ObserveMeeting $chatJid $msgNode [lindex $ids 0] $LiveUndelayed $ts }
         # XEP-0482 answers to a call invite (ParseCallAnswer): read here
         # off a stanza that came in the clear, and off a sealed one once it
         # is opened (Open), never beside its ciphertext.
@@ -7094,7 +7095,7 @@ tacky::type tacky_message {
                 }
             }
         }
-        if {$sealed} { $self ObserveMeeting $chatJid $msgNode $serverId $LiveUndelayed }
+        if {$sealed} { $self ObserveMeeting $chatJid $msgNode $serverId $LiveUndelayed $ts }
         # XEP-0491 (webxdc.tcl): an app's state update or realtime data,
         # read as it was opened, is the instance's and never a row; one
         # that came in the clear is taken only where ours would go so.
@@ -8010,7 +8011,8 @@ tacky::type tacky_message {
     # on, on the row too, so the next with none does not undo it.
     method CorrectedMentions {chatJid verdict heldRow} {
         set held [dict get $heldRow mentions]
-        if {[dict get $heldRow invite] ne ""} { return [list $held "" {}] }
+        set invite [dict get $heldRow invite]
+        if {$invite ne "" && [dict getdef $invite kind ""] ne "meeting"} { return [list $held "" {}] }
         set body [dict get $verdict new_body]
         set marked {}
         set mentions {}

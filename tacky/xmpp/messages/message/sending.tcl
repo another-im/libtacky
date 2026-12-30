@@ -152,7 +152,8 @@ tacky::type tacky_message_sending {
         set mentions [$message ResolveMentions $opts(-chat) $checked]
 
         set ts [tacky::clock microseconds]
-        set oid [new_wire_id]
+        set oid [dict getdef $opts(-content) id ""]
+        if {$oid eq ""} { set oid [new_wire_id] }
         lassign [$message DeriveAddressing $opts(-chat)] msgType toJid fromJid fromRes
         set asked [$message sealing asksFirst $opts(-chat)]
         set encMode [$message sealing mode $opts(-chat) $msgType]
@@ -171,10 +172,10 @@ tacky::type tacky_message_sending {
             dict lappend out extra [GeolocNode $opts(-location)] \
                 [content::fallback_node http://jabber.org/protocol/geoloc]
         }
-        # A card, a poll : its nodes
+        # A card, a poll, an invitation to a meeting: its nodes
         # (the element and its XEP-0428 fallback) are content, inside an
         # OMEMO envelope with the body; its columns go on the row.
-        # Its `outside`: hints beside any encryption (a poll's <store/>).
+        # Its `id` is the message's; its `outside`: hints beside any encryption (a poll's <store/>).
         dict lappend out extra {*}[dict getdef $opts(-content) nodes {}]
         dict lappend out outside {*}[dict getdef $opts(-content) outside {}]
         # An encrypted sticker waits for its fallback's upload (below).

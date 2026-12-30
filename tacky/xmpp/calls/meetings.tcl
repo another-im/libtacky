@@ -49,6 +49,14 @@ if 0 {
     its id first. <Invited> says what it came under (-encryption), as a row
     does.
 
+    An invitation is a row of its chat, ours too (since 1.5-rc10): the
+    message's `meeting` is {id type url desc state}, its id what the
+    methods below take, its state `pending` until it was `accepted`,
+    `rejected`, `left` or `retracted` (RowInvite, Move). Ours goes as any
+    message does (message send): a pending row while the keys of the chat's
+    devices are fetched, a failed one when nobody can read it. In a room
+    whom of the others answered ours is <Answered>'s alone.
+
     Missing (WIP): a peer's caps are not asked before inviting it.
 
     Tacky API:
@@ -67,6 +75,8 @@ if 0 {
         tacky listen meetings <Invited>   ;# -acc -jid -id -meeting -encryption
         tacky listen meetings <Answered>  ;# -acc -jid -id -answer accept|reject|left
         tacky listen meetings <Retracted> ;# -acc -jid -id
+        tacky listen meetings <Withheld>  ;# -acc -jid -id -answer accept|reject|left|retract -reason
+                                          ;# an answer that could not go encrypted
 
     The pure procs (since 1.1.6):
         meetings::types features         -> the meeting types a disco#info's
@@ -78,6 +88,7 @@ if 0 {
         meetings::parse_retry iq         -> the <retry stamp/> of an error, ""
         meetings::invite_children meeting
                                          -> <invite/>, the OOB <x/>, <body/>
+        meetings::fallback_text meeting  -> the words for a client without it
         meetings::parse_invite msgNode   -> {id meeting} or "" (no <external/>)
         meetings::answer_node kind id ?meeting?
                                          -> <accept|reject|left|retract id/>
@@ -189,6 +200,19 @@ proc meetings::MeetingChildren {meeting} {
 # The children of an invitation message (XEP-0483 §5.1): the XEP-0482
 # <invite/>, and the XEP-0066 and body fallbacks for a client without it.
 proc meetings::invite_children {meeting} {
+    list {*}[invite_nodes $meeting] [j body -body [fallback_text $meeting]]
+}
+
+proc meetings::fallback_text {meeting} {
+    set m [dict merge {url "" desc ""} $meeting]
+    if {[dict get $m desc] ne ""} {
+        return "You are invited to join '[dict get $m desc]' at [dict get $m url]"
+    }
+    return "You are invited to join a meeting at [dict get $m url]"
+}
+
+# Those but the body.
+proc meetings::invite_nodes {meeting} {
     variable NS_CALL_INVITES
     variable NS_OOB
     set m [dict merge {type "" url "" desc ""} $meeting]
@@ -200,12 +224,19 @@ proc meetings::invite_children {meeting} {
         j url -body [dict get $m url]
         if {[dict get $m desc] ne ""} { j desc -body [dict get $m desc] }
     }]
-    if {[dict get $m desc] ne ""} {
-        set text "You are invited to join '[dict get $m desc]' at [dict get $m url]"
-    } else {
-        set text "You are invited to join a meeting at [dict get $m url]"
-    }
-    list $inv $oob [j body -body $text]
+    list $inv $oob
+}
+
+# The meeting a row shows (messagestore's `meeting`), "" for none: of an
+# invitation corrected since, only while its words still name the link.
+proc meetings::of_row {row} {
+    set inv [dict getdef $row invite ""]
+    if {$inv eq "" || [dict getdef $inv kind ""] ne "meeting"} { return "" }
+    if {[dict getdef $row edited_ts 0] != 0
+            && [string first [dict get $inv url] [dict getdef $row body ""]] < 0} { return "" }
+    set state [dict getdef $row invite_state ""]
+    dict create id [dict get $inv id] type [dict get $inv type] url [dict get $inv url] \
+        desc [dict get $inv desc] state [expr {$state eq "" ? "pending" : $state}]
 }
 
 # {id meeting} of a message's meeting invitation (its own id, as the
@@ -267,6 +298,9 @@ tacky::type tacky_meetings {
     variable store ""
     variable accountId ""
     variable Seq 0
+    # The states answers gave invitations and no row has yet, {chat id} ->
+    # {state ts}: an answer is read before the rows of its page are stored.
+    variable Moves {}
 
     typevariable MAX_INVITES 256
     # An id longer than this (a peer's) is not remembered.
@@ -390,7 +424,8 @@ tacky::type tacky_meetings {
     # yet) nothing of a meeting goes in the clear, an answer to an
     # invitation that came so neither (since 1.5.0-rc1): sealed, or
     # refused ({MEETINGS ENCRYPTED}).
-    method Send {what chat id kids {clear 0}} {
+    # $about: the invitation an answer is to.
+    method Send {what chat id kids {clear 0} {about ""}} {
         set must [expr {[$client has message]
             && ([catch {$client message MustEncrypt $chat} m] || $m)}]
         if {$must} {
@@ -412,7 +447,7 @@ tacky::type tacky_meetings {
         if {[$client has groupcall]} {
             $client groupcall Post $to $kids $type [dict create id $id clear $clear \
                 ring [expr {$what eq "invite"}] outer [list $origin] store 0 \
-                withheld [mymethod Withheld $what $chat]]
+                withheld [mymethod Withheld $what $chat $id $about]]
             return
         }
         set m [j message -to $to -type $type -id $id]
@@ -422,8 +457,77 @@ tacky::type tacky_meetings {
 
     # A meeting message whose keys did not come (or that an envelope could
     # not reach after all): not sent, never in the clear.
-    method Withheld {what chat why} {
+    method Withheld {what chat id about why} {
         jlog warn "meetings $what to $chat withheld: $why"
+        if {$about eq ""} return
+        # The row waits for an answer again.
+        $self Move $chat $about ""
+        $client emit meetings <Withheld> -jid $chat -id $about \
+            -answer [expr {$what eq "leave" ? "left" : $what}] -reason $why
+    }
+
+    # What became of the invitation $id of $chat, for its row, as of $ts (now
+    # when left out): an older answer read again later changes nothing.
+    method Move {chat id state {ts ""}} {
+        if {$ts eq ""} { set ts [tacky::clock microseconds] }
+        dict set Moves [list $chat $id] [list $state $ts]
+        while {[dict size $Moves] > $MAX_INVITES} { dict unset Moves [lindex [dict keys $Moves] 0] }
+        $self ApplyMoves
+    }
+
+    # The states given, put on the rows that are stored by now (message
+    # callanswers apply calls it once an answer's turn has come).
+    method ApplyMoves {} {
+        if {![dict size $Moves] || ![$client has message]} return
+        set ms [list $client message messagestore]
+        dict for {key move} $Moves {
+            lassign $key chat id
+            lassign $move state ts
+            foreach row [{*}$ms meetingRows $chat $id] {
+                lassign $row at invite was
+                dict unset Moves $key
+                if {$was eq "retracted" || [dict getdef $invite state_ts 0] > $ts} continue
+                {*}$ms setInvite $chat $at [dict replace $invite state_ts $ts]
+                if {$was eq $state} continue
+                {*}$ms setInviteState $chat $at $state
+                $client message EmitMessagePatch $chat $at
+            }
+        }
+    }
+
+    # The `invite` a row of $chat's message keeps (message content/parse.tcl),
+    # "" for a message that is no invitation, or one that was not taken
+    # (Observe, which read it before): one in the clear by a sealed one's id
+    # shows no meeting.
+    method RowInvite {chat msgNode own serverId} {
+        set inv [meetings::parse_invite $msgNode]
+        if {$inv eq ""} { return "" }
+        set m [dict get $inv meeting]
+        foreach ref [list [Reference $chat $msgNode $serverId] [dict get $inv id]] {
+            if {[set key [$self Lookup $chat $ref]] ne ""} break
+        }
+        if {$key eq ""} { return "" }
+        set known [dict get $Invites $key]
+        if {[dict get $known direction] ne ($own ? "out" : "in")
+                || [dict get $known meeting url] ne [dict get $m url]} { return "" }
+        if {!$own && [dict getdef $known clear 0] != ([Opened $msgNode] eq "")} { return "" }
+        return [$self RowOf $key $m]
+    }
+
+    method RowOf {id meeting} {
+        dict create kind meeting room "" id $id type [dict get $meeting type] \
+            url [dict get $meeting url] desc [dict get $meeting desc]
+    }
+
+    # An invitation no longer among the newest, as its row has it.
+    method FromRow {chat id} {
+        if {![$client has message]} { return "" }
+        set row [lindex [$client message messagestore meetingRows $chat $id] 0]
+        if {$row eq "" || [lindex $row 2] eq "retracted"} { return "" }
+        lassign $row at invite _ own encryption
+        dict create chat $chat direction [expr {$own ? "out" : "in"}] clear [expr {$encryption eq ""}] \
+            meeting [dict create type [dict get $invite type] url [dict get $invite url] \
+                initiate_url "" desc [dict get $invite desc]]
     }
 
     # Who sent a message of $chat: the chat itself for a contact's (any of
@@ -687,9 +791,27 @@ tacky::type tacky_meetings {
         set meeting [dict create type [dict get $opts -type] url $url initiate_url "" \
             desc [dict get $opts -desc]]
         set id [NewId]
-        $self Send invite $chat $id [meetings::invite_children $meeting]
+        # A chat some other module writes to (a gateway's own encryption) has
+        # no row of ours for it.
+        if {![$client has message] || [$client message writers other $chat] ne ""
+                || [$client message writers private $chat] ne ""} {
+            $self Send invite $chat $id [meetings::invite_children $meeting]
+            $self Remember $id $chat out $meeting
+            if {[$self Seals $chat]} { $self WentSealed $id }
+            return $id
+        }
+        $self RefuseEncrypted invite $chat
         $self Remember $id $chat out $meeting
-        if {[$self Seals $chat]} { $self WentSealed $id }
+        try {
+            $client message send -chat $chat -body [meetings::fallback_text $meeting] \
+                -content [dict create id $id nodes [meetings::invite_nodes $meeting] \
+                    columns [dict create invite [$self RowOf $id $meeting]]]
+        } on error {err opts} {
+            $self Forget $id
+            return -options $opts $err
+        }
+        set row [$client message messagestore rowByOwnId $chat $id]
+        if {$row ne "" && [dict get $row encryption] ne ""} { $self WentSealed $id }
         return $id
     }
 
@@ -699,8 +821,8 @@ tacky::type tacky_meetings {
         if {$id eq ""} { error "meetings $kind: -id is required" }
         set meeting ""
         set clear 0
-        if {[dict exists $Invites $id]} {
-            set known [dict get $Invites $id]
+        set known [if {[dict exists $Invites $id]} {dict get $Invites $id} else {$self FromRow $chat $id}]
+        if {$known ne ""} {
             # An answer goes to the invitation's own chat alone: its
             # meeting (the URL, a bearer secret) and its clear flag never
             # cross to another.
@@ -716,14 +838,29 @@ tacky::type tacky_meetings {
                 set clear 1
             }
         }
-        set ref [if {[info exists known] && [dict getdef $known wire ""] ne ""} {
+        set ref [if {$known ne "" && [dict getdef $known wire ""] ne ""} {
             dict get $known wire
         } else {
             string cat $id
         }]
         set wire [expr {$kind eq "leave" ? "left" : $kind}]
-        $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $ref $meeting]] $clear
+        # First, so one withheld at once takes it back.
+        set state [StateOf $wire]
+        if {$known ne "" && [dict get $known direction] eq ($wire eq "retract" ? "out" : "in")} {
+            $self Move $chat $id $state
+        }
+        try {
+            $self Send $kind $chat [NewId] [list [meetings::answer_node $wire $ref $meeting]] $clear $id
+        } on error {err opts} {
+            $self Move $chat $id ""
+            return -options $opts $err
+        }
         return ""
+    }
+
+    # A row's state after an answer of the wire's name $kind.
+    proc StateOf {kind} {
+        dict get {accept accepted reject rejected left left retract retracted} $kind
     }
 
     tackymethod retract {args} { $self Answer retract {*}$args }
@@ -735,8 +872,8 @@ tacky::type tacky_meetings {
     # call-invites answer (message.tcl Classify); $isOwn for ours (another
     # device's, a reflection), $live for one arriving now, undelayed.
     # $serverId, the archive's stanza-id message.tcl trusted, names an
-    # invitation in a room (Reference).
-    method Observe {chat msgNode isOwn live {serverId ""}} {
+    # invitation in a room (Reference); $ts the server's stamp of it.
+    method Observe {chat msgNode isOwn live {serverId ""} {ts ""}} {
         set inv [meetings::parse_invite $msgNode]
         if {$inv ne ""} {
             # A Muji room's invite is a group call's (groupcall.tcl).
@@ -786,13 +923,22 @@ tacky::type tacky_meetings {
             return
         }
         set a [meetings::parse_answer $msgNode]
-        if {$a eq "" || $isOwn} return
+        if {$a eq ""} return
         # Believed only from the other side of the invitation: the chat it
         # went to (or came from).
         set id [$self Lookup $chat [dict get $a id]]
         if {$id eq ""} return
         set known [dict get $Invites $id]
         set kind [dict get $a kind]
+        # Another device of ours answered it, or took back ours.
+        if {$isOwn} {
+            set sealed [expr {[dict get $known direction] eq "in" ? ![dict getdef $known clear 0] : [dict getdef $known sealed 0]}]
+            if {(!$sealed || [Sealed $msgNode])
+                    && [dict get $known direction] eq ($kind eq "retract" ? "out" : "in")} {
+                $self Move $chat $id [StateOf $kind] $ts
+            }
+            return
+        }
         if {$kind eq "retract"} {
             if {[dict get $known direction] ne "in"} return
             # One that came sealed is taken back only sealed (issue #96, as
@@ -802,12 +948,15 @@ tacky::type tacky_meetings {
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
             $self Forget $id
+            $self Move $chat $id retracted $ts
             $client emit meetings <Retracted> -jid $chat -id $id
             return
         }
         if {[dict get $known direction] ne "out"} return
         # The same of an answer to one of ours that went sealed.
         if {[dict getdef $known sealed 0] && ![Sealed $msgNode]} return
+        # (In a room there may be many answers, and the row has one state.)
+        if {![string match {*\?join} $chat]} { $self Move $chat $id [StateOf $kind] $ts }
         $client emit meetings <Answered> -jid $chat -id $id -answer $kind
     }
 }

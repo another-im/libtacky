@@ -491,6 +491,119 @@ test meetings-invitations-outlive-a-restart \
             [xsearch $m accept -ns $NS_CI external -ns $NS_CI -get @uri]
     } -result [list {{Answered -jid juliet@capulet.example -id ID -answer accept} {Retracted -jid juliet@capulet.example -id invite_07}} $URL]
 
+# The rows of $jid that are invitations: {outgoing meeting status} each.
+proc mt_cards {jid} {
+    lmap r [dict get [$::_client message messagestore get latest $jid] messages] {
+        if {![dict exists $r meeting]} continue
+        list [dict get $r is_outgoing] [dict get $r meeting] [dict get $r server_status]
+    }
+}
+proc mt_juliet_invites {id {delayed 0}} {
+    $::_client conn feed [j message -type chat -id $id -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+        j invite -ns $::NS_CI {
+            j external -ns $::NS_CI -uri $::URL
+            j meeting -ns $::NS_MEET -type jitsi -desc $::DESC
+        }
+        if {$delayed} { j delay -ns urn:xmpp:delay -from capulet.example -stamp 2026-11-01T10:00:00Z }
+    }]
+    update
+}
+proc mt_states {jid} { lmap c [mt_cards $jid] { dict get [lindex $c 1] state } }
+
+test meetings-a-received-invitation-is-a-card \
+    {an invitation without a body, held by the server while we were away: a row with its meeting and the fallback's words; accept, leave and juliet's retract move its state, each told as <Edited>, and nothing moves it after} \
+    {*}$mt_common -body {
+        set ::mt_edits 0
+        tacky listen -tag mtedit message <Edited> {apply {{args} { incr ::mt_edits }}}
+        mt_juliet_invites invite_40 1
+        set row [lindex [dict get [$::_client message messagestore get latest juliet@capulet.example] messages] 0]
+        set out [list [mt_cards juliet@capulet.example] [dict get $row content type] [dict get $row content body]]
+        foreach verb {accept leave} {
+            tacky meetings $verb -acc $acc -jid juliet@capulet.example -id invite_40
+            lappend out [mt_states juliet@capulet.example]
+        }
+        $::_client conn feed [j message -type chat -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+            j retract -ns $::NS_CI -id invite_40
+        }]
+        update
+        catch {tacky meetings accept -acc $acc -jid juliet@capulet.example -id invite_40}
+        tacky unlisten mtedit
+        lappend out [mt_states juliet@capulet.example] $::mt_edits
+    } -result [list [list [list 0 [list id invite_40 type jitsi url $URL desc $DESC state pending] {}]] \
+        text "You are invited to join '$DESC' at $URL" accepted left retracted 3]
+
+test meetings-our-invitation-is-a-row \
+    {invite to a contact is a message of the chat, pending with its meeting; juliet's answers move its state, a later one wins over an older read again, and our retract is the last word} \
+    {*}$mt_common -body {
+        set id [tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi -desc $DESC]
+        set out [string map [list $id ID] [mt_cards juliet@capulet.example]]
+        foreach {tag at} {reject 200 accept 100} {
+            $::_client meetings Observe juliet@capulet.example [j message -type chat -from juliet@capulet.example/balcony {
+                j $tag -ns $::NS_CI -id $id
+            }] 0 1 "" [expr {[clock microseconds] + $at * 1000000}]
+            lappend out [mt_states juliet@capulet.example]
+        }
+        $::_client meetings Move juliet@capulet.example $id retracted [expr {[clock microseconds] + 300000000}]
+        lappend out [mt_states juliet@capulet.example]
+    } -result [list [list 1 [list id ID type jitsi url $URL desc $DESC state pending] pending] rejected rejected retracted]
+
+test meetings-an-answer-of-another-device-of-ours-moves-the-card \
+    {what another device of ours answered to juliet's invitation is the state of its row, and no event; its retract of ours too} \
+    {*}$mt_common -body {
+        mt_juliet_invites invite_41
+        set id [tacky meetings invite -acc $acc -jid juliet@capulet.example -url $URL -type jitsi]
+        set ::mt_events {}
+        foreach {tag ref} [list reject invite_41 retract $id reject $id] {
+            $::_client conn feed [j message -type chat -from romeo@montague.tld -to romeo@montague.tld/garden {
+                j sent -ns urn:xmpp:carbons:2 {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j message -ns jabber:client -type chat -id c-$tag -from romeo@montague.tld/phone -to juliet@capulet.example {
+                            j $tag -ns $::NS_CI -id $ref
+                        }
+                    }
+                }
+            }]
+            update
+        }
+        list [mt_states juliet@capulet.example] $::mt_events
+    } -result {{rejected retracted} {}}
+
+test meetings-a-card-past-the-kept-invitations-is-answered \
+    {an invitation no longer among the 256 kept is answered off its row, with its meeting, the way it came} \
+    {*}$mt_common -body {
+        mt_juliet_invites invite_42
+        $::_client meetings Forget invite_42
+        $::_client conn clear
+        tacky meetings accept -acc $acc -jid juliet@capulet.example -id invite_42
+        set m [lindex [mt_written message] end]
+        list [xsearch $m accept -ns $NS_CI external -ns $NS_CI -get @uri] [mt_states juliet@capulet.example]
+    } -result [list $URL accepted]
+
+test meetings-a-corrected-invitation-keeps-its-card-while-it-names-the-link \
+    {juliet's correction of the words keeps the card while the link is in them, and drops it once it is not} \
+    {*}$mt_common -body {
+        mt_juliet_invites invite_43
+        set out {}
+        foreach body [list "Come at five: $URL" "Never mind"] {
+            $::_client conn feed [j message -type chat -id e[incr n] -from juliet@capulet.example/balcony -to romeo@montague.tld/garden {
+                j body -body $body
+                j replace -ns urn:xmpp:message-correct:0 -id invite_43
+            }]
+            update
+            lappend out [llength [mt_cards juliet@capulet.example]]
+        }
+        set out
+    } -result {1 0}
+
+test meetings-the-wire-carries-the-card \
+    {a message's meeting as tacky::core::wire serialises it} \
+    {*}$mt_common -body {
+        mt_juliet_invites invite_44
+        set row [lindex [dict get [$::_client message messagestore get latest juliet@capulet.example] messages] 0]
+        string match "*\"meeting\":{\"id\":\"invite_44\",\"type\":\"jitsi\",\"url\":\"$URL\",\"desc\":\"$DESC\",\"state\":\"pending\"}*" \
+            [::tacky::core::wire::jsonify convert message/<New> [list jid juliet@capulet.example message $row] string]
+    } -result 1
+
 test meetings-the-kept-invitations-are-bounded \
     {past 256 invitations the oldest are forgotten, in the store too; an id longer than 128 is not kept} \
     {*}$mt_common -body {

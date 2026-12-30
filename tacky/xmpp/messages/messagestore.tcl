@@ -232,7 +232,7 @@ tacky::type tacky_messagestore {
             isDeleted deletedId archiveForeign archived attachmentLists omemoAttachmentLists
         }
         inviterows {
-            inviteAt setInvite setInviteState invitesToRoom invitesById newestInvite
+            inviteAt setInvite setInviteState invitesToRoom invitesById meetingRows newestInvite
             pendingInvite onlyDeclinedInvites roomSpoke pendingRoomInvites roomInvites inviteRows redactInvite
             selfInviteChats onlySelfInvites onlyRoomChatRows selfChallengeChats
             plainChatsOfRooms selfInviteRowsOf

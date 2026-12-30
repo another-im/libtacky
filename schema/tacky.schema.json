@@ -1409,6 +1409,18 @@
         "url": {"type": "string", "required": true, "doc": "What invitees open to join (the invitation's <external uri/>)."}
       }
     },
+    "MeetingInvitation": {
+      "doc": "Since 1.5-rc10: a message's invitation to an online meeting (XEP-0483), Message.meeting. Who invited whom is the message's is_outgoing, what it came under its encryption.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "desc": {"type": "string", "required": true, "doc": "The meeting's description, '' when none."},
+        "id": {"type": "string", "required": true, "doc": "The invitation's id: what `meetings accept`, `reject`, `leave` and `retract` take, and <Invited>, <Answered> and <Retracted> name."},
+        "state": {"type": "string", "required": true, "doc": "What became of it: `pending`; `accepted`, `rejected` or `left`, as the one invited last answered (the contact to ours, we or another device of ours to theirs); `retracted`, taken back by who sent it, for good. Of our own invitation in a room `pending` or `retracted` alone: there each answer is an <Answered>. When it moves, the row is told again as <Edited>."},
+        "type": {"type": "string", "required": true, "doc": "The meeting service's type (jitsi, galene, ...), '' when the invitation names none."},
+        "url": {"type": "string", "required": true, "doc": "What to open to join: https or a web+ protocol handler."}
+      }
+    },
     "MeetingProvider": {
       "doc": "Since 1.3.0: an entity that creates XEP-0483 meetings, the account's server or an item of its disco#items, and the meeting types it offers.",
       "kind": "object",
@@ -1474,6 +1486,7 @@
         "me": {"type": "bool", "doc": "Since 1.0.0-beta2. XEP-0245: true when the shown text (a text row's body, a media row's caption) begins with `/me ` -- the space included, so `/me` alone or `/me` and a newline is plain text -- in a 1:1 chat, a room PM or a groupchat; a correction is judged by its new body. The row is a third-person action: the host draws the sender's name (the nick in a room) in the place of `/me`, then the text after `/me `, which is what `styled` is parsed from on such a row; the body keeps the command as sent. Absent otherwise. `message send` sends a body beginning `/me ` as it is."},
         "me_text": {"type": "string", "doc": "Since 1.0.0-beta2. On a chat list entry's `last_message` that is a `me` row only: the line a preview shows, `* <name> <rest>`, the name the author module gives the sender (as notify <Notify>'s body reads); since 1.2.17 a 1:1 peer it names by the bare JID (no roster name, no nick) by the JID's local part, our own row as before."},
         "media": {"type": "string"},
+        "meeting": {"type": "MeetingInvitation", "doc": "Since 1.5-rc10. The message is an invitation to an online meeting (XEP-0483), received or ours, in history as well as live; its content stays the text a client without it shows. Absent on any other row, on a tombstone, on an invitation corrected to words that do not name the link, on one in the clear that has the id of a sealed message (it is not taken as one), and on rows stored by an earlier version."},
         "mentions": {"type": "list<Mention>", "doc": "XEP-0372 and (since 1.0.5) XEP-0513 mentions, their offsets indexing the body as stored (a reply's quote already gone), ordered by where they start, at most 64 (a message with more than 64 explicit mentions has none of them read); absent when there are none. Since 1.5.0 a correction's follow its words: those it marks, or, when it marks none, the message's own whose words the new text still has."},
         "mentions_me": {"type": "bool", "required": true, "doc": "Since 1.0.5. Whether the row names this user, as tacky decided when it arrived: a room message mentioning us by reference, explicit mention (our occupant id where the room vouches, our JID, the room or a role we hold when a moderator, admin or owner sends it; never one marked noping), a reply to our message, or a relayed invite there. Our nick in the text is no mention (since 1.3.0-rc7, libtacky#55: from 1.3.0-rc5 it counted where it addressed us, `@nick` or `nick:`, and before that as any whole word), unless the installation setting `muc_legacy_mentions` is `1`: then our nick as a whole word anywhere in the text counts, caseless, never inside a link or a code span, nor where a longer nick of someone present is written whole. 0 on our own rows, on 1:1 rows, on tombstones and on an unreadable run. What unread_mentions counts."},
         "moderated_by": {"type": "string", "doc": "Since 1.2.6. On a room message a moderator retracted (XEP-0425), the moderator as the room named them (usually room@service/nick), as <Retracted> -moderated_by told; kept on the tombstone, so it is there after a reload and for a moderation that came through the archive (MAM catch-up or history). Absent on every other row, a sender's own retraction included, when the room named no moderator, and on a tombstone stored before 1.2.6."},
@@ -8513,7 +8526,7 @@
         },
         "invite": {
           "kind": "request",
-          "doc": "Invite a contact or a room to a meeting: an XEP-0482 <invite/> with <external uri/> and <meeting/>, and a body and OOB link for clients without it. Answers the invitation's message id. The URL must be https or a web+ protocol handler. Since 1.2.1 refused (MEETINGS ENCRYPTED) in a chat whose OMEMO is on; since 1.3.0 sent there inside an OMEMO 2 envelope, refused only where no device of the chat can read one.",
+          "doc": "Invite a contact or a room to a meeting: an XEP-0482 <invite/> with <external uri/> and <meeting/>, and a body and OOB link for clients without it. Answers the invitation's message id. The URL must be https or a web+ protocol handler. Since 1.2.1 refused (MEETINGS ENCRYPTED) in a chat whose OMEMO is on; since 1.3.0 sent there inside an OMEMO 2 envelope, refused only where no device of the chat can read one. Since 1.5-rc10 it goes as any message does and is a row of the chat with its `meeting` (<New>, before the reply), `pending` until the server has it: also while we are offline or the keys of the chat's devices are being fetched, and `failed` with its fail_reason when it cannot be sent; `message resend` works on it. A chat that a gateway's own encryption or a secret chat writes to has no such row.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8605,6 +8618,17 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "id": {"type": "string", "required": true, "doc": "The invitation's id, as <Invited> told it."},
             "jid": {"type": "jid", "required": true, "doc": "Who withdrew it."}
+          }
+        },
+        "Withheld": {
+          "doc": "An answer of ours (accept, reject, leave) or a retract did not go: the chat is encrypted and the keys of its devices did not come, or none of them can read it. Nothing was sent, never in the clear; the row's meeting is `pending` again. An invitation of ours that cannot go is a `failed` row instead.",
+          "since": "1.5-rc10",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "answer": {"type": "string", "required": true, "doc": "accept, reject, left or retract."},
+            "id": {"type": "string", "required": true, "doc": "The invitation's id."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat it is in: a bare JID, or room?join."},
+            "reason": {"type": "string", "required": true, "doc": "Why, in words."}
           }
         }
       }

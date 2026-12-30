@@ -6,6 +6,7 @@ Changes since 1.5-rc9.
 
 For the host application
 - meetings: `<Invited>` says what the invitation came under (`encryption`, "" for the clear) (#200)
+- meetings: an invitation is a card in the history: `Message.meeting` has its id, type, link, description and what became of it (`pending`, `accepted`, `rejected`, `left`, `retracted`), after a restart and for one that came while the client was away. Our own invitations are messages of the chat too: pending while keys are fetched, failed when they cannot go. New event `<Withheld>`: an answer could not go encrypted (#201)
 
 Fixes
 - meetings: an invitation in the clear with the id of a sealed message was told as if it were that message's. It is not told now, and an invitation of ours that went sealed is answered by a sealed answer only (#200)

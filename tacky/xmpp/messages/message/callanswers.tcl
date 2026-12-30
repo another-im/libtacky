@@ -40,7 +40,7 @@ if 0 {
       refOf CHAT TS            the id an answer to the invite names
       inviter CHAT FROM        who sent an invite, a bare JID, "" unknown
       storeOwn CHAT STANZA     our own invite to a contact, made a row
-      tellMeetings CHAT NODE SID LIVE   the call-invites elements, told to
+      tellMeetings CHAT NODE SID LIVE TS   the call-invites elements, told to
                                meetings.tcl; SID the archive's id as trusted,
                                LIVE 1 for one just said
 
@@ -175,6 +175,8 @@ tacky::type tacky_message_callanswers {
             }
             if {$moved} { $message EmitMessagePatch $chatJid $ts }
         }
+        # Or it answers a meeting's (meetings.tcl Observe has judged it).
+        if {[$client has meetings]} { $client meetings ApplyMoves }
     }
 
     # The state $answer gives the invite of $row, if it still waits: "" for
@@ -266,10 +268,10 @@ tacky::type tacky_message_callanswers {
 
     # An invitation in a room is named by the archive's id (XEP-0482 0.1.0
     # section 3.1).
-    method tellMeetings {chatJid node serverId live} {
+    method tellMeetings {chatJid node serverId live ts} {
         if {![$client has meetings] || ![llength [xsearch $node * -ns urn:xmpp:call-invites:0]]} return
         set own [dict get [$message senders resolve $chatJid $node] is_own]
-        if {[catch {$client meetings Observe $chatJid $node $own $live $serverId} err]} {
+        if {[catch {$client meetings Observe $chatJid $node $own $live $serverId $ts} err]} {
             jlog warn "meetings: $err"
         }
     }

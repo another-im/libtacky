@@ -29,5 +29,7 @@ proc ContentNodes {row} {
     if {$poll ne "" && ![catch {dict size $poll}] && [llength [info commands ::tacky_polls::Nodes]]} {
         lappend out {*}[::tacky_polls::Nodes $poll]
     }
+    set meeting [meetings::of_row $row]
+    if {$meeting ne ""} { lappend out {*}[meetings::invite_nodes $meeting] }
     return $out
 }

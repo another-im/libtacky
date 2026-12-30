@@ -56,10 +56,24 @@ tacky::type tacky_messagestore_inviterows {
     # The rows of $chatJid carrying the call invite $id, as {ts state room}.
     method invitesById {chatJid id} {
         set out {}
-        $db eval {SELECT timestamp, invite_state, invite_room FROM chat_message
+        $db eval {SELECT timestamp, invite, invite_state, invite_room FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND invite_id=$id
               AND invite_id != '' AND kind='message'} r {
+            if {[dict getdef $r(invite) kind ""] eq "meeting"} continue
             lappend out [list $r(timestamp) $r(invite_state) $r(invite_room)]
+        }
+        return $out
+    }
+
+    # The rows of $chatJid that are the invitation $id to a meeting
+    # (meetings.tcl), as {ts invite state own encryption}.
+    method meetingRows {chatJid id} {
+        set out {}
+        $db eval {SELECT timestamp, invite, invite_state, own_id, encryption FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND invite_id=$id
+              AND invite_id != '' AND kind='message'} r {
+            if {[dict getdef $r(invite) kind ""] ne "meeting"} continue
+            lappend out [list $r(timestamp) $r(invite) $r(invite_state) [expr {$r(own_id) ne ""}] $r(encryption)]
         }
         return $out
     }
