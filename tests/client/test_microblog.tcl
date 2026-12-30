@@ -169,7 +169,7 @@ test microblog-publish-makes-the-comments-node-publishes-and-makes-the-attachmen
             [lindex [$::_client pubsub subscribed user@test.example.com [lindex [mb_what $att] 2]] 0] \
             [lindex [$::_client pubsub subscribed pubsub.test.example.com [lindex [mb_what $create] 2]] 0]
         lreplace $out 0 0 [lindex $out 0]
-    } -match glob -result {NONE {pubsub.test.example.com create urn:xmpp:microblog:0:comments/*} {{FORM_TYPE http://jabber.org/protocol/pubsub#node_config} {pubsub#access_model open} {pubsub#publish_model open} {pubsub#persist_items true} {pubsub#notify_retract true} {pubsub#itemreply publisher} {pubsub#max_items max}} {pubsub.test.example.com subscribe urn:xmpp:microblog:0:comments/*} {{} publish urn:xmpp:microblog:0} {{FORM_TYPE http://jabber.org/protocol/pubsub#publish-options} {pubsub#access_model presence} {pubsub#persist_items true} {pubsub#notify_retract true} {pubsub#send_last_published_item never} {pubsub#max_items max}} Hello {A longer text} user@test.example.com {xmpp tcl} {{alternate 1} {related 0} {enclosure 0} {replies 1}} {xmpp:bob@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=b1} {ok *} 1 create 1 open subscribe attachments comments}
+    } -match glob -result {NONE {pubsub.test.example.com create urn:xmpp:microblog:0:comments/*} {{FORM_TYPE http://jabber.org/protocol/pubsub#node_config} {pubsub#access_model open} {pubsub#publish_model open} {pubsub#persist_items true} {pubsub#notify_retract true} {pubsub#itemreply publisher} {pubsub#max_items max}} {pubsub.test.example.com subscribe urn:xmpp:microblog:0:comments/*} {{} publish urn:xmpp:microblog:0} {{FORM_TYPE http://jabber.org/protocol/pubsub#publish-options} {pubsub#access_model presence} {pubsub#persist_items true} {pubsub#notify_retract true} {pubsub#send_last_published_item never} {pubsub#max_items max} {pubsub#type urn:xmpp:microblog:0}} Hello {A longer text} user@test.example.com {xmpp tcl} {{alternate 1} {related 0} {enclosure 0} {replies 1}} {xmpp:bob@test.example.com?;node=urn%3Axmpp%3Amicroblog%3A0;item=b1} {ok *} 1 create 1 open subscribe attachments comments}
 
 test microblog-publish-asks-notify-retract-and-no-last-item \
     {our microblog is published with pubsub#notify_retract true and pubsub#send_last_published_item never (XEP-0277 4.1, interop C18)} \
@@ -182,6 +182,21 @@ test microblog-publish-asks-notify-retract-and-no-last-item \
         list [expr {{pubsub#notify_retract true} in $opts}] \
             [expr {{pubsub#send_last_published_item never} in $opts}]
     } -result {1 1}
+
+test microblog-publish-says-the-nodes-type \
+    {our microblog's node is asked to be of the type urn:xmpp:microblog:0 (XEP-0472 5.2, issue #199); a server that refuses gets the post without it, and only its second refusal is the error; a community's feed is asked nothing} \
+    {*}$common -body {
+        set type [list apply {{} {
+            set w [mb_last]
+            list [expr {[xsearch $w pubsub publish item -get @id] ne ""}] \
+                [xsearch $w pubsub publish-options x field @var pubsub#type value -get body]
+        }}]
+        mb_call publish -acc $acc -title One -comments 0
+        set out [list [{*}$type]]
+        mb_refuse not-acceptable
+        lappend out [{*}$type]
+        lappend out [lindex [mb_refuse not-acceptable] 0]
+    } -result {{1 urn:xmpp:microblog:0} {1 {}} error}
 
 test microblog-the-attachments-node-is-made-for-many-items \
     {the attachments node is made with max_items max (XEP-0470 holds one item per JID; Prosody's default keeps one), and asked again without it when refused (interop C10)} \
@@ -764,6 +779,24 @@ test microblog-react-with-nothing-left-retracts-and-a-bad-reaction-is-refused \
         list [lindex [mb_what $ret] 1] [xsearch $ret pubsub retract item -get @id] $r1 [lindex $bad 0] \
             [lindex $r3 0] [string match "*takes no attachments*" [lindex $r3 1]]
     } -result {retract user@test.example.com {ok {}} error error 1}
+
+test microblog-react-with-nothing-left-where-we-may-not-retract \
+    {the service refuses the retraction (Prosody, on another's post): our item is published with nothing in it, and that answer is the caller's (issue #198)} \
+    {*}$common -body {
+        lmap how {ok refused} {
+            mb_call react -acc $acc -jid alice@test.example.com -id p1 -reactions {}
+            mb_answer result [list j pubsub -ns $::PS [list j items -node $::ANODE {
+                j item -id user@test.example.com { j attachments -ns urn:xmpp:pubsub-attachments:1 { j reactions { j reaction -body 😢 } } }
+            }]]
+            set first [lindex [mb_what [mb_last]] 1]
+            mb_refuse forbidden
+            set pub [mb_last]
+            set a [lindex [xsearch $pub pubsub publish item attachments] 0]
+            list $first [lindex [mb_what $pub] 1] [xsearch $pub pubsub publish item -get @id] \
+                [dict get $a ns] [dict get $a children] \
+                [lindex [expr {$how eq "ok" ? [mb_answer] : [mb_refuse forbidden]}] 0]
+        }
+    } -result {{retract publish user@test.example.com urn:xmpp:pubsub-attachments:1 {} ok} {retract publish user@test.example.com urn:xmpp:pubsub-attachments:1 {} error}}
 
 test microblog-attachments-lists-each-jids-and-drops-a-forged-one \
     {attachments answers each JID's noticed and reactions; an item whose id is no JID, stamped with another publisher, or unstamped from a service that does not check ids (interop #29 wave 3, 0470 on Prosody) is left out; one stamped with its own is verified} \

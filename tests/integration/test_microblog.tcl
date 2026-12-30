@@ -154,6 +154,40 @@ namespace eval ::test::microblog_int {
                 [lsort [lmap a [lindex $atts 1] { list [dict get $a jid] [dict get $a reactions] }]]
         } -result {ok ok {{juliet@example.local 👍} {romeo@example.local 🎉}}}
 
+    # Issue #198: Prosody lets juliet publish on romeo's node, not retract.
+    test microblog-int-the-last-reaction-is-taken-back \
+        {juliet's one reaction to romeo's post, taken back, is gone for romeo too} \
+        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+            server_befriend $ROMEO $JULIET
+            set id [lindex [call microblog publish -acc $ROMEO -title {One reaction} -comments 0] 1]
+            after 1500 { set ::test::microblog_int::made 1 }
+            vwait ::test::microblog_int::made
+            set out {}
+            foreach what {{👍} {}} {
+                lappend out [lindex [call microblog react -acc $JULIET -jid $ROMEO -id $id -reactions $what] 0]
+                lappend out [concat {*}[lmap a [lindex [call microblog attachments -acc $ROMEO -id $id] 1] { dict get $a reactions }]]
+            }
+            call microblog retract -acc $ROMEO -id $id
+            set out
+        } -result {ok 👍 ok {}}
+
+    # Issue #199, XEP-0472 5.2.
+    test microblog-int-the-microblogs-node-says-its-type \
+        {romeo's microblog, a post published: its node's configuration has the type urn:xmpp:microblog:0} \
+        {*}$common -body {
+            set pub [call microblog publish -acc $ROMEO -title {A typed feed} -comments 0]
+            variable typed ""
+            [tacky client $ROMEO] iq request -type get -payload [j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                j configure -node urn:xmpp:microblog:0
+            }] -command [list apply {{s} {
+                set ::test::microblog_int::typed [list [xsearch $s -get @type] \
+                    [xsearch $s pubsub configure x field @var pubsub#type value -get body]]
+            }}]
+            if {$typed eq ""} { vwait ::test::microblog_int::typed }
+            call microblog retract -acc $ROMEO -id [lindex $pub 1]
+            list [lindex $pub 0] $typed
+        } -result {ok {result urn:xmpp:microblog:0}}
+
     test microblog-int-a-communitys-feed-made-found-followed-and-posted-to \
         {romeo makes a feed on pubsub.<domain>, juliet finds it among the service's feeds with its metadata, follows it and hears romeo's post there with its author confirmed} \
         {*}$common -constraints {withServer notMongoose} -body {

@@ -1139,11 +1139,24 @@ tacky::type tacky_microblog {
                 pubsub#persist_items true pubsub#notify_retract true \
                 pubsub#send_last_published_item never pubsub#max_items max]
         }
-        $client pubsub Publish $service $node $id [microblog::entry_node $entry] $pubOptions \
-            [mymethod OnPostPublished $service $node $id [dict getdef $opts -access presence] \
-                [expr {$service ne $me && ![dict exists $opts -access]}] \
-                [expr {[dict getdef $opts -id ""] ne ""}] $command] \
-            $onerror
+        set item [microblog::entry_node $entry]
+        set done [mymethod OnPostPublished $service $node $id [dict getdef $opts -access presence] \
+            [expr {$service ne $me && ![dict exists $opts -access]}] \
+            [expr {[dict getdef $opts -id ""] ne ""}] $command]
+        if {$service eq $me && $node eq $NS} {
+            # XEP-0472 §5.2: the microblog's node says its type (issue
+            # #199). A server that takes the post only without it gets it so.
+            set onerror [list apply {{again msg} {
+                jlog inform "microblog: not published with pubsub#type ($msg); again without"
+                {*}$again
+            }} [mymethod PublishPlain $service $node $id $item $pubOptions $done $onerror]]
+            lappend pubOptions pubsub#type $NS
+        }
+        $client pubsub Publish $service $node $id $item $pubOptions $done $onerror
+    }
+
+    method PublishPlain {service node id item options command onerror} {
+        $client pubsub Publish $service $node $id $item $options $command $onerror
     }
 
     # Published: its attachments node (XEP-0470 §5.1) is made where the
@@ -1569,12 +1582,24 @@ tacky::type tacky_microblog {
                 Answer $command ""
                 return
             }
-            $client pubsub Retract $service $anode $me true $command $onerror
+            # Prosody lets anyone publish on such a node and only its owner
+            # retract (issue #198): there an item with nothing in it takes
+            # the place of ours (XEP-0470 §4.1.1, re-publish to remove).
+            $client pubsub Retract $service $anode $me true $command \
+                [list apply {{again msg} {
+                    jlog debug "microblog: our attachments not retracted ($msg); published empty"
+                    {*}$again
+                }} [mymethod PublishAttachments $service $anode {} $command $onerror]]
             return
         }
+        $self PublishAttachments $service $anode $children $command $onerror
+    }
+
+    # Our item on $anode, with $children in it.
+    method PublishAttachments {service anode children command onerror} {
         set payload [j attachments -ns $NS_ATTACH]
         dict set payload children $children
-        $client pubsub Publish $service $anode $me $payload {} \
+        $client pubsub Publish $service $anode [$client bare] $payload {} \
             [list apply {{command id} { ::tacky_microblog::Answer $command "" }} $command] \
             [list apply {{onerror msg} {
                 if {[::tacky_microblog::Absent $msg]} {
