@@ -4268,10 +4268,10 @@ XEP-0483 HTTP Online Meetings, since 1.2.0 (reserved at 1.1.6): a meeting on a w
 Events:
 
     meetings <Answered> {acc: jid, answer: string, id: string, jid: jid}
-    meetings <Invited> {acc: jid, id: string, jid: jid, meeting: Meeting}
+    meetings <Invited> {acc: jid, encryption: string, id: string, jid: jid, meeting: Meeting}
     meetings <Retracted> {acc: jid, id: string, jid: jid}
 
-- `<Answered>`: The one an invitation of the account's went to answered it: accepted, rejected or left the meeting. In a room, any occupant's answer.
+- `<Answered>`: The one an invitation of the account's went to answered it: accepted, rejected or left the meeting. In a room, any occupant's answer. An invitation that went sealed is answered only by a sealed answer (since 1.5.0).
 - `<Invited>`: Someone invited the account to an online meeting; told only for an invitation arriving live (not one the server held or the archive brought back).
 - `<Retracted>`: An invitation to the account was withdrawn by its sender.
 

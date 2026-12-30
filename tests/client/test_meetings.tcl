@@ -285,7 +285,7 @@ test meetings-a-received-invitation-is-told-and-stored-as-its-body \
         set r [lindex $rows 0]
         list $::mt_events [dict get $r content type] [dict get $r content body]
     } -result [list [list [list Invited -jid juliet@capulet.example -id invite_01 \
-        -meeting [list type jitsi url $URL desc $DESC initiate_url {}]]] text "You are invited to join '$DESC' at $URL"]
+        -meeting [list type jitsi url $URL desc $DESC initiate_url {}] -encryption {}]] text "You are invited to join '$DESC' at $URL"]
 
 test meetings-accept-answers-with-the-meeting-and-a-retract-is-told \
     {accept of a received invitation sends <accept id/> with its <external/> and <meeting/>; the inviter's retract of it is <Retracted>, anyone else's is not} \

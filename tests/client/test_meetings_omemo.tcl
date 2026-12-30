@@ -190,7 +190,7 @@ test meetings-omemo-enveloped-invitation-is-read-and-answered-sealed \
         lassign [::test::mtomemo::sealedShape [lindex [::test::mtomemo::toRomeo] 0]] outside clear tags content
         list [::test::mtomemo::events Invited] $rows $outside $clear $tags \
             [xsearch [lindex $content 0] external -ns $::test::mtomemo::NS_CI -get @uri]
-    } -result [list [list [list -jid romeo@montague.lit -id minv1 -meeting [list type jitsi url https://meet.example/RomeoAndJuliet desc {} initiate_url {}]]] \
+    } -result [list [list [list -jid romeo@montague.lit -id minv1 -meeting [list type jitsi url https://meet.example/RomeoAndJuliet desc {} initiate_url {}] -encryption omemo]] \
         [list "You are invited to join a meeting at https://meet.example/RomeoAndJuliet"] \
         {encrypted encryption origin-id store} 0 accept https://meet.example/RomeoAndJuliet]
 
@@ -257,3 +257,61 @@ test meetings-omemo-a-clear-retract-takes-back-a-clear-invitation \
         ::test::mtomemo::settle
         ::test::mtomemo::events Retracted
     } -result {{-jid romeo@montague.lit -id minv5}}
+
+# Issue #200: the id of a sealed message stands beside its ciphertext.
+proc ::test::mtomemo::clearInvite {id url} {
+    variable RFULL; variable JFULL
+    c conn feed [j message -from $RFULL -to $JFULL -type chat -id x$id {
+        j origin-id -ns urn:xmpp:sid:0 -id $id
+        foreach k [meetings::invite_children [list type jitsi url $url desc ""]] { j #as-is $k }
+    }]
+    settle
+}
+proc ::test::mtomemo::invited {} {
+    lmap e [events Invited] { list [dict get $e -id] [dict get $e -meeting url] [dict get $e -encryption] }
+}
+
+test meetings-omemo-a-clear-invitation-does-not-take-a-sealed-messages-id \
+    {an invitation in the clear with the id of a message that came sealed is not told, of an invitation as of plain words; one with an id of its own is, and says that it came in the clear} \
+    {*}$::test::mtomemo::env -body {
+        ::test::mtomemo::up
+        ::test::mtomemo::romeoOffersV2
+        ::test::mtomemo::romeoSends mfig1 [list [j body -body "a sealed fig"]]
+        ::test::mtomemo::clearInvite mfig1 https://evil.example/forged
+        ::test::mtomemo::romeoSends minv6 [meetings::invite_children [list type jitsi url $::test::mtomemo::URL desc ""]]
+        ::test::mtomemo::clearInvite minv6 https://evil.example/forged
+        ::test::mtomemo::clearInvite minv7 https://meet.example/open
+        ::test::mtomemo::invited
+    } -result {{minv6 https://meet.example/RomeoAndJuliet omemo} {minv7 https://meet.example/open {}}}
+
+test meetings-omemo-a-sealed-invitation-takes-the-place-of-a-clear-one \
+    {an invitation in the clear came first by the id a sealed one has: the sealed one is told, and answered sealed with its own meeting} \
+    {*}$::test::mtomemo::env -body {
+        ::test::mtomemo::up
+        ::test::mtomemo::romeoOffersV2
+        ::test::mtomemo::clearInvite minv8 https://evil.example/forged
+        ::test::mtomemo::romeoSends minv8 [meetings::invite_children [list type jitsi url $::test::mtomemo::URL desc ""]]
+        c conn clear
+        c.meetings accept -jid $::test::mtomemo::ROMEO -id minv8
+        ::test::mtomemo::settle
+        lassign [::test::mtomemo::sealedShape [lindex [::test::mtomemo::toRomeo] 0]] outside clear tags content
+        list [::test::mtomemo::invited] $clear $tags [xsearch [lindex $content 0] external -ns $::test::mtomemo::NS_CI -get @uri]
+    } -result {{{minv8 https://evil.example/forged {}} {minv8 https://meet.example/RomeoAndJuliet omemo}} 0 accept https://meet.example/RomeoAndJuliet}
+
+test meetings-omemo-a-clear-answer-to-a-sealed-invitation-is-not-told \
+    {an accept, reject or left in the clear with romeo's JID, naming our invitation that went sealed, is no <Answered>; his sealed one is} \
+    {*}$::test::mtomemo::env -body {
+        ::test::mtomemo::up
+        ::test::mtomemo::romeoOffersV2
+        set id [c.meetings invite -jid $::test::mtomemo::ROMEO -url $::test::mtomemo::URL -type jitsi]
+        ::test::mtomemo::settle
+        foreach what {accept reject left} {
+            c conn feed [j message -from $::test::mtomemo::RFULL -to $::test::mtomemo::JFULL -type chat -id clr-$what {
+                j $what -ns $::test::mtomemo::NS_CI -id $id
+            }]
+        }
+        ::test::mtomemo::settle
+        set out [list [llength [::test::mtomemo::events Answered]]]
+        ::test::mtomemo::romeoSends mans9 [list [j reject -ns $::test::mtomemo::NS_CI -id $id]]
+        lappend out [string map [list $id ID] [::test::mtomemo::events Answered]]
+    } -result {0 {{-jid romeo@montague.lit -id ID -answer reject}}}

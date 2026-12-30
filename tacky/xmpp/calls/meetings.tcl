@@ -41,7 +41,13 @@ if 0 {
     or is refused ({MEETINGS ENCRYPTED}) where no device can read one; an
     enveloped invitation or answer is read as a clear one is. A received
     invitation that came sealed is taken back only by a sealed retract
-    (since 1.4.0).
+    (since 1.4.0), and one of ours that went sealed is answered only by a
+    sealed answer (since 1.5.0): the id either is named by may stand beside
+    the ciphertext, for any server to read. For the same reason an
+    invitation in the clear that names a message which came sealed is not
+    told, and one that came sealed takes the place of a clear one that had
+    its id first. <Invited> says what it came under (-encryption), as a row
+    does.
 
     Missing (WIP): a peer's caps are not asked before inviting it.
 
@@ -58,7 +64,7 @@ if 0 {
         tacky meetings leave   -acc $acc -jid $who -id $inviteId
 
     Events:
-        tacky listen meetings <Invited>   ;# -acc -jid -id -meeting
+        tacky listen meetings <Invited>   ;# -acc -jid -id -meeting -encryption
         tacky listen meetings <Answered>  ;# -acc -jid -id -answer accept|reject|left
         tacky listen meetings <Retracted> ;# -acc -jid -id
 
@@ -372,7 +378,13 @@ tacky::type tacky_meetings {
             "meetings $what: $chat is encrypted, and the meeting would go in the clear"
     }
 
-    #
+    # Whether what Send writes to $chat goes sealed.
+    method Seals {chat} {
+        if {[$client has message] && ([catch {$client message MustEncrypt $chat} m] || $m)} { return 1 }
+        if {![$client has omemo] && !([$client has message] && [$client message CanSeal $chat])} { return 0 }
+        expr {[catch {{*}[$client message Sealer $chat] IsEnabled $chat} on] || $on}
+    }
+
     # Into a room that takes nothing in the clear (message sealing mustEncrypt: a
     # MUX channel, an encrypted lobby, a lobby whose mode is not known
     # yet) nothing of a meeting goes in the clear, an answer to an
@@ -437,6 +449,13 @@ tacky::type tacky_meetings {
         $self Trim
     }
 
+    # Our invitation $id went sealed, so only a sealed answer counts.
+    method WentSealed {id} {
+        if {![dict exists $Invites $id]} return
+        dict set Invites $id sealed 1
+        $self Put $id
+    }
+
     # The key of the invitation of $chat an answer naming $ref points at:
     # $ref itself, or the one whose refs hold it; "" when none.
     method Lookup {chat ref} {
@@ -458,6 +477,28 @@ tacky::type tacky_meetings {
         set origin [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]
         if {$origin ne ""} { return $origin }
         xsearch $msgNode -get @id
+    }
+
+    # What $msgNode came under, as a row's `encryption`: "" for the clear.
+    proc Opened {msgNode} {
+        expr {[dict exists $msgNode matrix_decrypted] ? "matrix"
+            : [dict exists $msgNode openpgp_decrypted] ? "openpgp"
+            : [dict exists $msgNode decrypted] ? "omemo" : ""}
+    }
+
+    # Whether it is its sender's own word: anyone can encrypt to an OpenPGP
+    # key of ours, so there a signature by a key we use says it.
+    proc Sealed {msgNode} {
+        expr {[Opened $msgNode] eq "openpgp" ? [dict exists $msgNode openpgp_sealed] : [Opened $msgNode] ne ""}
+    }
+
+    # Whether $id names a message of $chat that came or went sealed.
+    method NamesSealed {chat id} {
+        if {![$client has message]} { return 0 }
+        foreach row [$client message messagestore rowsByTarget $chat $id] {
+            if {[dict get $row encryption] ne ""} { return 1 }
+        }
+        return 0
     }
 
     # The providers: the server (XEP-0483 says it SHOULD list itself) and,
@@ -645,6 +686,7 @@ tacky::type tacky_meetings {
         set id [NewId]
         $self Send invite $chat $id [meetings::invite_children $meeting]
         $self Remember $id $chat out $meeting
+        if {[$self Seals $chat]} { $self WentSealed $id }
         return $id
     }
 
@@ -716,15 +758,27 @@ tacky::type tacky_meetings {
                     return
                 }
             }
-            if {[$self Lookup $chat $id] ne ""} return
-            # One that came with no OMEMO around it is answered in the clear.
-            set clear [expr {![dict exists $msgNode decrypted]
-                && ![dict exists $msgNode matrix_decrypted]
-                && ![dict exists $msgNode openpgp_decrypted]}]
+            set under [Opened $msgNode]
+            # One that came with nothing around it is answered in the clear.
+            set clear [expr {$under eq ""}]
+            # A sealed message's id is for any server to read, so a clear
+            # invitation by that name may be anyone's (issue #200).
+            if {![Sealed $msgNode] && [$self NamesSealed $chat $id]} {
+                jlog inform "an unsealed invitation in $chat not taken: '$id' names a sealed message"
+                return
+            }
+            set known [$self Lookup $chat $id]
+            if {$known ne ""} {
+                if {$isOwn || ![Sealed $msgNode] || [dict get $Invites $known direction] ne "in"
+                        || ![dict getdef $Invites $known clear 0]} return
+                $self Forget $known
+            }
             $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
                 [if {!$isOwn} {$self Sender $chat $msgNode}] $clear $aliases
+            if {$isOwn && !$clear} { $self WentSealed $id }
             if {!$isOwn && $live} {
-                $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting]
+                $client emit meetings <Invited> -jid $chat -id $id -meeting [dict get $inv meeting] \
+                    -encryption $under
             }
             return
         }
@@ -741,9 +795,7 @@ tacky::type tacky_meetings {
             # One that came sealed is taken back only sealed (issue #96, as
             # message/callanswers.tcl): the id it is named by may be
             # its message's, which stands beside the ciphertext.
-            if {![dict getdef $known clear 0] && ![dict exists $msgNode decrypted]
-                    && ![dict exists $msgNode matrix_decrypted]
-                    && ![dict exists $msgNode openpgp_sealed]} return
+            if {![dict getdef $known clear 0] && ![Sealed $msgNode]} return
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
             $self Forget $id
@@ -751,6 +803,8 @@ tacky::type tacky_meetings {
             return
         }
         if {[dict get $known direction] ne "out"} return
+        # The same of an answer to one of ours that went sealed.
+        if {[dict getdef $known sealed 0] && ![Sealed $msgNode]} return
         $client emit meetings <Answered> -jid $chat -id $id -answer $kind
     }
 }

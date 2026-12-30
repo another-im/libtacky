@@ -4,7 +4,11 @@
 
 Changes since 1.5-rc9.
 
+For the host application
+- meetings: `<Invited>` says what the invitation came under (`encryption`, "" for the clear) (#200)
+
 Fixes
+- meetings: an invitation in the clear with the id of a sealed message was told as if it were that message's. It is not told now, and an invitation of ours that went sealed is answered by a sealed answer only (#200)
 - calls: a call answered as the connection broke was lost when the client came back on a new stream, not a resumed one: it refused the session it had asked for. It goes on, and so does a call under way when the server gives the same resource again; under another one it ends as before (#197)
 
 ## 1.5-rc9 — 2026-12-30
