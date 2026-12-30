@@ -86,7 +86,7 @@ tacky::type tacky_calls_holdmute {
         if {$media eq "video" && ![$record get $sid video_local] && ![$record get $sid video_remote]} {
             error "set_mute: call $sid has no video"
         }
-        foreach m [expr {$media eq "" ? {audio video} : [list $media]}] {
+        foreach m [if {$media eq ""} {list audio video} else {list $media}] {
             $self SetMuted $sid $m $on 1
             if {![$record has $sid]} return
             $record set $sid mute_due [lsort -unique [list {*}[$record get $sid mute_due] $m]]
