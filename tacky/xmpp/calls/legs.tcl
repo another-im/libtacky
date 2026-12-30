@@ -19,6 +19,7 @@ if 0 {
       SasCertificate          no SAS commitment
       AskTwoVideos            always asked of the peer, and waited for a while
       ScreenRefused           the screen goes on in the camera's place
+      OutlivesStream          ends with a stream that is not resumed
       CreatePc                the pc names the room and the participant, by
                               which the page and the app share one capture
       LegTold                 the owner hears which way a share can go

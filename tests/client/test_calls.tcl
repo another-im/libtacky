@@ -756,16 +756,42 @@ test calls-pc-disconnect-then-hangup-is-quiet {a call that ends inside the grace
 
 # -- Stream reset --
 
-test calls-fresh-stream-ends-calls {a new session ends the calls that have one, answered here or under way; one that only rings rings on, and the host hears nothing of it} \
+test calls-fresh-stream-keeps-an-answered-call {answered here, the caller's session not come: the call waits on over a new session, under another resource too, and the host hears nothing of it; the session that comes is taken (issue #197)} \
     {*}$calls_env -body {
-        calls_accepted tk-in11 $::PEER
+        lmap res {res other} {
+            set sid tk-fs-$res
+            calls_accepted $sid $::PEER
+            c.conn configure -bound-jid user@test.example.com/$res
+            set n [llength [calls_events]]
+            c.conn fire_ready 0
+            set out [list [dict get [calls_state] $sid state] [lrange [calls_events] $n end]]
+            c.conn clear
+            c.conn feed [j iq -type set -from $::PEER -to user@test.example.com/$res -id fs-$res {
+                j jingle -ns urn:xmpp:jingle:1 -action session-initiate -sid $sid {
+                    j content -creator initiator -name audio {
+                        j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                            j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                        }
+                        j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyzxyzxyzxyz {
+                            j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body AA:BB
+                        }
+                    }
+                }
+            }]
+            foreach w [c.conn get_written] { if {[xsearch $w -get @id] eq "fs-$res"} { lappend out [xsearch $w -get @type] } }
+            lappend out [dict get [calls_state] $sid jingle]
+            c.calls hangup -sid $sid
+            set out
+        }
+    } -result {{proceeded {} result 1} {proceeded {} result 1}}
+
+test calls-fresh-stream-an-answered-call-still-ends {kept over a new session, no session of the caller's coming: the setup watch ends it} \
+    {*}$calls_env -body {
+        calls_accepted tk-fs2 $::PEER
         c.conn fire_ready 0
-        set answered [list [calls_state] [lindex [calls_events] end]]
-        c.conn feed [calls_jmi_in propose tk-in12 $::PEER]
-        set n [llength [calls_events]]
-        c.conn fire_ready 0
-        list $answered [dict get [calls_state] tk-in12 state] [lrange [calls_events] $n end]
-    } -result {{{} {<Ended> -sid tk-in11 -outcome failed -direction in -duration_ms 0 -video 0}} ringing {}}
+        c.calls OnSetupTimeout tk-fs2
+        list [calls_state] [lsearch -all -inline -regexp [lmap e [calls_events] { lindex $e 0 }] {^<(Ended|Failed)>$}]
+    } -result {{} <Failed>}
 
 test calls-resumed-stream-keeps-calls {resumption keeps the session, so calls survive} \
     {*}$calls_env -body {
@@ -810,9 +836,9 @@ test calls-list-drops-ended {a call that ended is gone, so a snapshot never carr
         c.calls list
     } -result {}
 
-test calls-list-drops-on-fresh-stream {a new session leaves of the list what rings} \
+test calls-list-drops-on-fresh-stream {a new session takes off the list what we proposed, and leaves what rings} \
     {*}$calls_env -body {
-        calls_accepted tk-in20 $::PEER
+        c.calls start -to peer@example.com
         c.conn fire_ready 0
         set out [list [c.calls list]]
         c.conn feed [calls_jmi_in propose tk-in21 $::PEER]

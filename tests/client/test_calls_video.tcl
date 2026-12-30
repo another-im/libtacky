@@ -3131,7 +3131,7 @@ test video-hung-up-inside-video-ended {a host that hangs up when <VideoEnded> te
                 finish    { c.conn feed [calls_jmi_in finish $sid $::VPEER] }
                 failed    { c.calls MediaFailed $sid }
                 closed    { c.calls OnPcState $sid closed }
-                stream    { c.calls OnFreshStream }
+                stream    { c.conn configure -bound-jid user@test.example.com/anew; c.conn fire_ready 0 }
             }
             c bus unsubscribe vended
             set names [lmap e [calls_events] { lindex $e 0 }]

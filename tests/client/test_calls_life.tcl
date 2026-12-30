@@ -341,11 +341,20 @@ foreach {name what script cells} {
             {failed {media path closed} session-terminate:success finish:connectivity-error}
             {ended {media path closed} session-terminate:success finish:success}
         }
-    fresh-stream {a new stream, not a resumed one}
+    fresh-stream {a new stream, not a resumed one, under the address we had}
         {c.conn fire_ready 0} {
             {failed {stream lost} retract:cancel}
             {-}
-            {failed {stream lost}}
+            {-}
+            {-}
+            {-}
+            {-}
+        }
+    fresh-stream-other-address {a new stream under another resource: what has a session ends, as the peer's words would not find us}
+        {c.conn configure -bound-jid user@test.example.com/r[incr ::life_n]; c.conn fire_ready 0} {
+            {failed {stream lost} retract:cancel}
+            {-}
+            {-}
             {failed {stream lost} finish:connectivity-error}
             {failed {stream lost} finish:connectivity-error}
             {ended {stream lost} finish:success}

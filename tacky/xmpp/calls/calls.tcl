@@ -897,6 +897,8 @@ tacky::type tacky_calls {
     # that never comes after proceed, or an accept that never comes after
     # the initiate, would otherwise leave it proceeded (or new) for good.
     typevariable SETUP_TIMEOUT_MS 60000
+    # Our full JID on the stream we have or had last (OnFreshStream).
+    variable StreamJid ""
     # How long a contact none of whose devices announces XEP-0353 has to
     # answer our <propose/> (ringing, proceed or reject) before the session
     # is started with its best device directly ("The direct start" below).
@@ -3359,20 +3361,35 @@ tacky::type tacky_calls {
         }
     }
 
-    # A fresh (non-resumed) stream invalidates every sid we hold: nothing can
-    # route back to a session that died with the old stream. Resumption never
-    # lands here, and a plain disconnect is deliberately left alone - the
-    # media path is peer to peer and can outlive the outage. What only rings
-    # is no session: ours is taken back at the peer's devices, theirs rings
-    # on, one call to the host. Its ring's end, a word that comes live or the
-    # archive's (ObserveArchive) ends it, and our <proceed/> goes from the
-    # resource we have by then.
+    # A fresh (non-resumed) stream. A session goes on over it while we have
+    # the address the peer knows us by: its media is peer to peer, and its
+    # Jingle finds us as before. Under another resource the peer's words
+    # would go nowhere and ours be a stranger's, so it ends here. A plain
+    # disconnect is left alone, and so is a resumed stream (never here).
+    #
+    # No session yet:
+    #   rings here         rings on, one call to the host. Its ring's end, a
+    #                      word that comes live or the archive's
+    #                      (ObserveArchive) ends it, and our <proceed/> goes
+    #                      from the resource we have by then
+    #   answered here      waits on for the caller's session-initiate
+    #                      whatever our address is (issue #197): the
+    #                      <proceed/> may be on its way again from this
+    #                      stream. The setup watch ends it if none comes
+    #   proposed by us     taken back at the peer's devices
+    #
+    # A group call's leg ends: the room is joined anew and its legs with it
+    # (groupcall.tcl OnDisconnect).
     method OnFreshStream {args} {
+        set me [jid norm [$client cget -jid]]
+        set same [expr {$me eq $StreamJid}]
+        set StreamJid $me
         $openings anew
         foreach sid [$record sids] {
             if {![$record has $sid]} continue
             set call [$record get $sid]
             if {[dict get $call state] eq "ringing" || [$openings waitsOn $sid]} continue
+            if {[$self OutlivesStream $sid $call $same]} continue
             # A direct start's is Finish's to send.
             if {[dict get $call state] eq "proposed" && [dict get $call direct] != 1} {
                 set peer [jid bare [dict get $call peer]]
@@ -3382,6 +3399,14 @@ tacky::type tacky_calls {
         }
         $tier fresh
         $self AwaitRoster
+    }
+
+    # Whether CALL, neither ringing nor waiting to be said, goes on over a
+    # fresh stream; SAME: our full JID is what it was.
+    method OutlivesStream {sid call same} {
+        if {[$legs is $sid] || [dict get $call state] eq "proposed"} { return 0 }
+        if {$same} { return 1 }
+        return [expr {![dict get $call initiator] && ![dict get $call jingle]}]
     }
 
     method SendTerminate {sid peer reason {text ""}} {
