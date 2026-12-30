@@ -14,11 +14,18 @@ namespace eval ::meet {
     variable afters {}     ;# the cursors asked with, `-` for a newest page
     variable count whole   ;# whole: <count/> is all the query matches; none; page: of the page alone
     variable T0 1704103200000000
+    variable exact 0       ;# 1: ejabberd's archive, a message's id is its stamp in microseconds
 
     proc at {i} { variable T0; expr {$T0 + $i * 1000000} }
     # Whole seconds, as Prosody's, so that no page overlaps the next.
-    proc stamp {us} { clock format [expr {$us / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1 }
-    proc put {to id us msg} { variable archives; dict lappend archives $to $id $us $msg }
+    proc stamp {us} {
+        variable exact
+        if {$exact} {
+            return [clock format [expr {$us / 1000000}] -format %Y-%m-%dT%H:%M:%S -gmt 1].[format %06d [expr {$us % 1000000}]]Z
+        }
+        clock format [expr {$us / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1
+    }
+    proc put {to id us msg} { variable archives; dict lappend archives $to [if {$::meet::exact} {string cat $us} else {string cat $id}] $us $msg }
     proc line {i {body ""}} {
         variable who
         put "" s$i [at $i] [j message -type chat -from $who/x -to $::acc -id m$i {
@@ -58,7 +65,9 @@ namespace eval ::meet {
             set max [xsearch $rsm max -get body]
             set after [xsearch $rsm after -get body]
             set older [llength [xsearch $rsm before]]
-            if {$after ne ""} { set hit [lrange $hit [lsearch -exact -index 0 $hit $after]+1 end] }
+            if {$after ne "" && $::meet::exact} {
+                set hit [lmap h $hit { if {[lindex $h 0] <= $after} continue; set h }]
+            } elseif {$after ne ""} { set hit [lrange $hit [lsearch -exact -index 0 $hit $after]+1 end] }
             set before [xsearch $rsm before -get body]
             if {$before ne ""} { set hit [lrange $hit 0 [lsearch -exact -index 0 $hit $before]-1] }
             set page [if {$older} {lrange $hit end-[expr {$max - 1}] end} else {lrange $hit 0 $max-1}]
@@ -112,7 +121,7 @@ namespace eval ::meet {
         # (one chat a call)
         foreach {chat from body sid} [list $who $who/x "line 0" s0 $room?join $room/bob "said 0" r0] {
             $::_client message messagestore store [list [dict create timestamp [at 0] chat_jid $chat from_jid $from \
-                body $body server_id $sid own_id "" raw_xml ""]]
+                body $body server_id [if {$::meet::exact} {string cat [at 0]} else {string cat $sid}] own_id "" raw_xml ""]]
         }
         line 0
         roomLine 0
@@ -144,6 +153,24 @@ foreach {how most queries end} {whole 2 4 {s50 0} none 10 4 {s50 0} page 20 4 {s
                 [expr {[::meet::bodies] eq [::meet::lines 0 50]}] [::meet::holes $::meet::who] [$::_client message accountwalk walkComplete]
         }] -result [list ok $queries {*}$end 1 0 1]
 }
+
+test catchup-meets-peek-an-edge-brought-again-is-no-page-more \
+    {ejabberd's archive, which is asked from a microsecond before the cursor and so brings the cursor's own line again: the walk's pages, account's and room's, still reach the newest page's first line, and no whole page is asked for beside it} \
+    {*}$meetEnv -body {
+        set ::meet::exact 1
+        ::meet::read
+        for {set i 1} {$i <= 250} {incr i} { ::meet::line $i; ::meet::roomLine $i }
+        ::meet::back
+        ::meet::serve
+        set out [list [lmap ids $::meet::sent { llength $ids }] [expr {[::meet::bodies] eq [::meet::lines 0 250]}]]
+        set ::meet::sent {}
+        ::meet::join
+        ::meet::serve
+        lappend out [lmap ids $::meet::sent { llength $ids }] \
+            [expr {[::meet::bodies $::meet::room?join] eq [::meet::lines 0 250 said]}]
+        set ::meet::exact 0
+        set out
+    } -result {{20 20 20 20 20 20 20 20 20 20 20 20 20 10 1} 1 {50 20 20 20 20 20 20 20 20 20 20 13 1} 1}
 
 test catchup-meets-peek-what-came-since-is-read \
     {two lines archived while the walk runs, which never came live: the walk goes on after the newest page's last and brings them, last} \

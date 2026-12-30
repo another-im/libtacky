@@ -167,6 +167,7 @@ tacky::type tacky_mds {
     variable PingedAt 0
     typevariable REREAD_MS 5000
     typevariable REREAD_MAX_MS 60000
+    typevariable REREAD_OVER_MS 15000
 
     destructor {
         foreach t [list $FetchTimer $HeldTimer $RereadTimer] {
@@ -316,14 +317,14 @@ tacky::type tacky_mds {
     # quiet for REREAD_MS, a wait that doubles with each read up to
     # REREAD_MAX_MS, which is also the longest a read waits while they go on:
     # a chat read live over there, a ping a line, costs this device the whole
-    # node once a minute. A minute with no ping starts it over.
+    # node once a minute. REREAD_OVER_MS with no ping starts it over.
     method pinged {args} {
         set from [dict getdef $args -from ""]
         if {[$client active]} return
         if {[catch {expr {[jid norm [jid bare $from]] eq [jid norm [jid bare [$client cget -jid]]]
                 && [jid resource $from] ni [list "" [jid resource [$client cget -jid]]]}} ours] || !$ours} return
         set now [tacky::clock milliseconds]
-        if {abs($now - $PingedAt) >= $REREAD_MAX_MS} { set RereadQuiet 0 }
+        if {abs($now - $PingedAt) >= $REREAD_OVER_MS} { set RereadQuiet 0 }
         set PingedAt $now
         if {$RereadTimer eq ""} {
             set RereadSince $now

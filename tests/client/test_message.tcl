@@ -11860,6 +11860,32 @@ test message-mds-a-chat-read-live-elsewhere-costs-few-reads-of-the-node {while o
         list $first [expr {$during >= 2 && $during <= 7 ? "few" : $during}] $after
     } -result {1 few 1}
 
+test message-mds-a-ping-after-a-quiet-while-is-read-at-once {a ping that comes REREAD_OVER_MS after the last has the node read at once again, whatever the wait had grown to} \
+    {*}$msg_emit_common \
+    -body {
+        set old [list $::tacky_mds::REREAD_MS $::tacky_mds::REREAD_OVER_MS]
+        lassign {5000 150} ::tacky_mds::REREAD_MS ::tacky_mds::REREAD_OVER_MS
+        msg_store [list [msg_msg timestamp 5700000 server_id sid7]]
+        $::_client conn configure -bound-jid $acc/res
+        $::_client configure -jid $acc/res
+        $::_client conn fire_ready 0
+        $::_client conn feed [j iq -type result -id [xsearch [lindex [msg_mds_fetches] 0] -get @id] {
+            j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:mds:displayed:0 }
+        }]
+        $::_client set_active 0
+        set out {}
+        # Read; held for the wait; and read, past the quiet.
+        foreach {n before} {1 0 2 0 3 250} {
+            after $before {set ::mds_waited 1}; vwait ::mds_waited
+            $::_client conn clear
+            $::_client conn feed [j iq -type get -from $acc/desk -id p$n { j ping -ns urn:xmpp:ping }]
+            after 40 {set ::mds_waited 1}; vwait ::mds_waited
+            lappend out [llength [msg_mds_fetches]]
+        }
+        lassign $old ::tacky_mds::REREAD_MS ::tacky_mds::REREAD_OVER_MS
+        set out
+    } -result {1 0 1}
+
 # ejabberd's mod_client_state keeps one PEP event per sender and node while
 # a session is inactive, so the items our other devices published for
 # several chats meanwhile reach us as the last one alone (2026-12-12).

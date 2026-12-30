@@ -955,7 +955,7 @@ tacky::type tacky_message_roomwalks {
                 set ahead 1
                 if {[dict exists $RoomWalking $roomChatJid left]} {
                     dict set RoomWalking $roomChatJid left [expr {[dict get $RoomWalking $roomChatJid left]
-                        - [llength [dict get $mamResult messages]]}]
+                        - [WentOn $mamResult $after]}]
                 }
                 $self NextPage $roomChatJid $last [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] $last $seen]
             }
@@ -1019,7 +1019,8 @@ tacky::type tacky_message_roomwalks {
     method WalkMax {roomChatJid} {
         set max [$archivepage walkMax $::tacky_message::ForwardPageMax]
         if {![dict exists $PeekKept $roomChatJid] || ![$client mam ordered [regsub {\?join$} $roomChatJid {}]]} { return $max }
-        UpToPeek $max [dict getdef [dict getdef $RoomWalking $roomChatJid {}] left -1]
+        UpToPeek $max [dict getdef [dict getdef $RoomWalking $roomChatJid {}] left -1] \
+            [$client mam again [regsub {\?join$} $roomChatJid {}]]
     }
 
     # The page after $last, for $command: from what the peek kept, else of the

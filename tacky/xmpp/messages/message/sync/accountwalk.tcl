@@ -762,7 +762,7 @@ tacky::type tacky_message_accountwalk {
         }
         set max [$archivepage walkMax [expr {[$self CatchupMode $acc] eq "forward" ? $::tacky_message::ForwardPageMax : 50}]]
         if {[dict size $PeekKept] && [$self CatchupMode $acc] eq "forward" && [$client mam ordered ""]} {
-            set max [UpToPeek $max [dict getdef $acc left -1]]
+            set max [UpToPeek $max [dict getdef $acc left -1] [$client mam again ""]]
         }
         dict set acc asked $max
         set q [list -max $max]
@@ -1056,8 +1056,8 @@ tacky::type tacky_message_accountwalk {
                 }
                 if {$stop eq ""} {
                     dict set acc seen $last 1
+                    dict incr acc left -[WentOn $mamResult [dict getdef $acc after ""]]
                     dict set acc after $last
-                    dict incr acc left -[llength [dict get $mamResult messages]]
                     set ahead 1
                     if {[dict exists $acc run]} {
                         $self NextPage $acc [expr {$page + 1}]

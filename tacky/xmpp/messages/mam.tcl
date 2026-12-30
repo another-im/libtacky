@@ -644,6 +644,12 @@ tacky::type tacky_mam {
         }
     }
 
+    # Whether a page that goes on brings the cursor's own message again.
+    method again {archive} {
+        if {$archive ne ""} { set archive [jid norm [jid bare $archive]] }
+        expr {[info exists Exact($archive)] && $Exact($archive)}
+    }
+
     # The cursor to send for ID, asked before ($by -1) or after (1) it.
     # One message beside a named one is looked up by the id itself.
     method Wire {queryId id by} {

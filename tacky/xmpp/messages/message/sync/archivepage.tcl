@@ -713,7 +713,23 @@ proc LeftBelow {mamResult kept} {
 # A walk's page of $max, no longer than to where the peek begins, $left results
 # on (LeftBelow; less than none: not known). Ten at the least, as it is a guess:
 # one too short is followed by a whole page, one too long brings a few again.
-proc UpToPeek {max left} { expr {$left < 0 ? $max : min($max, max($left + 1, 10))} }
+# One more than are left for the peek's first, and one ($again 1) where the
+# archive brings the cursor's own result again (mam.tcl again).
+proc UpToPeek {max left again} { expr {$left < 0 ? $max : min($max, max($left + 1 + $again, 10))} }
+
+# How many results a forward page asked after $after went on by: those up to
+# its `last`, where the next is asked from (mam.tcl PageEdge may name one
+# further inside), but for $after itself, brought again.
+proc WentOn {mamResult after} {
+    set last [dict getdef $mamResult last ""]
+    set n 0
+    foreach m [dict get $mamResult messages] {
+        set id [xsearch $m -get @id]
+        if {$id ne $after} { incr n }
+        if {$id eq $last} break
+    }
+    return $n
+}
 
 # The page of at most $max results that follows $after in what a peek kept
 # (KeptOf), as the archive answers one, never its last: what came since the
