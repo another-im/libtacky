@@ -800,9 +800,13 @@ namespace eval ::test::catchup_hist {
     # not the anchor's.
     # Whether a query's `after` continues from the message of archive id
     # $sid: the id, or on ejabberd, whose ids are microseconds, the one
-    # before it (mam.tcl Wire).
+    # before it (mam.tcl Wire), or on Openfire, whose archive stamps
+    # milliseconds, one a little before it (mam.tcl PageEdge);
+    # there is none before the archive's first, which is asked with no id.
     proc continues {after sid} {
         expr {$sid ne "" && ($after eq $sid
+            || $::env(TACKY_SERVER) eq "openfire" && [string is entier -strict $after]
+                && ($sid eq "1" || $after <= $sid && $sid - $after <= 30)
             || [regexp {^[1-9][0-9]{15}$} $sid] && $after eq [expr {$sid - 1}])}
     }
 
