@@ -424,7 +424,11 @@ namespace eval ::test::catchup_gaps_int {
             $c bookmarks item -jid $ROOM -autojoin 1 -nick juliet
             waitUntil {[$::test::catchup_gaps_int::proxy conns] >= $dials + 3
                 && [[::test::catchup_gaps_int::pc] conn isReady]
+                && [::test::catchup_gaps_int::joined [::test::catchup_gaps_int::pc]]
                 && [::test::catchup_gaps_int::synced [::test::catchup_gaps_int::pc]]} 90000
+            # Of a room that does not say whose its ids are (MongooseIM's) a
+            # hole alone says that the walk is not through (synced).
+            catch {waitUntil {[::test::catchup_gaps_int::holes [::test::catchup_gaps_int::pc]] == 0}}
             set missing 0
             set doubled 0
             foreach b [concat [list $heard] $said] {
