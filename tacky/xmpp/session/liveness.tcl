@@ -37,7 +37,10 @@
 # timer_at, hold_until (when the server's resumption window of an offline
 # hold ends), hold_n (the hedges of the hold so far), streak {attempt
 # until} or "" (Ready after a failed attempt: what Ended counts on from
-# when the stream ends again, however, before `until`).
+# when the stream ends again, however, before `until`);
+# route_at (when RouteAsk is due), route_id (its ping, until answered),
+# route_wait (1 from the ping until a stanza comes), route_acked (when the
+# server acked it), route_n, route_ends (the streams left for it in a row).
 #
 # heard_wall is the wall clock (milliseconds) of the last read that proved
 # the server alive at that moment, and slept whether the process has slept
@@ -141,6 +144,21 @@ namespace eval ::tacky::xmpp::session::liveness {
     # refusing the bind, and only one of them moving apart ends it.
     variable CONFLICT_MAX 3
     variable CONFLICT_WINDOW 300000
+    # A server can bind a client stream and lose the way to it: it takes the
+    # requests, carries them out and acks them (XEP-0198), and no answer
+    # nor any stanza ever comes. Openfire does (5.1.2: a sign-in under a
+    # resource whose old session is just closing, some 2 in 100 on a busy
+    # server, for good; a second sign-in is answered). The <a/> hides it
+    # from every other watch here. So ROUTE_ASK after a fresh bind one ping
+    # goes to the server, not at once, since the way can go a moment after
+    # the first answers; with the <a/> in and no stanza for ROUTE_GRACE
+    # more, the stream is left for a new one, not resumed. ROUTE_MAX such
+    # ends in a row and the stream is kept: a server may be that slow. A
+    # stream without stream management needs none of it: there a ping
+    # stands behind every send (sm.tcl AskNow). ROUTE_ASK 0 asks nothing.
+    variable ROUTE_ASK 5000
+    variable ROUTE_GRACE 10000
+    variable ROUTE_MAX 2
     # The states a scheduled redial fires in.
     variable WAITS {waiting connecting offline}
 }
@@ -160,12 +178,13 @@ proc ::tacky::xmpp::session::liveness::Init {S} {
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" ack_holds 0 resume_asked "" \
         last_read 0 last_sent 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
         timer "" timer_at "" hold_until "" hold_n 0 streak "" conflicts {} \
-        rerolled "" reroll 0 asked 0]
+        rerolled "" reroll 0 asked 0 route_at "" route_id "" route_wait 0 route_acked "" route_n 0 route_ends 0]
 }
 
 # The deadlines of one connection, gone with it.
 proc ::tacky::xmpp::session::liveness::ClearConn {S} {
-    foreach k {dial_deadline probe ack_due resume_asked ping_id} { P $S $k "" }
+    foreach k {dial_deadline probe ack_due resume_asked ping_id route_at route_id route_acked} { P $S $k "" }
+    P $S route_wait 0
     P $S probe_failed 0
     P $S ack_holds 0
 }
@@ -242,6 +261,44 @@ proc ::tacky::xmpp::session::liveness::Ready {S} {
     Set $S attempt 0
     P $S asked 0
     HoldOver $S
+    variable ROUTE_ASK
+    variable ROUTE_MAX
+    if {$ROUTE_ASK > 0 && [Get $S mode] eq "client" && ![Get $S resumed]
+            && [dict get [Get $S config] -autoreconnect] && [G $S route_ends] < $ROUTE_MAX} {
+        P $S route_at [expr {[Now] + $ROUTE_ASK}]
+    }
+}
+
+# The one ping of a fresh stream (ROUTE_ASK): a stanza like the host's, so it
+# is counted for the acks and sm.tcl's <r/> goes behind it.
+proc ::tacky::xmpp::session::liveness::RouteAsk {S} {
+    P $S route_at ""
+    if {![sm::Enabled $S]} return
+    set n [expr {[G $S route_n] + 1}]
+    P $S route_n $n
+    P $S route_id tacky-route-$n
+    P $S route_wait 1
+    session::Queue $S [dict create tag iq ns jabber:client \
+        attrs [dict create type get id tacky-route-$n to [PingTo $S]] body {} tail {} \
+        children [list [dict create tag ping ns urn:xmpp:ping attrs {} body {} tail {} children {}]]] "" 1
+}
+
+# A stanza came on a ready stream: there is a way to it. 1 for the answer to
+# RouteAsk's ping, which is nobody else's, however late.
+proc ::tacky::xmpp::session::liveness::Routed {S node} {
+    if {[dict get $node tag] ni {message presence iq}} { return 0 }
+    if {[G $S route_at] eq "" && ([G $S route_wait] || [G $S route_ends])} {
+        P $S route_wait 0
+        P $S route_acked ""
+        P $S route_ends 0
+    }
+    set id [G $S route_id]
+    if {$id eq "" || [dict get $node tag] ne "iq"} { return 0 }
+    set a [dict get $node attrs]
+    if {[dict getdef $a id ""] ne $id || [dict getdef $a type ""] ni {result error}
+            || ![string equal -nocase [dict getdef $a from [PingTo $S]] [PingTo $S]]} { return 0 }
+    P $S route_id ""
+    return 1
 }
 
 # The offline hold is over (Ready, the host's close or suspend, its
@@ -299,6 +356,7 @@ proc ::tacky::xmpp::session::liveness::Acked {S} {
     P $S probe ""
     P $S ack_due ""
     P $S ack_holds 0
+    if {[G $S route_wait] && [G $S route_acked] eq "" && [sm::Unacked $S] == 0} { P $S route_acked [Now] }
     Alive $S
 }
 
@@ -535,6 +593,7 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""} {more 0}} {
 proc ::tacky::xmpp::session::liveness::HostDial {S} {
     P $S conflicts {}
     P $S rerolled ""
+    P $S route_ends 0
     Set $S round 0
     P $S asked 1
     HoldOver $S
@@ -721,6 +780,19 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
             P $S probe $now
         }
         sm::Release $S
+        set ra [G $S route_at]
+        if {$ra ne "" && [Get $S ready] && $now >= $ra} { RouteAsk $S }
+        set routeAcked [G $S route_acked]
+        if {$routeAcked ne "" && $now - $routeAcked >= $::tacky::xmpp::session::liveness::ROUTE_GRACE} {
+            # Read and not delivered yet: the answer may be in it.
+            set read [CoreRead $S]
+            if {$read ne "" && $read > [G $S last_read]} {
+                P $S route_acked $now
+                set routeAcked ""
+            }
+        } else {
+            set routeAcked ""
+        }
         set rt [dict get $cfg -resume-timeout]
         if {[G $S resume_asked] eq "" && ![Get $S ready] && [sm::ResumeSent $S]} {
             P $S resume_asked $now
@@ -751,6 +823,12 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
             P $S redial_now 1
             session::End $S transport \
                 "resume timed out after ${rt}ms: no <resumed/> or <failed/> (the id is dropped)"
+        } elseif {$routeAcked ne ""} {
+            # A resume would come back to the same session.
+            sm::Drop $S
+            P $S redial_now 1
+            P $S route_ends [expr {[G $S route_ends] + 1}]
+            session::End $S transport "the server acks what this session sends and answers none of it: signing in anew"
         } elseif {$probe ne "" && $now - $probe >= [Grace $S]} {
             P $S probe_failed 1
             session::End $S transport "no answer from the server within [Grace $S]ms of a probe\
@@ -838,7 +916,9 @@ proc ::tacky::xmpp::session::liveness::Deadline {S} {
         set a [G $S ack_due]
         if {$a ne ""} { lappend due [expr {$a + [dict get $cfg -ack-timeout]}] }
         lappend due [csi::Deadline $S] [sm::Deadline $S]
-        if {$ready} { lappend due [Get $S flush_at] }
+        if {$ready} { lappend due [Get $S flush_at] [G $S route_at] }
+        set ra [G $S route_acked]
+        if {$ra ne ""} { lappend due [expr {$ra + $::tacky::xmpp::session::liveness::ROUTE_GRACE}] }
         if {[KeepaliveDue $S]} {
             lappend due [expr {[KeepaliveSince $S] + [dict get $cfg -ping-interval]}]
         }

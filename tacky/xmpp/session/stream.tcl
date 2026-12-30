@@ -607,6 +607,10 @@ proc ::tacky::xmpp::session::stream::OnActive {S node} {
         return
     }
     if {[sm::Handle $S $node]} return
+    if {[liveness::Routed $S $node]} {
+        sm::Skipped $S $node
+        return
+    }
     if {[liveness::PingAnswer $S $node]} return
     if {[sm::PingAnswer $S $node]} return
     Deliver $S $node

@@ -128,6 +128,9 @@ proc mockstream::install {} {
     # No jitter on the backoff (liveness.tcl Draw): the suites read its
     # entries as configured; a test of the jitter sets its own.
     set ::tacky::xmpp::session::liveness::DrawCmd ::mockstream::Draw
+    # No ping 5 s after a bind (liveness.tcl ROUTE_ASK) in the suites that
+    # count what goes out over minutes; its own tests turn it on.
+    set ::tacky::xmpp::session::liveness::ROUTE_ASK 0
     set Installed 1
 }
 
@@ -143,6 +146,7 @@ proc mockstream::uninstall {} {
     }
     set ::tacky::xmpp::session::liveness::WallCmd {tacky::clock milliseconds}
     set ::tacky::xmpp::session::liveness::DrawCmd {}
+    set ::tacky::xmpp::session::liveness::ROUTE_ASK 5000
     # Real time again: no mock, no virtual clock (a timer still waiting is
     # handed to the real loop).
     tacky::clock thaw

@@ -948,3 +948,117 @@ test live-review-b3-bytes-answer-a-probe {bytes the core has read and not yet de
     rig::advance 400
     lappend out [rig::st state]
 } -result {connected disconnected}
+
+# -- a server that lost the way to the stream --------------------------------------
+
+# A ready stream 5 s after its bind, the ping out: {S id early}.
+proc routed {args} {
+    # The mock's own word on it first (mockstream::install).
+    rig::new
+    set ::tacky::xmpp::session::liveness::ROUTE_ASK 5000
+    set S [ready -autoreconnect 1 {*}$args]
+    rig::advance 4900
+    set early [string match *tacky-route* [rig::wire]]
+    rig::advance 100
+    set id ""
+    regexp {tacky-route-\d+} [rig::wire] id
+    rig::advance 100
+    return [list $S $id $early]
+}
+proc ack {S} { rig::el "<a xmlns='urn:xmpp:sm:3' h='[::tacky::xmpp::session::sm::G $S outbound]'/>" }
+# The server's side of a redial the session made by itself.
+proc answered {} {
+    mockstream::onsend [rig::h] ::rig::Serve
+    mockstream::opened [rig::h] {}
+    mockstream::header [rig::h] {}
+    rig::drain
+    rig::login
+    rig::wire
+}
+set route_env {-cleanup { set ::tacky::xmpp::session::liveness::ROUTE_ASK 0 }}
+
+test live-route-acked-and-never-answered-signs-in-anew {5 s after a fresh bind one ping; acked and with no stanza for 10 s, the stream is given up, its resume id with it, and dialled at once; a stream that is answered is kept, and the answer is not the host's} \
+    {*}$route_env -body {
+        lassign [routed] S id early
+        ack $S
+        rig::advance 9900
+        set out [list $early $id [rig::st state]]
+        rig::events
+        rig::advance 200
+        set err [first conn_error]
+        lappend out [string match "*answers none of it*" $err] [rig::st state] \
+            [::tacky::xmpp::session::sm::Resumable $S]
+        answered
+        rig::events
+        rig::advance 5000
+        regexp {tacky-route-\d+} [rig::wire] id
+        rig::advance 100
+        ack $S
+        rig::events
+        rig::el "<iq type='result' id='$id' from='example.test' to='me@example.test/desk'/>"
+        set host [rig::types]
+        rig::advance 20000
+        lappend out $id $host [rig::st state]
+    } -result {0 tacky-route-1 connected 1 connecting 0 tacky-route-2 {} connected}
+
+test live-route-any-stanza-is-a-way {a presence after the ping is as good as its answer, which may still come late and is not the host's} \
+    {*}$route_env -body {
+        lassign [routed] S id
+        ack $S
+        rig::el "<presence from='bob@example.test/x'/>"
+        rig::advance 30000
+        rig::events
+        rig::el "<iq type='result' id='$id' from='example.test'/>"
+        list [rig::st state] [rig::types]
+    } -result {connected {}}
+
+test live-route-not-acked-is-the-links-matter {no <a/> for the ping: this watch does nothing, the ack timeout ends the stream and keeps the session} \
+    {*}$route_env -body {
+        lassign [routed] S id
+        rig::advance 40000
+        set out [rig::st state]
+        rig::advance 30000
+        lappend out [string match "*no ack from*" [first conn_error]] [::tacky::xmpp::session::sm::Resumable $S]
+    } -result {connected 1 1}
+
+test live-route-what-is-read-and-not-delivered-holds-it {bytes the core has read and not delivered may hold the answer} \
+    {*}$route_env -body {
+        lassign [routed] S id
+        ack $S
+        rig::advance 9900
+        mockstream::bytes [rig::h]
+        rig::advance 200
+        rig::st state
+    } -result connected
+
+test live-route-twice-in-a-row-and-no-more {two streams given up for it, the third is kept unasked: a server may be that slow} \
+    {*}$route_env -body {
+        lassign [routed] S id
+        set out {}
+        foreach n {1 2} {
+            ack $S
+            rig::advance 10100
+            lappend out [rig::st state]
+            answered
+            rig::advance 5000
+            lappend out [string match *tacky-route* [rig::wire]]
+            rig::advance 100
+        }
+        ack $S
+        rig::advance 30000
+        lappend out [rig::st state]
+    } -result {connecting 1 connecting 0 connected}
+
+test live-route-not-after-a-resume {a resumed stream is asked nothing} \
+    {*}$route_env -body {
+        lassign [routed] S id
+        ack $S
+        rig::el "<iq type='result' id='$id' from='example.test'/>"
+        drop
+        rig::advance 1500
+        rig::connect
+        rig::wire
+        set resumed [::tacky::xmpp::session::Get $S resumed]
+        rig::advance 6000
+        list $resumed [string match *tacky-route* [rig::wire]]
+    } -result {1 0}
