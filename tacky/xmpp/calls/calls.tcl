@@ -450,8 +450,8 @@ tacky::type tacky_calls {
     # How long the path has, once the peer answers again, to come back by
     # itself before it is restarted (ProbePeer).
     typevariable PATH_SETTLE_MS 2000
-    # And this much more where our pc has said `failed` and the peer follows
-    # restarts. libwebrtc looks at the path no more then, and is back once the
+    # And this much more where our pc has said `failed`, or the peer's media
+    # arrives. libwebrtc looks at the path no more then, and is back once the
     # peer looks: every 4 to 6 s (RFC 7675 §5.1), if it has not failed too. The
     # restart keeps RESTART_LEFT_MS of the call's time for itself.
     typevariable PATH_FAILED_SETTLE_MS 4000
@@ -1736,7 +1736,7 @@ tacky::type tacky_calls {
         }
         # Longer where the path is likely to come back: our engine's failed waits
         # for the peer to look, and media that arrives says that it is coming.
-        if {$longer && ([$record get $sid pc_failed] && [$self FollowsRestarts $sid] || [$self MediaArrives $sid])} {
+        if {$longer && ([$record get $sid pc_failed] || [$self MediaArrives $sid])} {
             set left [expr {$MEDIA_DEAD_MS - [$self BrokenFor $sid] - $RESTART_LEFT_MS}]
             $record timer $sid settle [expr {max(0, min($PATH_FAILED_SETTLE_MS, $left))}] [mymethod PathSettled $sid 0]
             return
