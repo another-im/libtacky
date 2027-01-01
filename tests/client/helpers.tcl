@@ -175,6 +175,21 @@ proc tacky_backend {} {
     set [info object namespace ::tacky]::Backend
 }
 
+# A fixture's `-backend-client` is none of the backend's own accounts' clients:
+# what the backend sends to all of them (audio set_volume) passes it by. CLIENT
+# made the live client of an account of its JID, until tacky_own_client_gone.
+proc tacky_own_client {client} {
+    set jid [jid bare [$client cget -jid]]
+    if {$jid ni [tacky account list]} { tacky account add -acc $jid -password pass }
+    set ::_own_client [tacky_backend].client($jid)
+    interp alias {} $::_own_client {} [namespace origin $client]
+    if {[tacky_call [tacky_backend] account live_client -acc $jid] eq ""} { error "no live client of $jid" }
+}
+proc tacky_own_client_gone {} {
+    if {[info exists ::_own_client]} { interp alias {} $::_own_client {} }
+    unset -nocomplain ::_own_client
+}
+
 proc tacky_modes {} {
     return {
         direct   {tacky_driver          {}}

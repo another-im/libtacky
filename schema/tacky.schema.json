@@ -4263,7 +4263,7 @@
         },
         "set_volume": {
           "kind": "request",
-          "doc": "Persist a volume and apply it to every live call; emits <Volume>.",
+          "doc": "Persist a volume and apply it to every live call, of any kind; emits <Volume>. A call muted stays muted. A page or host that owns the microphone (media backend `remote` or `host`) is asked for nothing, in any call: it takes <Volume> and sets its own track.",
           "since": "0.18.0-alpha1",
           "args": {
             "kind": {"type": "string", "required": true, "doc": "capture or playback."},

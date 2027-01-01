@@ -1306,6 +1306,138 @@ proc pub_offered {} {
 }
 proc pub_answered {} { ::vc::sfu [dict create type PublisherAnswer sdp "v=0" id 1 mids {}] }
 
+# The gains set on the call's connections since FROM in the media's log.
+proc gains_since {from} {
+    lmap e [lrange [mockmedia::log] $from end] {
+        if {[lindex $e 0] ne "SetAudioVolume"} continue
+        list [lindex [split [lindex $e 1] /] end] [dict get [lrange $e 2 end] -kind] [expr {double([dict get [lrange $e 2 end] -volume])}]
+    }
+}
+proc own_item {args} {
+    c.conn feed [j message -from $::VC -to user@test.example.com/res -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node $::NODE { j #as-is [item $::ME me {*}$args] }
+        }
+    }]
+}
+proc mic_volume {v} {
+    if {![info exists ::_own_client]} { tacky_own_client c }
+    tacky audio set_volume -kind capture -volume $v
+}
+
+test muxvoice-the-microphones-volume-reaches-the-call \
+    {audio set_volume capture in a call: our publisher has each at once, 0 too, once, through a resume as well, and the call is no more muted than before; the speakers' volume is none of its} \
+    {*}$vc_env -body {
+        joined
+        set n [llength [mockmedia::log]]
+        foreach v {1.0 0.5 0 1.0} { mic_volume $v }
+        set r [list [gains_since $n]]
+        set n [llength [mockmedia::log]]
+        ::vc::sfu [dict create type Timeout]
+        mic_volume 0
+        tacky audio set_volume -kind playback -volume 0.3
+        lappend r [gains_since $n] [dict get [lindex [c groupcall get -jid $VC] 0] muted]
+    } -cleanup [string cat {tacky_own_client_gone;} [dict get $vc_env -cleanup]] \
+    -result {{{pub capture 1.0} {pub capture 0.5} {pub capture 0.0} {pub capture 1.0}} {{pub capture 0.0}} 0}
+
+test muxvoice-a-mute-stands-when-only-the-volume-moves \
+    {muted by set_mute, by a deafen and by a moderator: a new volume opens nothing, and is the one the unmute sets} \
+    {*}$vc_env -body {
+        joined
+        set r {}
+        foreach {off on} {
+            {c groupcall set_mute -jid $VC -enabled 1} {c groupcall set_mute -jid $VC -enabled 0}
+            {c groupcall set_deafen -jid $VC -enabled 1} {c groupcall set_deafen -jid $VC -enabled 0}
+        } {
+            eval $off
+            pump
+            set n [llength [mockmedia::log]]
+            mic_volume 0.5
+            mic_volume 0.7
+            set while [gains_since $n]
+            eval $on
+            pump
+            lappend r $while [gains_since $n]
+        }
+        set r
+    } -cleanup [string cat {tacky_own_client_gone;} [dict get $vc_env -cleanup]] \
+    -result {{} {{pub capture 0.7}} {} {{pub capture 0.7}}}
+
+test muxvoice-volume-zero-and-a-mute-are-lifted-only-together \
+    {volume 0 and set_mute close together, in either order, and lifted in either order: the gain is 0 until both are, whichever goes first; while a moderator's mute refuses the unmute a new volume opens nothing, and neither does the end of that mute} \
+    {*}$vc_env -body {
+        set steps [dict create v0 {mic_volume 0} v1 {mic_volume 1.0} \
+            m1 {c groupcall set_mute -jid $VC -enabled 1} m0 {c groupcall set_mute -jid $VC -enabled 0} \
+            held {own_item {server-mute -by occ-mod}} let {own_item}]
+        joined
+        set r {}
+        foreach order {{v0 m1 v1 m0} {v0 m1 m0 v1} {m1 v0 v1 m0} {m1 v0 m0 v1} {v0 m1 held m0 v1 let m0}} {
+            set g {}
+            foreach step $order {
+                set n [llength [mockmedia::log]]
+                set no [catch [dict get $steps $step]]
+                pump
+                # What the microphone is at: the last gain set.
+                foreach e [gains_since $n] { set now [lindex $e 2] }
+                lappend g [expr {$no ? "refused" : $now}]
+            }
+            lappend r $g
+        }
+        set r
+    } -cleanup [string cat {tacky_own_client_gone;} [dict get $vc_env -cleanup]] \
+    -result {{0.0 0.0 0.0 1.0} {0.0 0.0 0.0 1.0} {0.0 0.0 0.0 1.0} {0.0 0.0 0.0 1.0} {0.0 0.0 0.0 refused 0.0 0.0 1.0}}
+
+test muxvoice-the-volume-set-before-counts-at-the-join-and-the-rejoin \
+    {volume 0 before the join, and again before the SFU has us join anew: the microphone is attached at no gain each time and nothing opens it until the volume is up; so it is when another's sound comes} \
+    {*}$vc_env -body {
+        mic_volume 0
+        began_mark
+        joined
+        set r [list [lindex [began $VC] 0]]
+        mic_volume 1.0
+        mic_volume 0
+        began_mark
+        ::vc::sfu [dict create type Leave action RECONNECT]
+        ::vc::sfu [dict create type Joined sid PA-me2 identity $::ME ice_servers {} participants {}]
+        lappend r [lindex [began $VC] 0]
+        set n [llength [mockmedia::log]]
+        mic_volume 1.0
+        lappend r [gains_since $n]
+    } -cleanup [string cat {tacky_own_client_gone;} [dict get $vc_env -cleanup]] \
+    -result {0 0 {{pub capture 1.0}}}
+
+test muxvoice-anothers-sound-leaves-the-microphones-volume \
+    {the microphone at half, and someone's sound comes: their track is attached with the microphone's gain as it is, not at full} \
+    {*}$vc_env -body {
+        mic_volume 0.5
+        joined
+        set n [llength [mockmedia::calls AttachAudio]]
+        c muxvoice PlayTrack $VC [dict create track T9 kind audio mid 0] occ-bob
+        lmap e [lrange [mockmedia::calls AttachAudio] $n end] { dict get [lrange $e 2 end] -input-volume }
+    } -cleanup [string cat {tacky_own_client_gone;} [dict get $vc_env -cleanup]] -result 0.5
+
+foreach {backend opts} {
+    host   {-emit mv_host}
+    remote {}
+} {
+    test muxvoice-the-volume-where-the-$backend-side-has-the-microphone \
+        {a backend that owns the microphone is asked for no gain, in a call or not: <Volume> tells it, and the state's `muted` is set_mute's alone} \
+        {*}$vc_env -body [string map [list @B@ $backend @O@ $opts] {
+            set ::mv_ops {}
+            proc mv_host {args} { lappend ::mv_ops $args }
+            ::tacky::media open @B@ {*}{@O@} -sfu-caps {multiReceive recvonlyOffer sendonly}
+            joined
+            set ::mv_ops {}
+            set ::_emitted {}
+            mic_volume 0
+            pump
+            set r [list $::mv_ops [lmap e $::_emitted { if {[lrange $e 0 1] ne "audio <Volume>"} continue; dict get [lrange $e 2 end] -volume }] [llength [emitted <State>]] [dict get [lindex [c groupcall get -jid $VC] 0] muted]]
+            c groupcall set_mute -jid $VC -enabled 1
+            pump
+            lappend r [dict get [lindex [c groupcall get -jid $VC] 0] muted] [dict get [lindex [emitted <State>] end] -muted]
+        }] -cleanup [string cat {tacky_own_client_gone;} [dict get $vc_env -cleanup]] -result {{} 0 0 0 1 1}
+}
+
 test muxvoice-a-microphone-taken-down-is-published-again-in-the-call \
     {the SFU takes our microphone down (our permission withdrawn) and publishes it again (given back): announced again at once for the session to hold back, and once published on a new line in a new offer, after an offer under way is answered; mutes go to the new track; the call is never left} \
     {*}$vc_env -body {

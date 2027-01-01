@@ -2493,6 +2493,24 @@ test matrixrtc-set-mute-silences-the-mic-and-tells-the-sfu \
             [dict get [lindex [::mxr::ev <State>] end] -muted]]
     } -result {{{PUB -kind capture -volume 0.0} {PUB -kind capture -volume 1.0}} {{TR_a 1} {TR_a 0}} 1 0 0}
 
+test matrixrtc-the-microphones-volume-reaches-the-call \
+    {audio set_volume capture in a call: our publisher has it at once, 0 too; muted, a new volume opens nothing and is the unmute's} \
+    {*}$::mxr::env -body {
+        ::mxr::joined
+        set jid $::mxg::BOBJID
+        tacky_own_client c
+        set vols [llength [mockmedia::calls SetAudioVolume]]
+        foreach v {0.5 0 1.0} { ::tacky audio set_volume -kind capture -volume $v }
+        c groupcall set_mute -jid $jid -enabled 1
+        ::tacky audio set_volume -kind capture -volume 0.7
+        c groupcall set_mute -jid $jid -enabled 0
+        set pub [c matrixrtc Pc $jid pub]
+        lmap e [lrange [mockmedia::calls SetAudioVolume] $vols end] {
+            list [expr {[lindex $e 0] eq $pub}] [expr {double([dict get [lrange $e 1 end] -volume])}]
+        }
+    } -cleanup [string cat {tacky_own_client_gone;} [dict get $::mxr::env -cleanup]] \
+    -result {{1 0.5} {1 0.0} {1 1.0} {1 0.0} {1 0.7}}
+
 test matrixrtc-muted-while-joining-the-mic-starts-muted \
     {set_mute -enabled 1 before the JoinResponse: the microphone's track is announced muted and the capture gain is zero from the start} \
     {*}$::mxr::env -body {

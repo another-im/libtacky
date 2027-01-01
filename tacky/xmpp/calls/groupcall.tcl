@@ -1184,6 +1184,13 @@ tacky::type tacky_groupcall {
         return $n
     }
 
+    # The audio module's hook: the capture volume changed, for the calls that
+    # go another way. A Muji call's legs are calls' (apply_volume).
+    method ApplyVolume {kind} {
+        if {$kind ne "capture"} return
+        foreach way [$self Ways] { {*}$way ApplyGain }
+    }
+
     # The way a group call at JID (a chat or a call's room, bare or ?join)
     # goes when it is not Muji: its owner's command (client/ask.tcl
     # groupWay), "" for a Muji call. KIND `voice` where an invite says the
@@ -1199,6 +1206,7 @@ tacky::type tacky_groupcall {
     #                   as any call invite is
     #   List            its calls, as `list` answers them
     #   LeaveAll REASON
+    #   ApplyGain       the microphone's volume changed (audio set_volume)
     #   Liveness ROOM CHAT   1, 0 or "", as this module's
     method Way {jid {kind ""}} {
         if {$jid eq ""} { return "" }

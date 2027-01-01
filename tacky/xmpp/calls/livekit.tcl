@@ -1687,7 +1687,15 @@ tacky::type::macro livekit_engine {ns} {
                     $self FlushAll $jid
                 }
             }
-            if {!$again} { $self MediaCatch $jid attachAudio $pc $track }
+            # With the microphone's gain as it stands: left out it is 1.0,
+            # which the backend would set the device to.
+            if {!$again} {
+                set mic {}
+                if {![catch {[$client cget -owner] audio get_volume -kind capture} v]} {
+                    set mic [list -input-volume $v]
+                }
+                $self MediaCatch $jid attachAudio $pc $track {*}$mic
+            }
         } else {
             # Their camera's stream or their shared screen's, as the SFU
             # named the track's source.
@@ -3209,6 +3217,17 @@ tacky::type::macro livekit_engine {ns} {
         set v 0.0
         if {$on && [catch {[$client cget -owner] audio get_volume -kind capture} v]} { set v 1.0 }
         $self MediaCatch $jid setAudioVolume $pc -kind capture -volume $v
+    }
+
+    # audio set_volume (groupcall.tcl ApplyVolume): every publisher up gets
+    # the new gain. One muted stays so, and gets it at the unmute; one not
+    # made yet reads it when it is (MicOpts).
+    method ApplyGain {} {
+        foreach jid [dict keys $Sess] {
+            if {![dict exists $Sess $jid] || [dict get $Sess $jid muted]} continue
+            set pc [$self Pc $jid pub]
+            if {$pc ne ""} { $self MicGain $jid $pc 1 }
+        }
     }
 
     # groupcall set_screen_share: our screen shared as one more video track

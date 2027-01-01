@@ -3331,7 +3331,7 @@ Audio devices and volumes for calls, process-wide; every account's live calls fo
 - `get_preferred_device`: The preferred capture or playback device id, empty for the default.
 - `get_volume`: The volume of capture or playback, 1.0 when never set.
 - `set_preferred_device`: Persist the preferred device and move every live call to it; emits \<PreferredDevice\>.
-- `set_volume`: Persist a volume and apply it to every live call; emits \<Volume\>.
+- `set_volume`: Persist a volume and apply it to every live call, of any kind; emits \<Volume\>. A call muted stays muted. A page or host that owns the microphone (media backend `remote` or `host`) is asked for nothing, in any call: it takes \<Volume\> and sets its own track.
 
 `MediaEngine`: Which side holds the peer connection (`audio engine`).
 

@@ -141,6 +141,7 @@ tacky::type tacky_audio {
             if {$client eq ""} continue
             $client calls apply_volume \
                 -kind $opts(-kind) -volume $opts(-volume)
+            $client groupcall ApplyVolume $opts(-kind)
         }
         $options(-owner) emit audio <Volume> \
             -kind $opts(-kind) -volume $opts(-volume)

@@ -35,6 +35,7 @@ Fixes
 - ephemeral: in a chat set to OpenPGP the timer of a message stood beside the ciphertext as well, for the server to read; it is inside alone, as with OMEMO 2
 - microblog: the last reaction to somebody else's post could not be taken back on Prosody (#198)
 - microblog: the account's microblog is made with `pubsub#type`, as XEP-0472 asks (#199)
+- audio: `set_volume` is applied to every live call, of any kind
 
 ## 1.5-rc9 — 2026-12-30
 

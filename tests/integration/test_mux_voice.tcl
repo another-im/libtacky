@@ -582,6 +582,57 @@ namespace eval ::test::muxvoice_int {
             list [hears $h $A 80] [hears $h $B 80] [hears $h $C 80] $bad
         } -result {1 1 1 {}}
 
+    test mux-voice-microphone-volume \
+        {vox1 alone unmuted: vox2 hears it with audio set_volume capture at 1 and 0.5, not at 0, and again at 1; muted it stays silent when the volume moves; at 0 it is silent after a full rejoin and after leaving and joining again, and heard once the volume is up} \
+        {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
+            variable A
+            variable B
+            variable C
+            variable VC
+            set cl [c $A]
+            foreach a [list $B $C] { tacky groupcall set_mute -acc $a -jid $VC -enabled 1 }
+            set out {}
+            set at {{what} {
+                upvar 1 out out B B VC VC
+                settle 2500
+                set h [dict get [hearing $VC [list $B]] $B]
+                puts "    $what: packets and level at vox2 $h"
+                lappend out [expr {[lindex $h 1] > 0.01}]
+            }}
+            set vol {v { tacky audio set_volume -kind capture -volume $v }}
+            set in {{} {
+                upvar 1 cl cl VC VC
+                set end [expr {[clock milliseconds] + 30000}]
+                while {([catch {$cl muxvoice SG $VC state} s] || $s ne "joined") && [clock milliseconds] < $end} { settle 200 }
+                settle 4000
+            }}
+            foreach a {at vol in} { set $a [linsert [set $a] end ::test::muxvoice_int] }
+            foreach v {1 0.5 0 1} { apply $vol $v; apply $at "volume $v" }
+            tacky groupcall set_mute -acc $A -jid $VC -enabled 1
+            foreach v {0.5 1} { apply $vol $v; apply $at "muted, volume $v" }
+            tacky groupcall set_mute -acc $A -jid $VC -enabled 0
+            apply $vol 0
+            $cl muxvoice OnLk $VC {type Leave action RECONNECT}
+            apply $in
+            apply $at "volume 0, joined anew"
+            apply $vol 1
+            apply $at "volume 1"
+            apply $vol 0
+            set m [mark $A]
+            tacky groupcall leave -acc $A -jid $VC
+            settle 6000
+            tacky groupcall join -acc $A -jid $VC
+            apply $in
+            apply $at "volume 0 before the join"
+            apply $vol 1
+            apply $at "volume 1"
+            foreach a [list $B $C] { tacky groupcall set_mute -acc $a -jid $VC -enabled 0 }
+            settle 1000
+            # This leave is none the later cases look for.
+            set ::test::muxvoice_int::Events($A) [lrange $::test::muxvoice_int::Events($A) 0 $m-1]
+            set out
+        } -cleanup { tacky audio set_volume -kind capture -volume 1 } -result {1 1 0 1 0 0 0 1 0 1}
+
     test mux-voice-chat \
         {the channel's chat (mux-voice-0 §12): lounge says chat 1; the three, in the call, join lounge as a room (muc join) and stay in the call; each writes and reads the other two's words, every row OMEMO, the stanza on the wire with <encrypted/> and without the words} \
         -constraints {withServer muxVoiceRig livekitClient realMedia muxVoiceChat} -setup { ::test::muxvoice_int::up } -body {
