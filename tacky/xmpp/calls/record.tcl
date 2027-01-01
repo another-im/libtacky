@@ -87,6 +87,7 @@ tacky::type tacky_calls_record {
         {reneg            ""     {calls renegotiation} -    "the change of the session under way (calls.tcl, \"Renegotiation\"), or \"\""}
         {sdp_version      2      renegotiation -    "the origin's version in the last description we built"}
         {omemo_device     ""     {calls legs fingerprints} - "the OMEMO device they announced; the one that sealed, once a seal was opened"}
+        {omemo_key        ""     {calls fingerprints} - "that device's identity key, from the first seal of the call, ours or theirs"}
         {encryption       none   fingerprints -    "none, omemo once their fingerprint was opened, clear for a leg let go unencrypted"}
         {omemo_fingerprint ""    fingerprints -    "that device's identity"}
         {omemo_trust      ""     fingerprints -    "and the trust in it"}

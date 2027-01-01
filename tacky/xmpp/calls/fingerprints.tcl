@@ -115,6 +115,27 @@ tacky::type tacky_calls_fingerprints {
             [list $client omemo encryptFor $dev $anyMode $peer]]
     }
 
+    # Why a description of the peer's sealed by $devs, under the identity key
+    # $key where it was opened, is not of the device in the call; "" when it is.
+    # That device is the one its JMI message or presence named, or, where none
+    # was (Dino's <propose/>), the one that sealed its first description; its
+    # key is the one of the call's first seal, ours or theirs (omemo_key).
+    method WrongSealer {sid devs {key ""}} {
+        if {![$record has $sid]} { return "" }
+        set dev [$record get $sid omemo_device]
+        if {$dev eq ""} { return "" }
+        foreach d $devs {
+            if {$d != $dev} {
+                return "the peer's DTLS fingerprint is sealed by its device $d, not by the one in the call ($dev)"
+            }
+        }
+        set held [$record get $sid omemo_key]
+        if {$key ne "" && $held ne "" && $key ne $held} {
+            return "the identity key of the peer's device $dev is not the one the call began with"
+        }
+        return ""
+    }
+
     # The inverse, on a session-initiate or session-accept from the peer. A
     # transport carrying the draft's <fingerprint/> and no plaintext one is
     # opened with the peer's OMEMO session and the plaintext is put back
@@ -142,6 +163,8 @@ tacky::type tacky_calls_fingerprints {
         set opened [jingle_open_fingerprints $client $jingle [jid bare $from]]
         if {[lindex $opened 0] eq "failed"} { return $opened }
         lassign $opened - jingle verified
+        set why [$self WrongSealer $sid [lindex $verified 0] [lindex $verified 1]]
+        if {$why ne ""} { return [list failed $why] }
         # A peer that announced a device in JMI seals its fingerprint for
         # us, as we seal ours for it (ShipDescription): a description
         # carrying none sealed at all is one the server may have
@@ -199,6 +222,7 @@ tacky::type tacky_calls_fingerprints {
             }
             $record set $sid encryption omemo
             $record set $sid omemo_device $dev
+            $record set $sid omemo_key $fp
             $record set $sid omemo_fingerprint $fp
             $record set $sid omemo_trust $trust
             $client emit calls <Encryption> -sid $sid -encryption omemo \

@@ -62,6 +62,8 @@ set ::test::callsomemo::env [tacky_env -mock conn -capture-emit 1 \
         set ::tacky_calls::KEY_WAIT_STEP_MS $::test::callsomemo::step
         catch {$::R destroy}
         unset -nocomplain ::R
+        catch {$::R777 destroy}
+        unset -nocomplain ::R777
         catch {probe destroy}
         catch {srv destroy}
     }]
@@ -1004,38 +1006,159 @@ test calls-omemo-a-peer-never-sealed-unannounced-is-not-warned {a peer that neve
         lsearch -all -inline [lmap e [::test::callsomemo::eventsNamed <Warning>] { dict get $e -reason }] "unsealed:*"
     } -result {}
 
-test calls-omemo-accept-from-a-new-device-is-undecided {a device listed but never seen before opens a session as any first message does, and is reported undecided} \
+# Romeo's accept with two contents, each transport given its fingerprint
+# children: what a server can make of an audio+video accept, or of an
+# audio-only one it adds a content to.
+proc ::test::callsomemo::session2 {action sid first second} {
+    variable RFULL; variable JFULL
+    return [j iq -type set -from $RFULL -to $JFULL -id s[incr ::test::callsomemo::seq] {
+        j jingle -ns urn:xmpp:jingle:1 -action $action -sid $sid {
+            foreach {name fps} [list audio $first video $second] {
+                j content -creator initiator -name $name -senders both {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media $name {
+                        j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                    }
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
+                        -ufrag abc -pwd xyzxyzxyzxyz {
+                        foreach fp $fps { j #as-is $fp }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+# A second device of romeo's, 777, that juliet has never heard from, seals
+# $text with a pre-key message built from her published bundle -- which is
+# exactly how a first message from a new device arrives, so it opens. It is on
+# romeo's list, as a device that writes is: a key exchange from a device no
+# list names is not read.
+proc ::test::callsomemo::newcomerSeals {text} {
+    variable ROMEO; variable JBARE; variable RDEV
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list $RDEV 777]]
+    c omemo FetchDevicelist $ROMEO legacy [list apply {args {}}]
+    settle
+    if {![info exists ::R777]} { set ::R777 [omemo_peer $ROMEO 777] }
+    set newcomer $::R777
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy 777] current \
+        [::xmpp::client::omemo::bundleToNode [$newcomer bundle legacy]]
+    set dev [c omemo device_id]
+    $newcomer set_device_list $JBARE legacy [list $dev]
+    $newcomer set_device_list $ROMEO legacy [list 777]
+    $newcomer set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]] legacy]
+    set r [$newcomer encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
+    return [::xmpp::client::omemo::encToNode [dict get $r enc]]
+}
+
+# A seal of $text by a device of romeo's that says it is $id, under an identity
+# key of its own.
+proc ::test::callsomemo::otherKeySeals {id text} {
+    variable ROMEO; variable JBARE
+    set p [omemo_peer $ROMEO $id]
+    set dev [c omemo device_id]
+    $p set_device_list $JBARE legacy [list $dev]
+    $p set_device_list $ROMEO legacy [list $id]
+    $p set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]] legacy]
+    set r [$p encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
+    $p destroy
+    return [::xmpp::client::omemo::encToNode [dict get $r enc]]
+}
+
+# How the call $sid ended by a seal of a device not in it: the terminate's
+# reason, whether <Failed> says so, and whether the call is still there.
+proc ::test::callsomemo::endedBySealer {sid} {
+    set term [jingleSent session-terminate]
+    list [if {$term ne ""} {xsearch $term reason * -gather tag}] \
+        [regexp {sealed by its device 777} [dict getdef [lindex [eventsNamed <Failed>] end] -reason ""]] \
+        [dict exists [calls_state] $sid]
+}
+
+test calls-omemo-accept-by-another-device-fails-closed {the offer is sealed for the device that proceeded; an accept sealed by another of the peer's, listed and never seen, ends the call with security-error, nothing of it taken} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
         ::test::callsomemo::romeoOffers
         set sid [::test::callsomemo::juliet_calls]
-        # A second romeo device juliet has never heard from seals the answer
-        # with a pre-key message built from her published bundle -- which is
-        # exactly how a first message from a new device arrives, so it
-        # opens; blind trust before verification leaves it undecided, and
-        # the badge says so. It is on romeo's list, as a device that writes
-        # is: a key exchange from a device no list names is not read.
-        srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
-            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::callsomemo::RDEV 777]]
-        c omemo FetchDevicelist $::test::callsomemo::ROMEO legacy [list apply {args {}}]
-        ::test::callsomemo::settle
-        set newcomer [omemo_peer $::test::callsomemo::ROMEO 777]
-        set dev [c omemo device_id]
-        $newcomer set_device_list $::test::callsomemo::JBARE legacy [list $dev]
-        $newcomer set_device_list $::test::callsomemo::ROMEO legacy [list 777]
-        $newcomer set_bundle $::test::callsomemo::JBARE $dev \
-            [::xmpp::client::omemo::bundleFromNode \
-                [srv item $::test::callsomemo::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]] legacy]
-        set r [$newcomer encrypt legacy [list $::test::callsomemo::JBARE] \
-                   [encoding convertto utf-8 DD:EE:FF]]
-        $newcomer destroy
         c conn feed [::test::callsomemo::session session-accept $sid \
-            [list [::test::callsomemo::sealedFp \
-                [::xmpp::client::omemo::encToNode [dict get $r enc]] active]]]
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::newcomerSeals DD:EE:FF] active]]]
+        ::test::callsomemo::settle
+        list {*}[::test::callsomemo::endedBySealer $sid] [::test::callsomemo::remoteSdp] \
+            [::test::callsomemo::eventsNamed <Encryption>]
+    } -result {security-error 1 0 {} {}}
+
+test calls-omemo-initiate-by-another-device-fails-closed {the propose names a device and the offer is sealed by another: the call ends with security-error} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::romeo_calls tk-other \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::newcomerSeals AA:BB:CC]]]
+        list {*}[::test::callsomemo::endedBySealer tk-other] [llength [mockrtc::calls create-peer]] \
+            [::test::callsomemo::eventsNamed <Encryption>]
+    } -result {security-error 1 0 0 {}}
+
+test calls-omemo-accept-under-another-key-fails-closed {an accept that names the device in the call and is sealed under another identity key than the offer was sealed for: the call ends with security-error, nothing of it taken} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls]
+        c conn feed [::test::callsomemo::session session-accept $sid [list [::test::callsomemo::sealedFp \
+            [::test::callsomemo::otherKeySeals $::test::callsomemo::RDEV DD:EE:FF] active]]]
+        ::test::callsomemo::settle
+        set term [::test::callsomemo::jingleSent session-terminate]
+        list [if {$term ne ""} {xsearch $term reason * -gather tag}] \
+            [regexp {identity key} [dict getdef [lindex [::test::callsomemo::eventsNamed <Failed>] end] -reason ""]] \
+            [dict exists [calls_state] $sid] [::test::callsomemo::remoteSdp] [::test::callsomemo::eventsNamed <Encryption>]
+    } -result {security-error 1 0 {} {}}
+
+test calls-omemo-answer-goes-to-the-key-the-offer-came-under {the key of the device in the call changes between its offer and our answer: the answer is not sealed for the new one, the call ends with security-error} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::romeoLearnsJuliet
+        ::test::callsomemo::romeo_calls tk-key \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals AA:BB:CC]]]
+        c omemo decryptElement [::test::callsomemo::otherKeySeals $::test::callsomemo::RDEV hi] $::test::callsomemo::ROMEO
+        mockrtc::fire [::test::callsomemo::pc tk-key] localDescription \
+            sdp $::test::callsomemo::ANSWER sdpType answer
+        ::test::callsomemo::settle
+        set term [::test::callsomemo::jingleSent session-terminate]
+        list [::test::callsomemo::jingleSent session-accept] [if {$term ne ""} {xsearch $term reason * -gather tag}] \
+            [dict exists [calls_state] tk-key]
+    } -result {{} security-error 0}
+
+test calls-omemo-initiate-under-two-keys-fails-closed {an offer whose contents name one device and are sealed under two identity keys ends the call with security-error} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        c conn feed [::test::callsomemo::jmi propose tk-keys]
+        ::test::callsomemo::settle
+        c.calls accept -sid tk-keys
+        c conn feed [::test::callsomemo::session2 session-initiate tk-keys \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::otherKeySeals $::test::callsomemo::RDEV AA:BB:CC]]] \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::otherKeySeals $::test::callsomemo::RDEV AA:BB:CC]]]]
+        catch {::test::callsomemo::answerExtdisco}
+        ::test::callsomemo::settle
+        set term [::test::callsomemo::jingleSent session-terminate]
+        list [if {$term ne ""} {xsearch $term reason * -gather tag}] [dict exists [calls_state] tk-keys] \
+            [::test::callsomemo::eventsNamed <Encryption>]
+    } -result {security-error 0 {}}
+
+test calls-omemo-initiate-from-a-new-device-is-undecided {a propose that names no device, as Dino's: the offer's sealer is the device in the call, here one listed but never seen before, which opens a session as any first message does and is reported undecided; our answer is sealed for it} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::romeo_calls tk-dino \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::newcomerSeals AA:BB:CC]]] 0
+        mockrtc::fire [::test::callsomemo::pc tk-dino] localDescription \
+            sdp $::test::callsomemo::ANSWER sdpType answer
+        ::test::callsomemo::settle
         set ev [lindex [::test::callsomemo::eventsNamed <Encryption>] 0]
-        list [regexp {a=fingerprint:sha-256 DD:EE:FF} [::test::callsomemo::remoteSdp]] \
-             [dict get $ev -device] [dict get $ev -trust]
-    } -result {1 777 undecided}
+        list [regexp {a=fingerprint:sha-256 AA:BB:CC} [::test::callsomemo::remoteSdp]] \
+            [dict get $ev -device] [dict get $ev -trust] \
+            [::test::callsomemo::sealedFor [::test::callsomemo::jingleSent session-accept]]
+    } -result {1 777 undecided 777}
 
 test calls-omemo-accept-that-will-not-open-fails-closed {an accept whose seal has no key for us ends the call with security-error} \
     {*}$::test::callsomemo::env -body {
@@ -1150,28 +1273,6 @@ test calls-omemo-accept-with-both-unannounced-is-plaintext {a transport carrying
              [llength [::test::callsomemo::eventsNamed <Encryption>]] \
              [dict get [lindex [c.calls list] 0] encryption]
     } -result {1 0 none}
-
-# Romeo's accept with two contents, each transport given its fingerprint
-# children: what a server can make of an audio+video accept, or of an
-# audio-only one it adds a content to.
-proc ::test::callsomemo::session2 {action sid first second} {
-    variable RFULL; variable JFULL
-    return [j iq -type set -from $RFULL -to $JFULL -id s[incr ::test::callsomemo::seq] {
-        j jingle -ns urn:xmpp:jingle:1 -action $action -sid $sid {
-            foreach {name fps} [list audio $first video $second] {
-                j content -creator initiator -name $name -senders both {
-                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media $name {
-                        j payload-type -id 111 -name opus -clockrate 48000 -channels 2
-                    }
-                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 \
-                        -ufrag abc -pwd xyzxyzxyzxyz {
-                        foreach fp $fps { j #as-is $fp }
-                    }
-                }
-            }
-        }
-    }]
-}
 
 test calls-omemo-accept-partly-sealed-fails-closed {an accept whose first content carries a plaintext fingerprint beside a sealed second one ends the call with security-error, and no badge} \
     {*}$::test::callsomemo::env -body {
@@ -1997,11 +2098,11 @@ test calls-sas-committed-is-eight-and-order-free {the committed SAS: eight indic
 # -- A video added while keys are fetched --
 
 # Romeo's change of the session: a video of his, or the removal of one.
-proc ::test::callsomemo::changes {action sid name {fp ""}} {
+proc ::test::callsomemo::changes {action sid name {fp ""} {creator responder}} {
     variable RFULL; variable JFULL
     return [j iq -type set -from $RFULL -to $JFULL -id s[incr ::test::callsomemo::seq] {
         j jingle -ns urn:xmpp:jingle:1 -action $action -sid $sid {
-            j content -creator responder -name $name -senders both {
+            j content -creator $creator -name $name -senders both {
                 if {$fp ne ""} {
                     j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
                         j payload-type -id 96 -name VP8 -clockrate 90000
@@ -2025,6 +2126,29 @@ proc ::test::callsomemo::romeoListed {devices} {
         }
     }]
 }
+
+test calls-omemo-a-later-description-by-another-device-fails-closed {in a call that stands, a content-add, a content-accept and a transport-info's fingerprint sealed by another device of the peer's than the one in it each end it with security-error} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::settle
+        ::test::callsomemo::romeoLearnsJuliet
+        set out {}
+        foreach action {content-add content-accept transport-info} name {v1 v1 audio} creator {responder initiator initiator} {
+            set sid [::test::callsomemo::juliet_calls]
+            c conn feed [::test::callsomemo::session session-accept $sid \
+                [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active]]]
+            ::test::callsomemo::settle
+            lappend out [dict exists [calls_state] $sid]
+            c conn clear
+            c conn feed [::test::callsomemo::changes $action $sid $name \
+                [::test::callsomemo::sealedFp [::test::callsomemo::newcomerSeals DD:EE:FF]] $creator]
+            ::test::callsomemo::settle
+            lappend out [::test::callsomemo::endedBySealer $sid]
+            catch {c.calls hangup -sid $sid}
+        }
+        set out
+    } -result {1 {security-error 1 0} 1 {security-error 1 0} 1 {security-error 1 0}}
 
 # Our content-accepts of $sid so far.
 proc ::test::callsomemo::accepts {sid} {

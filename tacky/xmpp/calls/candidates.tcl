@@ -253,6 +253,8 @@ tacky::type tacky_calls_candidates {
             set opened [$calls OpenFingerprints $sid $only $from]
         } else {
             set opened [jingle_open_fingerprints $client $only [jid bare $from]]
+            set why [if {[lindex $opened 0] eq "ok"} {$calls WrongSealer $sid [lindex $opened 2 0] [lindex $opened 2 1]}]
+            if {$why ne ""} { set opened [list failed $why] }
         }
         if {[lindex $opened 0] eq "failed"} {
             $calls AckIq $stanza

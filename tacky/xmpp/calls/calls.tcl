@@ -275,7 +275,9 @@
 # Conversations has it. The receiver opens it with the peer's session,
 # puts the plaintext back where jinglesdp reads it, and the media backend --
 # libdatachannel or the browser's RTCPeerConnection -- verifies the handshake
-# against a value the server never saw. The sealing device and its trust go
+# against a value the server never saw. Every description of
+# the call is held to its OMEMO device, by id and identity key
+# (WrongSealer), as Conversations has it. The sealing device and its trust go
 # out as <Encryption>; a fingerprint that cannot be opened fails the call
 # closed (<Failed>, session-terminate security-error), as a message that
 # cannot be encrypted is never sent in the clear. Nothing is announced when
@@ -683,6 +685,7 @@ tacky::type tacky_calls {
     delegate method NoteAnnouncedDevice to fingerprints
     delegate method SealFingerprints to fingerprints
     delegate method OpenFingerprints to fingerprints
+    delegate method WrongSealer to fingerprints
     delegate method NoteRemoteFingerprints to fingerprints
 
     component renegotiation -public renegotiation
@@ -1381,6 +1384,15 @@ tacky::type tacky_calls {
                 $self FailCall $sid $why $jr ""
                 return
             }
+            # Sealed for the identity key the call has, or the one it has from
+            # here on.
+            set key [dict getdef [$client omemo Row $peer $dev] key ""]
+            set why [$self WrongSealer $sid $dev $key]
+            if {$why ne ""} {
+                $self FailCall $sid $why security-error ""
+                return
+            }
+            $record set $sid omemo_key $key
             set jingle $sealed
         }
         if {$cb ne ""} {
@@ -2941,6 +2953,16 @@ tacky::type tacky_calls {
         if {![$record get $sid jingle]} {
             $self IqError $stanza out-of-order
             return
+        }
+        # The fingerprint of a content added is not taken (the session has
+        # one: renegotiation.tcl), but a device not in the call adds none.
+        if {$action in {content-add content-accept}} {
+            set why [$self WrongSealer $sid [jingle_sealers $jingle]]
+            if {$why ne ""} {
+                $self AckIq $stanza
+                $self FailCall $sid $why security-error ""
+                return
+            }
         }
         switch -- $action {
             session-info {

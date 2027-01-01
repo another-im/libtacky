@@ -494,6 +494,43 @@ test groupcall-omemo-unopenable-leg-fails-closed-others-run {a sealed accept tha
             [lindex [c.groupcall status -jid $::test::gcomemo::ROOM] 3]
     } -result {security-error failed connecting 1 0 AA:BB:CC 1}
 
+# How a leg with romeo goes whose accept is sealed by a device of his that says
+# it is $id, under an identity key of its own.
+proc ::test::gcomemo::legSealedBy {id} {
+    variable ROMEO; variable JBARE; variable RFULL; variable RDEV
+    up
+    romeoOffers
+    room [presence romeo -jid $RFULL -device $RDEV]
+    join
+    set sid [offer romeo]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [lsort -unique [list $RDEV $id]]]
+    c omemo FetchDevicelist $ROMEO legacy [list apply {args {}}]
+    settle
+    set other [omemo_peer $ROMEO $id]
+    set dev [c omemo device_id]
+    $other set_device_list $JBARE legacy [list $dev]
+    $other set_device_list $ROMEO legacy [list $id]
+    $other set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode legacy $dev]] legacy]
+    set enc [dict get [$other encrypt legacy [list $JBARE] DD:EE:FF] enc]
+    $other destroy
+    c conn feed [session session-accept $sid $RFULL [list [sealedFp [::xmpp::client::omemo::encToNode $enc] active]]]
+    settle
+    set term [jingleTo $RFULL session-terminate]
+    list [if {$term ne ""} {xsearch $term reason * -get tag}] [dict get [row romeo] leg]
+}
+
+test groupcall-omemo-leg-answered-by-another-device-fails-closed {a participant's leg is sealed for the device its presence names; an accept sealed by another of theirs fails the leg with security-error} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::legSealedBy 777
+    } -result {security-error failed}
+
+test groupcall-omemo-leg-answered-under-another-key-fails-closed {the same for an accept that names the participant's device and is sealed under another identity key} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::legSealedBy $::test::gcomemo::RDEV
+    } -result {security-error failed}
+
 test groupcall-omemo-seal-failure-is-not-redialled {a leg failed closed on its seal is not dialled again and its row says failed, while a plaintext leg that dropped is redialled} \
     {*}$::test::gcomemo::env -body {
         set ::test::gcomemo::expect $::tacky_groupcall::EXPECT_MS

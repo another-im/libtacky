@@ -30,6 +30,12 @@ proc jingle_sealed_rids {jingle} {
         encrypted header key -gather @rid
 }
 
+# The devices a description's seals say they are from.
+proc jingle_sealers {jingle} {
+    lsearch -all -inline -not -exact [xsearch $jingle content transport fingerprint -ns $::tacky_jingle::NS_OMEMO_DTLS \
+        encrypted header -gather @sid] ""
+}
+
 # Why $peer's device $dev, the one that announced itself in the call, was not
 # sealed for: {reason-here text-for-the-peer}. $trust is omemo trustOf's.
 proc calls_unsealed_reason {peer dev trust} {
@@ -144,7 +150,8 @@ proc jingle_open_fingerprints {client jingle peer} {
                     lassign $r - k v
                     if {$v eq ""} {
                         incr unsealed
-                    } elseif {$verified ne "" && [lindex $v 0] != [lindex $verified 0]} {
+                    } elseif {$verified ne "" && ([lindex $v 0] != [lindex $verified 0]
+                            || [lindex $v 1] ne [lindex $verified 1])} {
                         return [list failed "fingerprints sealed by two devices"]
                     } else {
                         set verified $v
