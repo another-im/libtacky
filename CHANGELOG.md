@@ -1,6 +1,6 @@
 # Changes
 
-## 1.5 — not released
+## 1.5 — 2027-01-02
 
 Changes since 1.5-rc9.
 
