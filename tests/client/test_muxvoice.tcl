@@ -1406,6 +1406,343 @@ test muxvoice-a-soft-resume-keeps-the-watch \
         }
     } -result {2 1 {} {{bob 1 1 muxvoice}} {1 1} live}
 
+# -- the watch over the two media connections (issue #208) --------------------------------
+
+# The watch's times made short for BODY: told after 100 ms, something done
+# about it after 300, given up after BUDGET.
+proc media_fast {body {budget 20000}} {
+    set ns ::tacky::xmpp::client::muxvoice
+    set tick [set ${ns}::TICK_MS]
+    set delays [set ${ns}::RESUME_DELAYS_MS]
+    set ${ns}::TICK_MS 20
+    set ${ns}::RESUME_DELAYS_MS {20 40}
+    set ${ns}::MEDIA_WARN_MS 100
+    set ${ns}::PUB_BACK_MS 300
+    set ${ns}::MEDIA_BUDGET_MS $budget
+    try { uplevel 1 $body } finally {
+        set ${ns}::TICK_MS $tick
+        set ${ns}::RESUME_DELAYS_MS $delays
+        unset ${ns}::MEDIA_WARN_MS ${ns}::PUB_BACK_MS ${ns}::MEDIA_BUDGET_MS
+    }
+}
+proc media_wait {ms} {
+    after $ms {set ::media_waited 1}
+    vwait ::media_waited
+    pump
+}
+# Waits until EXPR holds, 5 s at most.
+proc media_until {expr} {
+    set end [expr {[clock milliseconds] + 5000}]
+    while {![uplevel 1 [list expr $expr]] && [clock milliseconds] < $end} { media_wait 10 }
+    uplevel 1 [list expr $expr]
+}
+proc leg_state {which state} {
+    ::tacky::media::emit [c muxvoice Pc $::VC $which] connectionState state $state
+    pump
+}
+# Both legs asked for, as a join does: the SFU's first offer answered, our
+# microphone published and our offer sent and answered.
+proc legs_asked {} {
+    ::vc::sfu [dict create type SubscriberOffer sdp "v=0"]
+    ::tacky::media::emit [c muxvoice Pc $::VC sub] localDescription sdp "v=0" sdpType answer
+    pub_offered
+    mic_up TR_a
+    pub_answered
+}
+proc media_said {} { lmap e [emitted <Warning>] { dict getdef $e -code "" } }
+proc media_phase {} {
+    set st [lindex [c groupcall get -jid $::VC] 0]
+    list [dict getdef $st phase ""] [dict getdef $st warning ""]
+}
+
+test muxvoice-a-first-join-whose-publisher-never-connects-is-told \
+    {the publisher of a first join stays connecting: a <Warning> -code media-down, once, and the phase is joining; connected, the phase is live and the warning gone, and nothing was joined anew} \
+    {*}$vc_env -body {
+        media_fast {
+            joined
+            legs_asked
+            leg_state pub connecting
+            leg_state sub connected
+            set out [list [media_phase]]
+            media_wait 180
+            lappend out [media_said] [media_phase]
+            leg_state pub connected
+            lappend out [media_phase]
+            media_wait 500
+            lappend out [media_said] [media_phase] [llength $::vc::ws::Conns] [nasked join]
+        }
+    } -result {{live {}} media-down {joining {your media does not reach the call: the others do not hear you}} {live {}} media-down {live {}} 1 1}
+
+test muxvoice-a-first-join-whose-subscriber-never-connects-is-told \
+    {the same for the subscriber, in words of its own, and for both} \
+    {*}$vc_env -body {
+        media_fast {
+            joined
+            legs_asked
+            leg_state pub connecting
+            leg_state sub connecting
+            media_wait 180
+            set out [list [media_phase]]
+            leg_state pub connected
+            media_wait 40
+            lappend out [media_phase]
+            leg_state sub connected
+            lappend out [media_phase] [media_said]
+        }
+    } -result {{joining {the call's media is not connected: the others do not hear you, and you do not hear them}} {joining {the call's media does not reach you: you do not hear the others}} {live {}} media-down}
+
+test muxvoice-a-media-connection-that-never-comes-is-tried-again-and-ends \
+    {never connected: one resume of the session, two joins of the SFU with a new token each, then a <Warning> -code media-down and out; no more dials after that} \
+    {*}$vc_env -body {
+        media_fast {
+            joined
+            legs_asked
+            leg_state pub connecting
+            leg_state sub connected
+            set out {}
+            lappend out [media_until {[llength $::vc::ws::Conns] == 2}] [nasked join]
+            ::vc::sfu [dict create type Reconnected]
+            foreach n {2 3} {
+                lappend out [media_until {[nasked join] == $n}] [llength $::vc::ws::Conns]
+                ::vc::sfu [dict create type Joined sid PA-me$n identity $::ME ice_servers {} participants {}]
+                lappend out [lindex [media_phase] 0]
+                legs_asked
+                leg_state sub connected
+                leg_state pub connecting
+                lappend out [lindex [media_phase] 0]
+            }
+            lappend out [media_until {[llength [emitted <Left>]]}]
+            set n [llength $::vc::ws::Conns]
+            media_wait 500
+            set left [lindex [emitted <Left>] 0]
+            set ended [lsearch -inline [emitted <State>] "*-phase ended *"]
+            lappend out [expr {[llength $::vc::ws::Conns] - $n}] [nasked join] [media_said] \
+                [dict get $left -reason] [dict getdef $left -code -] \
+                [dict get $ended -phase] [dict getdef $ended -code -] \
+                [expr {[dict get [lindex [emitted <Warning>] end] -reason] eq [dict get $left -reason]}] \
+                [c groupcall in_call -jid $VC]
+        }
+    } -result {1 1 1 3 joining joining 1 4 joining joining 1 0 3 {media-down media-down} {the call's media could not be connected} media-down ended media-down 1 0}
+
+test muxvoice-resumes-the-sfu-asks-for-do-not-keep-a-dead-call \
+    {a media connection that fails after every resume, each of which starts the check over, is given up once MEDIA_BUDGET_MS is over} \
+    {*}$vc_env -body {
+        media_fast {
+            joined
+            legs_asked
+            leg_state sub connected
+            set end [expr {[clock milliseconds] + 8000}]
+            while {[c groupcall in_call -jid $VC] && [clock milliseconds] < $end} {
+                leg_state pub connecting
+                media_wait 60
+                if {![c groupcall in_call -jid $VC]} break
+                leg_state pub failed
+                media_wait 50
+                if {![c groupcall in_call -jid $VC]} break
+                ::vc::sfu [dict create type Reconnected]
+            }
+            list [c groupcall in_call -jid $VC] [nasked join] [llength [emitted <Left>]] [media_said]
+        } 800
+    } -result {0 1 1 {media-down media-down}}
+
+test muxvoice-an-attempt-outlasts-livekits-own-limit \
+    {each attempt has more than the 15 s after which LiveKit, on either side, gives ICE up, and more than the one before; they fit in the budget} \
+    -body {
+        set t [lmap n {0 1 2 3} { ::tacky_muxvoice::PubBackMs $n }]
+        list $t [expr {[::tcl::mathop::+ {*}$t] < [::tacky_muxvoice::MediaBudgetMs]}]
+    } -result {{20000 25000 30000 35000} 1}
+
+test muxvoice-a-host-app-that-tells-no-state-is-not-told-down \
+    {the same for the host app's media: nothing told, nothing dialled, the call goes on} \
+    {*}$vc_env -body {
+        rename ::tacky::media::backend ::tacky::media::backend_was
+        proc ::tacky::media::backend {args} { return host }
+        try {
+            media_fast {
+                joined
+                legs_asked
+                media_wait 900
+                list [media_said] [media_phase] [llength $::vc::ws::Conns] [c groupcall in_call -jid $VC]
+            }
+        } finally {
+            rename ::tacky::media::backend {}
+            rename ::tacky::media::backend_was ::tacky::media::backend
+        }
+    } -result {{} {live {}} 1 1}
+
+foreach leg {pub sub} {
+    test muxvoice-a-blip-of-the-$leg-after-a-resume-joins-nothing-anew \
+        {both connections up after a resume, one gone for a moment when the resume's time is over: nothing is joined anew} \
+        {*}$vc_env -body [string map [list @LEG@ $leg] {
+            media_fast {
+                joined
+                legs_asked
+                leg_state sub connected
+                leg_state pub connected
+                ::vc::sfu [dict create type Leave action RESUME]
+                media_until {[llength $::vc::ws::Conns] == 2}
+                ::vc::sfu [dict create type Reconnected]
+                media_wait 260
+                leg_state @LEG@ disconnected
+                media_wait 80
+                leg_state @LEG@ connected
+                media_wait 200
+                list [nasked join] [llength $::vc::ws::Conns] [media_said] [media_phase]
+            }
+        }] -result {1 2 {} {live {}}}
+}
+
+test muxvoice-time-without-the-signalling-is-not-the-medias \
+    {the network gone for longer than the whole budget, the signalling with it: back, the media has its time, and the call goes on} \
+    {*}$vc_env -body {
+        media_fast {
+            joined
+            legs_asked
+            foreach leg {sub pub} { leg_state $leg connected; leg_state $leg disconnected }
+            media_wait 60
+            ::vc::sfu [dict create type Timeout]
+            media_until {[llength $::vc::ws::Conns] == 2}
+            media_wait 900
+            ::vc::sfu [dict create type Reconnected]
+            media_wait 150
+            set in [c groupcall in_call -jid $VC]
+            foreach leg {sub pub} { leg_state $leg connected }
+            list $in [media_phase] [nasked join]
+        } 500
+    } -result {1 {live {}} 1}
+
+test muxvoice-a-failed-dial-of-a-fresh-join-is-that-attempt-alone \
+    {the SFU joined anew in an outage and its dial failed: no end, the next join is made and the call is live; the dial failing in every attempt ends it} \
+    {*}$vc_env -body {
+        set out {}
+        foreach good {1 0} {
+            media_fast {
+                joined
+                legs_asked
+                leg_state sub connected
+                leg_state pub connecting
+                set j [nasked join]
+                set n [llength $::vc::ws::Conns]
+                media_until {[llength $::vc::ws::Conns] == $n + 1}
+                ::vc::sfu [dict create type Reconnected]
+                set ::vc::ws::Answer {ok 0 kind timeout error "timed out"}
+                media_until {[nasked join] == $j + 1}
+                if {$good} {
+                    set ::vc::ws::Answer {ok 1}
+                    lappend out [c groupcall in_call -jid $VC]
+                }
+                media_until {[nasked join] == $j + 2}
+                if {$good} {
+                    ::vc::sfu [dict create type Joined sid PA-me3 identity $::ME ice_servers {} participants {}]
+                    legs_asked
+                    leg_state sub connected
+                    leg_state pub connected
+                    lappend out [media_phase] [llength [emitted <Left>]]
+                    c groupcall leave -jid $VC
+                    pump
+                } else {
+                    lappend out [media_until {![c groupcall in_call -jid $VC]}]
+                    media_wait 200
+                    lappend out [expr {[nasked join] - $j}] [dict get [lindex [emitted <Left>] end] -reason]
+                }
+            }
+        }
+        set out
+    } -cleanup [string cat {set ::vc::ws::Answer {ok 1};} [dict get $vc_env -cleanup]] \
+    -result {1 {live {}} 0 1 2 {the call's server dropped us (timed out)}}
+
+test muxvoice-a-join-anew-forgets-that-our-offer-had-gone \
+    {the SFU publishing our track makes us join it anew (a backend that republishes nothing): in the new session our offer has not gone out yet, and its publisher is not watched} \
+    {*}$vc_env -body {
+        mockmedia::fail RepublishTrack "no"
+        media_fast {
+            joined
+            legs_asked
+            leg_state sub connected
+            leg_state pub connected
+            mic_gone TR_a
+            mic_up TR_b
+            set joins [nasked join]
+            ::vc::sfu [dict create type Joined sid PA-me2 identity $::ME ice_servers {} participants {}]
+            pub_offered
+            leg_state sub connected
+            media_wait 250
+            list $joins [media_said] [media_phase]
+        }
+    } -result {2 {} {live {}}}
+
+test muxvoice-a-leg-with-nothing-to-connect-is-not-told-down \
+    {a listener who may publish nothing (the session holds our offer, the SFU publishes no track of ours), a page that has not made its offer yet, an SFU that has offered nothing: no warning, the call live, nothing joined anew} \
+    {*}$vc_env -body {
+        media_fast {
+            set out {}
+            # Nothing offered either way.
+            joined
+            media_wait 500
+            lappend out [media_said] [media_phase]
+            # A listener: our offer made and held, the subscriber up.
+            ::vc::sfu [dict create type SubscriberOffer sdp "v=0"]
+            ::tacky::media::emit [c muxvoice Pc $::VC sub] localDescription sdp "v=0" sdpType answer
+            leg_state sub connected
+            pub_offered
+            media_wait 500
+            lappend out [media_said] [media_phase]
+            # May speak now: published, the offer goes out, and is watched.
+            mic_up TR_a
+            pub_answered
+            leg_state pub connecting
+            media_wait 180
+            lappend out [media_said]
+            leg_state pub connected
+            lappend out [media_phase] [llength $::vc::ws::Conns] [nasked join]
+        }
+    } -result {{} {live {}} {} {live {}} media-down {live {}} 1 1}
+
+test muxvoice-a-page-that-tells-no-state-is-not-told-down \
+    {on the page's media a pc whose state the page never tells is not taken to be down; one it says is connecting is} \
+    {*}$vc_env -body {
+        rename ::tacky::media::backend ::tacky::media::backend_was
+        proc ::tacky::media::backend {args} { return remote }
+        try {
+            media_fast {
+                joined
+                legs_asked
+                media_wait 250
+                set out [list [media_said] [media_phase]]
+                leg_state pub connecting
+                media_wait 180
+                lappend out [media_said]
+            }
+        } finally {
+            rename ::tacky::media::backend {}
+            rename ::tacky::media::backend_was ::tacky::media::backend
+        }
+        set out
+    } -result {{} {live {}} media-down}
+
+test muxvoice-a-path-lost-in-the-call-is-told-and-comes-back-by-itself \
+    {a connection that was up and is disconnected for a while: told, and told again when it is back; a short gap is not; no resume of ours meanwhile, and another warning said since stays} \
+    {*}$vc_env -body {
+        media_fast {
+            joined
+            legs_asked
+            leg_state pub connected
+            leg_state sub connected
+            leg_state pub disconnected
+            media_wait 20
+            leg_state pub connected
+            set out [list [media_said] [media_phase]]
+            leg_state pub disconnected
+            media_wait 400
+            lappend out [media_said] [lindex [media_phase] 0]
+            ::vc::sfu [dict create type TrackRefused cid audio reason LIMIT_EXCEEDED]
+            leg_state pub connected
+            lappend out [media_phase] [llength $::vc::ws::Conns]
+        }
+    } -result {{} {live {}} media-down joining {live {the call's server did not take our microphone (LIMIT_EXCEEDED)}} 1}
+
+# -- the watch of a shared screen, over its changes ---------------------------------------
+
 test muxvoice-a-screen-republished-while-watched-stays-watched \
     {bob's screen published again on a new track while we watch it: the new track is not unsubscribed, no <ScreenShare> or <StreamWatch> 0 is said, and once it plays <StreamWatch> 1 names its stream} \
     {*}$vc_env -body {

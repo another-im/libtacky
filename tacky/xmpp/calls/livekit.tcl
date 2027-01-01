@@ -619,7 +619,7 @@ tacky::type::macro livekit_engine {ns} {
         $self PubTick $jid $now
         $self Flush $jid
         $self SubsTick $jid $now
-        if {[dict exists $Sess $jid]} { $self PubBack $jid $now }
+        if {[dict exists $Sess $jid]} { $self MediaWatch $jid $now }
         if {![dict exists $Sess $jid]} return
         $self ArmTick $jid
     }
@@ -709,7 +709,7 @@ tacky::type::macro livekit_engine {ns} {
                 # restarts ICE of the subscriber's pc by itself; ours to
                 # restart is the publisher's, whose path the loss may have
                 # ended with nobody else to say so.
-                dict set Sess $jid pub_check [expr {[tacky::clock milliseconds] + [PubBackMs]}]
+                $self MediaStart $jid 1
                 if {[$self RestartsIce]} {
                     dict set Sess $jid pub_restart 1
                     dict set Sess $jid pub_busy 0
@@ -734,6 +734,7 @@ tacky::type::macro livekit_engine {ns} {
                     jlog debug "[$self LogTag]: $jid: the SFU's answer to offer $id ignored: $ours is out"
                 } else {
                     $self MediaCatch $jid setRemoteDescription [$self Pc $jid pub] -sdp [dict get $e sdp] -type answer
+                    $self PubWent $jid
                     $self PubSettled $jid
                 }
             }
@@ -743,6 +744,7 @@ tacky::type::macro livekit_engine {ns} {
                 # Our track's sid at the SFU, for its mute (SetVideo, SetMute).
                 set sid [dict getdef [dict getdef $e track {}] sid ""]
                 if {$sid ne ""} { dict set Sess $jid published [dict get $e cid] $sid }
+                $self PubWent $jid
                 $self OurTrackUp $jid [dict get $e cid] [dict getdef $e track {}]
             }
             Speakers         { $self OnSpeakers $jid [dict getdef $e speakers {}] }
@@ -881,11 +883,26 @@ tacky::type::macro livekit_engine {ns} {
         return 10000
     "
 
-    # How long after a resume the publisher may be without its connection
-    # (PubBack).
-    proc PubBackMs {} "
-        if {\[info exists ${ns}::PUB_BACK_MS\]} { return \[set ${ns}::PUB_BACK_MS\] }
-        return 10000
+    # How long a connection asked for (at the join, by a resume) may take
+    # before something is done about it, after TRIES things done: 20, 25, 30
+    # and 35 s. Longer than LiveKit's own 15 s on either side, so that a slow
+    # network's ICE is cut by none of ours, and the SFU's answer to its
+    # failure (a resume, TCP or TLS in place of UDP) comes first.
+    proc PubBackMs {{tries 0}} "
+        set ms 20000
+        if {\[info exists ${ns}::PUB_BACK_MS\]} { set ms \[set ${ns}::PUB_BACK_MS\] }
+        expr {\$ms * (4 + \$tries) / 4}
+    "
+
+    # How long a connection may be down before the host is told, and how
+    # long before the call is given up (MediaWatch).
+    proc MediaWarnMs {} "
+        if {\[info exists ${ns}::MEDIA_WARN_MS\]} { return \[set ${ns}::MEDIA_WARN_MS\] }
+        return 5000
+    "
+    proc MediaBudgetMs {} "
+        if {\[info exists ${ns}::MEDIA_BUDGET_MS\]} { return \[set ${ns}::MEDIA_BUDGET_MS\] }
+        return 150000
     "
 
     # Whether the publisher's offer can be made under new ICE credentials:
@@ -896,18 +913,231 @@ tacky::type::macro livekit_engine {ns} {
         expr {![catch {::tacky::media capability restartIce} is] && $is}
     }
 
-    # The publisher's pc still not connected PUB_BACK_MS after a resume: the
-    # others neither hear nor see us, while all else looks well. A session
-    # of its own brings it back.
-    method PubBack {jid now} {
+    # -- the watch over the two media connections ----------------------------
+    #
+    # The signalling can be well while the publisher's or the subscriber's
+    # pc never connects: the others do not hear us, or we do not hear them,
+    # and nothing else says so. A leg (pub, sub) is watched from the moment
+    # it has something to connect with (`legs`): the subscriber once it
+    # answered an offer of the SFU's, the publisher once its offer was made
+    # and has gone out. The session holds the offer of a listener, who may
+    # publish nothing, for as long as that lasts, and a page makes none
+    # while it asks for the microphone: such a publisher is idle, not down.
+    # A leg that is offered connects whatever it carries (muted, an empty
+    # channel: the SFU's first offer has its data channels).
+    #
+    # Sess `media`, {} while all is well, else the outage: `ms` its length,
+    # `wait` the present attempt's (both count only while the signalling is
+    # up, and a tick's share is five ticks at most: neither a tunnel nor a
+    # machine asleep spends them), `legs` the ones it was seen on, `tries`
+    # what was done, `told` the <Warning>'s code and `words` its words. Kept
+    # over a resume and a rejoin, so that they cannot go on for ever: after
+    # MEDIA_WARN_MS a <Warning> -code media-down, the phase `joining`; once
+    # an attempt had its time (PubBackMs) a resume (the SFU and we restart
+    # ICE), then twice a session of its own, then out; out too after
+    # MEDIA_BUDGET_MS, whoever asked for the resumes. All legs up again:
+    # `live`, no warning. The connections of the members' other SFUs are not
+    # watched (`subs`; they act on `failed` alone), but while one of those
+    # is up our own SFU's subscriber never ends the call.
+
+    # LEG of our pcs made its description.
+    method LegMade {jid leg} {
+        if {$leg eq "sub" || [dict getdef [dict get $Sess $jid] pub_went 0]} {
+            $self LegDue $jid $leg
+        } else {
+            dict set Sess $jid pub_made 1
+        }
+    }
+
+    # The SFU published a track of ours or answered our offer: the session
+    # holds no offer back.
+    method PubWent {jid} {
+        if {![dict exists $Sess $jid]} return
+        dict set Sess $jid pub_went 1
+        if {[dict getdef [dict get $Sess $jid] pub_made 0]} { $self LegDue $jid pub }
+    }
+
+    method LegDue {jid leg} {
+        if {$leg in [dict getdef [dict get $Sess $jid] legs {}]} return
+        dict set Sess $jid legs [linsert [dict getdef [dict get $Sess $jid] legs {}] end $leg]
+        $self MediaStart $jid
+    }
+
+    # An attempt begins: a resume done (RESUMED), a session joined anew, a
+    # leg asked for.
+    method MediaStart {jid {resumed 0}} {
+        set m [dict getdef [dict get $Sess $jid] media {}]
+        if {![dict size $m]} {
+            if {!$resumed || ![llength [$self LegsDown $jid]]} return
+            set m [$self MediaNew]
+        }
+        dict set m wait 0
+        dict set m at [tacky::clock milliseconds]
+        if {$resumed} { dict set m tries [expr {max(1, [dict get $m tries])}] }
+        dict set Sess $jid media $m
+    }
+
+    method MediaNew {} {
+        dict create ms 0 wait 0 at [tacky::clock milliseconds] legs {} tries 0 told "" words ""
+    }
+
+    # A member's other SFU is heard (`subs`).
+    method OthersHeard {jid} {
+        dict for {key c} [$self SubsOf $jid] {
+            if {[dict get $c state] eq "joined" && [dict getdef $c pc_state ""] eq "connected"} { return 1 }
+        }
+        return 0
+    }
+
+    # Somebody else publishes on our own SFU.
+    method MainCarries {jid} {
+        dict for {identity tracks} [dict getdef [dict get $Sess $jid] ptracks "" {}] {
+            if {$identity ne [$self SelfId $jid] && [llength $tracks]} { return 1 }
+        }
+        return 0
+    }
+
+    # The watched legs that are not connected. A page or a host app that
+    # reports no state of a pc is not taken to have lost it.
+    method LegsDown {jid} {
         set s [dict get $Sess $jid]
-        set at [dict getdef $s pub_check ""]
-        if {$at eq "" || $now < $at || [dict get $s state] ne "joined"} return
-        dict set Sess $jid pub_check ""
-        set state [dict getdef $s pub_state ""]
-        if {$state in {"" connected}} return
-        jlog inform "[$self LogTag]: $jid: our media did not come back after the resume ($state); joining the SFU anew"
-        $self Rejoin $jid
+        set quiet [expr {![catch {::tacky::media backend} b] && $b in {remote host}}]
+        lmap leg [dict getdef $s legs {}] {
+            set state [dict getdef $s ${leg}_state ""]
+            if {$state eq "connected" || ($state eq "" && $quiet)} continue
+            # Everyone publishes elsewhere: nothing is missing here.
+            if {$leg eq "sub" && [$self OthersHeard $jid] && ![$self MainCarries $jid]} continue
+            set leg
+        }
+    }
+
+    proc MediaWords {down} {
+        if {[llength $down] > 1} {
+            return "the call's media is not connected: the others do not hear you, and you do not hear them"
+        }
+        if {$down eq "pub"} { return "your media does not reach the call: the others do not hear you" }
+        return "the call's media does not reach you: you do not hear the others"
+    }
+
+    # Each tick, and as soon as no leg is down.
+    method MediaWatch {jid now} {
+        set s [dict get $Sess $jid]
+        set m [dict getdef $s media {}]
+        set down [$self LegsDown $jid]
+        if {![dict size $m]} {
+            if {![llength $down]} return
+            set m [$self MediaNew]
+        }
+        set joined [expr {[dict get $s state] eq "joined"}]
+        set step [expr {$joined ? min(max(0, $now - [dict get $m at]), 5 * [V TICK_MS]) : 0}]
+        dict set m at $now
+        dict incr m wait $step
+        set over [expr {[dict get $m wait] >= [PubBackMs [dict get $m tries]]}]
+        if {![llength $down]} {
+            # Right after a rejoin the leg that was down is not asked for
+            # yet: the outage is over when it is up, or was not asked for
+            # by the time it should have been.
+            set up 1
+            foreach leg [dict get $m legs] {
+                if {$leg ni [dict getdef $s legs {}]} { set up 0 }
+            }
+            dict set Sess $jid media $m
+            if {$up || $over} { $self MediaUp $jid }
+            return
+        }
+        dict incr m ms $step
+        dict set m legs [lsort -unique [concat [dict get $m legs] $down]]
+        set code media-down
+        set words [MediaWords $down]
+        # Those who publish on their own SFUs are heard: said, and no more.
+        set spare [expr {$down eq "sub" && [$self OthersHeard $jid]}]
+        if {$spare} {
+            set code sfu-unreachable
+            set words "the call's server could not be reached; the sound and picture of some members are missing"
+            dict set m wait 0
+            dict set m ms [expr {min([dict get $m ms], [MediaWarnMs])}]
+        }
+        if {[dict get $m ms] >= [MediaWarnMs] && $words ne [dict get $m words]} {
+            set told [dict get $m told]
+            # The state's warning follows; another's since is left alone.
+            if {$told eq "" || [dict get $s warning] eq [dict get $m words]} {
+                dict set Sess $jid warning $words
+            }
+            if {$told ne $code} {
+                jlog inform "[$self LogTag]: $jid: $words ([join [lmap leg $down { string cat $leg " " [dict getdef $s ${leg}_state ""] }] {, }])"
+                $client emit groupcall <Warning> -jid $jid -reason $words -kind [$self Kind $jid] -code $code
+            }
+            dict set m told $code
+            dict set m words $words
+            $self Touch $jid
+        }
+        dict set Sess $jid media $m
+        if {!$joined || $spare} return
+        if {[dict get $m ms] >= [MediaBudgetMs]} {
+            $self MediaGivenUp $jid
+            return
+        }
+        # Lost in the call: it may come back by itself, and the pc says
+        # `failed` when it does not (OnMedia). Twice the time, for one that
+        # says neither.
+        if {[dict get $m tries] == 0} {
+            set been 1
+            foreach leg $down { if {$leg ni [dict getdef $s legs_up {}]} { set been 0 } }
+            if {$been} { set over [expr {[dict get $m wait] >= 2 * [PubBackMs]}] }
+        }
+        if {$over} { $self MediaAgain $jid }
+    }
+
+    # The next thing to do about a leg that does not connect.
+    method MediaAgain {jid} {
+        set tries [dict get $Sess $jid media tries]
+        if {$tries == 0} {
+            dict set Sess $jid media tries 1
+            $self WsLost $jid "our media did not connect"
+        } elseif {$tries <= 2} {
+            jlog inform "[$self LogTag]: $jid: our media did not connect after a resume; joining the SFU anew"
+            dict set Sess $jid media tries [expr {$tries + 1}]
+            $self Rejoin $jid
+        } else {
+            $self MediaGivenUp $jid
+        }
+    }
+
+    # A session joined anew in an outage that did not come about (no token,
+    # no socket), for a reason that may pass: that attempt is spent, 1 and
+    # the next one made after the resume's delay while there is one; else 0.
+    method MediaRetry {jid code} {
+        set s [dict get $Sess $jid]
+        set tries [dict getdef $s media tries 0]
+        if {$tries ni {1 2} || [dict get $s state] ni {joining connecting}
+                || $code ni {"" sfu-refused resource-constraint}} { return 0 }
+        $self Teardown $jid 1
+        dict set Sess $jid state joining
+        dict set Sess $jid sid ""
+        dict set Sess $jid media tries [expr {$tries + 1}]
+        set delay [lindex [V RESUME_DELAYS_MS] end]
+        dict set Sess $jid resume [tacky::clock after $delay [mymethod MediaRejoin $jid [dict get $s gen_n]]]
+        return 1
+    }
+
+    method MediaRejoin {jid n} {
+        if {![$self Current $jid $n]} return
+        dict set Sess $jid resume ""
+        if {[dict get $Sess $jid state] eq "joining"} { $self Rejoin $jid }
+    }
+
+    method MediaGivenUp {jid} {
+        $self Fail $jid media-down "the call's media could not be connected"
+    }
+
+    method MediaUp {jid} {
+        set s [dict get $Sess $jid]
+        set m [dict getdef $s media {}]
+        dict set Sess $jid media {}
+        if {[dict getdef $m told ""] eq ""} return
+        jlog inform "[$self LogTag]: $jid: the call's media is connected"
+        if {[dict get $s warning] eq [dict get $m words]} { dict set Sess $jid warning "" }
+        $self Touch $jid
     }
 
     method PubOffer {jid} {
@@ -1138,6 +1368,8 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid state joined
         dict set Sess $jid tries 0
         dict set Sess $jid lost_at ""
+        # Joined anew in an outage: its legs have the time of a first join.
+        $self MediaStart $jid
         dict set Sess $jid since [tacky::clock microseconds]
         $self SessJoined $jid
         $self OnParticipants $jid [dict getdef $e participants {}]
@@ -1283,6 +1515,7 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict getdef [dict get $Sess $jid] relay_only 0] && [set ev [RelayOnlyEvent $ev]] eq ""} return
         switch -- [dict get $ev type] {
             localDescription {
+                $self LegMade $jid $which
                 if {$which eq "pub"} {
                     if {![dict get $Sess $jid pub_busy]} {
                         # The page's own offer: nobody asked for it.
@@ -1320,7 +1553,13 @@ tacky::type::macro livekit_engine {ns} {
             videoChannel { $self OnVideoChannel $jid $which $ev }
             connectionState {
                 jlog inform "[$self LogTag]: $jid: the [expr {$which eq "pub" ? "publisher" : "subscriber"}]'s connection: [dict get $ev state]"
-                if {$which eq "pub"} { dict set Sess $jid pub_state [dict get $ev state] }
+                if {[dict get $ev state] ne "closed"} { dict set Sess $jid ${which}_state [dict get $ev state] }
+                # It had a path: watched, whatever was seen of its offer.
+                if {[dict get $ev state] in {connected disconnected failed}} { $self LegDue $jid $which }
+                if {[dict get $ev state] eq "connected"} {
+                    dict set Sess $jid legs_up [lsort -unique [linsert [dict getdef [dict get $Sess $jid] legs_up {}] end $which]]
+                }
+                if {![llength [$self LegsDown $jid]]} { $self MediaWatch $jid [tacky::clock milliseconds] }
                 if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
             }
             deviceLost {
@@ -1329,6 +1568,7 @@ tacky::type::macro livekit_engine {ns} {
                 }
             }
             error {
+                jlog debug "[$self LogTag]: $jid: the [expr {$which eq "pub" ? "publisher" : "subscriber"}]'s [dict getdef $ev op ""]: [dict getdef $ev reason ""]"
                 if {$which eq "sub" && [AnswerFailed $ev]} {
                     dict set Sess $jid answers_due [AnswerMade [dict getdef [dict get $Sess $jid] answers_due {}]]
                 }
@@ -2155,16 +2395,18 @@ tacky::type::macro livekit_engine {ns} {
     method Fail {jid code why {status ""}} {
         if {![dict exists $Sess $jid]} return
         jlog inform "[$self LogTag]: $jid: $why"
+        if {[$self MediaRetry $jid $code]} return
         dict set Sess $jid warning $why
         $client emit groupcall <Warning> -jid $jid -reason $why -kind [$self Kind $jid] \
             {*}[expr {$code eq "" ? {} : [list -code $code]}] {*}[expr {$status eq "" ? {} : [list -status $status]}]
         if {[dict get $Sess $jid ours] && [dict get $Sess $jid state] eq "joining"} {
             $client emit groupcall <StartFailed> -chat [$self ChatOf $jid] -reason $why -kind [$self Kind $jid]
         }
-        $self Leave $jid $why
+        if {$code ne "media-down"} { set code "" }
+        $self Leave $jid $why $code
     }
 
-    method Leave {jid reason} {
+    method Leave {jid reason {code ""}} {
         if {![dict exists $Sess $jid]} return
         set s [dict get $Sess $jid]
         if {[dict get $s state] eq "leaving"} return
@@ -2181,11 +2423,13 @@ tacky::type::macro livekit_engine {ns} {
         dict set st phase ended
         dict set st reason [if {$reason ne "left"} {string cat $reason}]
         dict set st participants {}
+        if {$code ne ""} { dict set st code $code }
         dict unset Sess $jid
         catch {$client HoldActive "[$self LogTag] $jid" 0}
         $self SendState $st
         dict set Sent $jid ended
-        $client emit groupcall <Left> -jid $jid -chat [$self ChatOf $jid] -reason $reason -kind [$self Kind $jid]
+        $client emit groupcall <Left> -jid $jid -chat [$self ChatOf $jid] -reason $reason -kind [$self Kind $jid] \
+            {*}[expr {$code eq "" ? {} : [list -code $code]}]
         $self Touch $jid
     }
 
@@ -2244,8 +2488,8 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid pub_offer_id 0
         dict set Sess $jid answers_due {}
         dict set Sess $jid pub_restart 0
-        dict set Sess $jid pub_state ""
-        dict set Sess $jid pub_check ""
+        foreach k {pub_state sub_state legs legs_up} { dict set Sess $jid $k "" }
+        foreach k {pub_made pub_went} { dict set Sess $jid $k 0 }
         foreach k {held unsubscribed key_wait resent streams track_ids preview published lost speakers mutes
                 screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last ptracks
                 track_chan watch_key screen_preview gone} {
@@ -2484,6 +2728,7 @@ tacky::type::macro livekit_engine {ns} {
             track { $self SubTrack $jid $key $ev }
             videoChannel { $self OnVideoChannel $jid sub $ev $key }
             connectionState {
+                $self SubSet $jid $key pc_state [dict get $ev state]
                 if {[dict get $ev state] eq "failed"} { $self SubLost $jid $key "its media connection failed" }
             }
             frameCryptorState { catch {::tacky::media::e2ee::frame_state [$self E2eeId $jid] $ev} }
@@ -2606,7 +2851,7 @@ tacky::type::macro livekit_engine {ns} {
         if {[dict get $c ws] ne ""} { catch {[dict get $c ws] close} }
         if {[dict get $c pc] ne ""} { catch {$self Media closePeer [dict get $c pc]} }
         if {[dict get $c lk] ne ""} { catch {$self Lk session free [dict get $c lk]} }
-        foreach k {timer ws pc lk sub_sdp} { $self SubSet $jid $key $k "" }
+        foreach k {timer ws pc lk sub_sdp pc_state} { $self SubSet $jid $key $k "" }
         $self SubSet $jid $key identities {}
         $self SubSet $jid $key held {}
         $self SubSet $jid $key speakers {}
@@ -3333,7 +3578,7 @@ tacky::type::macro livekit_engine {ns} {
         if {$in} {
             set s [dict get $Sess $jid]
             set sharing [dict getdef [dict get $s screen] on 0]
-            set phase [expr {[dict get $s state] eq "joined" ? "live" : "joining"}]
+            set phase [expr {[dict get $s state] eq "joined" && [dict getdef $s media told ""] ne "media-down" ? "live" : "joining"}]
             set video [dict get $s video]
             set camera [dict get $s camera]
             set muted [dict get $s muted]

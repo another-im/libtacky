@@ -26,6 +26,8 @@
 #              over TCP, UDP +572..+590, its TURN on UDP +591; it announces
 #              the host's own address (libwebrtc sends no media to the
 #              loopback)
+#              With tests/servers/with_pod.sh outermost the service joins that
+#              pod, where test_mux_voice_blocked.tcl cuts the media
 #   MUX_LOG    where the component's log is copied at the end
 set -euo pipefail
 name="mw-mux-$$"
@@ -33,6 +35,10 @@ img="${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}"
 voice="${MUX_VOICE:-builtin}"
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 engine=$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)
+# In a rig's own pod (with_pod.sh, outermost) the service and its SFU join it,
+# and what is asked of the SFU here is asked from inside.
+net=(--network host); in_net=()
+if [ -n "${RIG_POD-}" ]; then net=(--pod "$RIG_POD"); in_net=("$engine" exec "$RIG_PROBE"); fi
 data=$(mktemp -d /tmp/mw-mux.XXXXXX); chmod 777 "$data"
 opts=()
 while [ "$#" -gt 0 ]; do
@@ -75,19 +81,19 @@ if [ -n "${MUX_SRC:-}" ]; then
       "$engine" rm "$cid" >/dev/null
     fi
   fi
-  LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }--network host --name $name -v $src:$src:ro -v $data:$data -e COMPONENT_SECRET=$XMPP_COMPONENT_SECRET${box:+ -v $box:$box:ro -e MUX_LIVEKIT_BIN=$box/livekit-server}" \
+  LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }${net[*]} --name $name -v $src:$src:ro -v $data:$data -e COMPONENT_SECRET=$XMPP_COMPONENT_SECRET${box:+ -v $box:$box:ro -e MUX_LIVEKIT_BIN=$box/livekit-server}" \
     "$root/docker/run.sh" tclsh9.0 "$src/component/main.tcl" -data "$data" "${margs[@]}" \
     -libtacky /src >"$log" 2>&1 &
   trap 'cp "$log" "${MUX_LOG:-/dev/null}" 2>/dev/null || true; "$engine" stop -t 5 "$name" >/dev/null 2>&1 || true' EXIT
   logs() { cat "$log" 2>/dev/null || true; }
   secrets() {
-    LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }--network host -v $src:$src:ro -v $data:$data" \
+    LIBTACKY_RUN_ARGS="${LIBTACKY_RUN_ARGS:+$LIBTACKY_RUN_ARGS }${net[*]} -v $src:$src:ro -v $data:$data" \
       "$root/docker/run.sh" tclsh9.0 "$src/component/main.tcl" export-secrets -data "$data" -out - -libtacky /src 2>/dev/null
   }
   what="source, $src"
 else
   logdriver=(); [ "$engine" = podman ] && logdriver=(--log-driver k8s-file)
-  "$engine" run -d --rm ${logdriver[@]+"${logdriver[@]}"} --name "$name" --network host -e COMPONENT_SECRET="$XMPP_COMPONENT_SECRET" \
+  "$engine" run -d --rm ${logdriver[@]+"${logdriver[@]}"} --name "$name" "${net[@]}" -e COMPONENT_SECRET="$XMPP_COMPONENT_SECRET" \
     -v "$data:/var/lib/mux:Z" "$img" -data /var/lib/mux "${margs[@]}" >/dev/null
   trap '"$engine" logs "$name" > "${MUX_LOG:-/dev/null}" 2>&1 || true; "$engine" stop -t 5 "$name" >/dev/null 2>&1 || true' EXIT
   logs() { "$engine" logs "$name" 2>&1 || true; }
@@ -118,8 +124,8 @@ if [ "$voice" = builtin ]; then
   [ -n "$key" ] && [ -n "$sec" ] || { echo "with_mux.sh: no LiveKit key pair from export-secrets"; logs | tail -40; exit 1; }
   api="http://127.0.0.1:$((b + 570))"
   # A port of an earlier run not yet released: the component tries again every 60 s.
-  for _ in $(seq 1 450); do curl -fs "$api/" >/dev/null 2>&1 && break; sleep 0.2; done
-  curl -fs "$api/" >/dev/null 2>&1 || { echo "with_mux.sh: the builtin livekit-server does not answer on $api"; logs | tail -40; exit 1; }
+  for _ in $(seq 1 450); do ${in_net[@]+"${in_net[@]}"} curl -fs "$api/" >/dev/null 2>&1 && break; sleep 0.2; done
+  ${in_net[@]+"${in_net[@]}"} curl -fs "$api/" >/dev/null 2>&1 || { echo "with_mux.sh: the builtin livekit-server does not answer on $api"; logs | tail -40; exit 1; }
   echo ">>> the builtin livekit-server answers on $api (key $key, media on $addr)"
   suite_env="$suite_env -e MUX_LIVEKIT_URL=ws://127.0.0.1:$((b + 570)) -e MUX_LIVEKIT_API=$api -e MUX_LIVEKIT_KEY=$key -e MUX_LIVEKIT_SECRET=$sec -e TACKY_MEDIA_WEBRTC_TONE_AUDIO=440"
 fi

@@ -2558,6 +2558,17 @@ listed in its header). It sorts before both module files, so it is defined
 first. A MUX voice channel uses it through `tacky::livekit` alone, so a
 `WITH_MATRIXRTC=0` build keeps voice channels.
 
+**A LiveKit call's media connections are watched from the join on
+(2027-01-01, #208).** livekit.tcl MediaWatch, one outage in Sess `media`,
+kept over a resume and a rejoin so that they end. A leg counts only once it
+has something to connect with: the native session holds the offer of a
+listener who may publish nothing (session.rs release_offer), so that
+publisher never connects and is not down; the SFU's word that it took a
+track or an offer (PubWent) is what starts its watch. The subscriber of an
+empty channel does connect (LiveKit offers its data channels at once). Live:
+tests/integration/test_mux_voice_blocked.tcl, in a pod (with_pod.sh), its
+head says how.
+
 **Media (2026-10-07).** The former another-rtc repository is folded back in
 as `tacky-media`: two implementations of one C ABI,
 `tacky_media.h`. `webrtc` is `libtackymedia_webrtc.so` over a prebuilt

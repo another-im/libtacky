@@ -314,6 +314,12 @@ What `tacky/xmpp/networks/matrix/matrixrtc.tcl` does with the above (`proc` and
   SFU URL the JWT service answers must be `wss` under the same rule. No focus: `groupcall <Warning>` `no-focus` and no join.
   An SFU that answers our WebSocket with an HTTP status (LiveKit over a limit of its own: a plain 500): `sfu-refused` with
   `status`, and out of the call.
+  The publisher's or the subscriber's connection asked for and not up:
+  `media-down` after 5 s, a resume after 20 s, then two joins of the SFU
+  anew, and out of the call; 150 s of it at most. Under `multi_sfu` the
+  subscriber of our own SFU is said to be down (`sfu-unreachable`) and the
+  call goes on while another member's SFU is heard; those connections
+  themselves are dialled again on `failed` alone, not watched.
 - **Token** (`FetchToken`): generation A `<openid/>`, then `POST
   {livekit_service_url}/sfu/get` with `{"room", "openid_token":
   {access_token, token_type, matrix_server_name, expires_in}, "device_id"}`

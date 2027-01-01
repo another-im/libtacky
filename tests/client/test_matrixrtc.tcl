@@ -537,6 +537,40 @@ test matrixrtc-a-track-at-bobs-sfu-is-bound-to-bob-and-played \
         list $bound $played
     } -result [list [list [list tr3 "$::mxg::BOB:BOBPHONEAA"]] 1]
 
+foreach {mxr_name mxr_tracks mxr_want} {
+    silent {} {{} {} live}
+    carol  {{sid TR_9 kind audio source 2 muted 0}} {sfu-unreachable {} live}
+} {
+    test matrixrtc-our-sfus-subscriber-down-while-bob-is-heard-on-his-$mxr_name \
+        {bob heard from his own SFU, the subscriber at ours never up: nobody publishing there, nothing is said; someone publishing there, sfu-unreachable; the call is live and goes on either way, past every limit} \
+        {*}$::mxr::env -body [string map [list @TRACKS@ $mxr_tracks] {
+            set ns ::tacky::xmpp::client::matrixrtc
+            set tick [set ${ns}::TICK_MS]
+            set ${ns}::TICK_MS 20
+            set ${ns}::MEDIA_WARN_MS 60
+            set ${ns}::PUB_BACK_MS 100
+            set ${ns}::MEDIA_BUDGET_MS 300
+            try {
+                ::mxr::subsUp
+                set jid $::mxg::BOBJID
+                if {[llength {@TRACKS@}]} {
+                    c matrixrtc OnParticipants $jid [list [dict create sid PA_c identity "@carol:x:CAROLPHONE" tracks {@TRACKS@}]]
+                }
+                foreach {k pc} [c matrixrtc SubPcs $jid] { ::tacky::media::emit $pc connectionState state connected }
+                set sub [c matrixrtc Pc $jid sub]
+                ::tacky::media::emit $sub localDescription sdp v=0 sdpType answer
+                ::tacky::media::emit $sub connectionState state connecting
+                after 900 {set ::mxr::heard 1}
+                vwait ::mxr::heard
+                list [lmap e [::mxr::ev <Warning>] { dict getdef $e -code "" }] [::mxr::ev <Left>] \
+                    [dict get [lindex [c groupcall get -jid $jid] 0] phase]
+            } finally {
+                set ${ns}::TICK_MS $tick
+                unset ${ns}::MEDIA_WARN_MS ${ns}::PUB_BACK_MS ${ns}::MEDIA_BUDGET_MS
+            }
+        }] -result $mxr_want
+}
+
 test matrixrtc-bob-leaving-closes-the-connection-at-his-sfu \
     {bob's membership gone, the next tick leaves the connection at his SFU: its socket closed, its pc closed, no subscriber pc there any more} \
     {*}$::mxr::env -body {
