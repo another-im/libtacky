@@ -64,7 +64,9 @@ tacky::type tacky_omemo_plan {
     #   no_recipients  unreached {jid ...}, left: peers none of whose
     #                  devices can be reached; every peer is reached or
     #                  nothing is sent, and our devices alone make no send
-    method Plan {jids ps {room ""}} {
+    # With $only the plan is for that one device of the one JID in $jids, and
+    # no other, ours or theirs, is looked at or waited for (PlanDevice).
+    method Plan {jids ps {room ""} {only ""}} {
         set accountJid [$omemo AccountJid]
         set Device [$omemo DeviceId]
         set peers [lsearch -all -inline -not -exact $jids $accountJid]
@@ -73,7 +75,8 @@ tacky::type tacky_omemo_plan {
         set missingLists {}
         set missingBundles {}
         set blind [$omemo blind_trust]
-        foreach jid [linsert $peers end $accountJid] {
+        if {$only eq ""} { set jids [linsert $peers end $accountJid] }
+        foreach jid $jids {
             set known 1
             foreach p $ps {
                 if {![$omemo ListKnown $jid $p]} {
@@ -90,7 +93,7 @@ tacky::type tacky_omemo_plan {
             foreach p $ps {
                 dict set on $p [$omemo ListOf $jid $p]
                 foreach dev [dict get $on $p] {
-                    if {$dev ni $devs} { lappend devs $dev }
+                    if {$dev ni $devs && ($only eq "" || $dev == $only)} { lappend devs $dev }
                 }
             }
             if {"legacy" ni $ps} {
@@ -162,6 +165,9 @@ tacky::type tacky_omemo_plan {
         if {[llength $missingLists] || [llength $missingBundles]} {
             return [dict create status not_ready missing_device_lists $missingLists \
                 missing_bundles $missingBundles]
+        }
+        if {$only ne "" && ![llength $targets]} {
+            return [dict create status no_recipients unreached $jids left $left]
         }
         # This device is a recipient only when no one else is (a note to
         # oneself from an account with no other device), under the best
@@ -291,8 +297,35 @@ tacky::type tacky_omemo_plan {
         return -code error -errorcode TACKY_OMEMO_TERMINAL "no usable recipients for $chatJid"
     }
 
-    # Fetch what a plan said is missing; bundles first in the queue when
-    # $urgent.
+    # The plan for device $dev of $jid alone, under $ps: what goes to one
+    # device and is read by no other (a call's seal, to the device that is in
+    # the call). Its list and its key are all that is waited for, and the key
+    # is asked for past the queue; by the same checks as any send otherwise.
+    # Raises TACKY_OMEMO_NOT_READY as PlanWith does, {TACKY_OMEMO_TERMINAL
+    # DEVICE} when the device cannot be written to: not listed, no key to be
+    # had, or not by its trust (trustOf says which).
+    method PlanDevice {jid dev ps} {
+        if {![$omemo IdentityLoaded]} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "OMEMO account not initialised yet"
+        }
+        set jid [jid bare $jid]
+        $omemo RequireOwnListed
+        $omemo RequirePeerDevices $jid $ps
+        set r [$self Plan [list $jid] $ps "" $dev]
+        switch -- [dict get $r status] {
+            ok { return $r }
+            not_ready {
+                $self FetchMissing $r now
+                return -code error -errorcode TACKY_OMEMO_NOT_READY "fetching the key of $jid/$dev"
+            }
+        }
+        if {[$omemo RefetchForCall $jid $dev $ps]} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "fetching the key of $jid/$dev again"
+        }
+        return -code error -errorcode {TACKY_OMEMO_TERMINAL DEVICE} "$jid/$dev cannot be encrypted to"
+    }
+
+    # Fetch what a plan said is missing; bundles by $urgent (FetchBundle).
     method FetchMissing {r urgent} {
         foreach entry [dict get $r missing_device_lists] {
             lassign $entry jid p

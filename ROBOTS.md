@@ -668,7 +668,8 @@ unread, notified, a preview, a chat's recency or backed up. Suites that read
 a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
 `::t::rows`, the integration listeners).
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
-A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
+A call's sealed DTLS fingerprint (`encryptFor`, for the one device in the
+call, whose key alone it waits for: #206) and XEP-0396 key transports
 (`keyTransport`) stay 0.3, which carries an `<iv/>`. A peer's call may seal
 the whole XEP-0320 `<fingerprint/>` as an OMEMO 2 envelope's one element: hash
 and setup are then the sealed ones, anything else in the envelope ends the

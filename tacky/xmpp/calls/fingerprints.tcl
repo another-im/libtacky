@@ -99,18 +99,20 @@ tacky::type tacky_calls_fingerprints {
         $record set $sid omemo_device $dev
         set peer [jid bare [$record get $sid peer]]
         if {[{*}$omemo usableAnnounced $peer]} {
-            {*}$omemo prepare_chat -jid $peer
+            {*}$omemo prepareDevice $peer $dev
         }
     }
 
-    # Every DTLS fingerprint in a jingle node, sealed for $peer: the
-    # plaintext <fingerprint xmlns=dtls:0> becomes one in the draft's
-    # namespace with the same hash and setup, holding an OMEMO <encrypted/>
-    # whose payload is the fingerprint text. Raises TACKY_OMEMO_NOT_READY or
-    # TACKY_OMEMO_TERMINAL exactly as `omemo encrypt` does.
-    method SealFingerprints {jingle peer {anyMode 0}} {
-        set encrypt [expr {$anyMode ? [list $client omemo encryptAnyMode $peer] : ""}]
-        return [jingle_seal_fingerprints $client $jingle $peer $encrypt]
+    # Every DTLS fingerprint in a jingle node, sealed for $peer's device $dev,
+    # the one in the call, and no other (the description goes to its full JID
+    # and no other device reads it; #206): the plaintext <fingerprint
+    # xmlns=dtls:0> becomes one in the draft's namespace with the same hash
+    # and setup, holding an OMEMO <encrypted/> whose payload is the
+    # fingerprint text. Raises TACKY_OMEMO_NOT_READY or
+    # TACKY_OMEMO_TERMINAL as `omemo encryptFor` does.
+    method SealFingerprints {jingle peer dev {anyMode 0}} {
+        return [jingle_seal_fingerprints $client $jingle $peer \
+            [list $client omemo encryptFor $dev $anyMode $peer]]
     }
 
     # The inverse, on a session-initiate or session-accept from the peer. A

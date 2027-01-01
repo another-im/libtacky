@@ -68,6 +68,9 @@ tacky::type tacky_omemo_bundles {
     # has another in flight without walking them all (ResolvedBundleFetch).
     variable BundleWaiters {}
     variable BundleTimers {}
+    # Those of BundleTimers sent past the queue, which take none of its
+    # places (FetchBundle `now`).
+    variable NowFetches {}
     variable BundlesOf {}
     # The queue, front first: the urgent ones, the latest first, then the
     # others in the order asked. BundleUrgent is a stack of {key seq}, its
@@ -105,10 +108,14 @@ tacky::type tacky_omemo_bundles {
     # on it (RefetchForSend); and the ones a send is fetching again.
     variable BundleUnavailable {}
     variable SendRefetch {}
+    # Those a call asked for again once (RefetchForCall), until they are had
+    # or the next call (prepareDevice).
+    variable CallRefetched {}
 
     method CancelBundleTimers {} {
         dict for {key tok} $BundleTimers { tacky::clock after cancel $tok }
         set BundleTimers [dict create]
+        set NowFetches {}
         dict for {- tok} $NodeFetches { tacky::clock after cancel $tok }
         set NodeFetches {}
         $omemo DropRetries PeerGone
@@ -248,6 +255,29 @@ tacky::type tacky_omemo_bundles {
         foreach then $thens { catch {{*}$then} }
     }
 
+    # $jid's device $dev is in a call with us, whose seal will want its key
+    # (sealer encryptFor): asked for ahead, now when $jid's list is held, and
+    # once more when its lists, which are read anew with its other devices'
+    # keys behind them (prepare_chat), are in. No session is started: the
+    # device's own may come first. Each call may ask once more for a key that
+    # could not be had (RefetchForCall).
+    method prepareDevice {jid dev} {
+        dict unset CallRefetched [list $jid $dev legacy]
+        set ask [mymethod AskDevice $jid $dev]
+        $omemo prepare_chat -jid $jid -command $ask
+        {*}$ask
+    }
+    method AskDevice {jid dev args} {
+        set p legacy
+        if {![$omemo IdentityLoaded] || $dev ni [$omemo ListOf $jid $p]
+                || [$omemo trustOf $jid $dev] in {untrusted compromised}
+                || [$omemo Session $jid $dev $p] ne "" || [$self BundleFailed $jid $dev $p]
+                || [$self BundleOf $jid $dev $p] ne "" && ![$self BundleStale [list $jid $dev $p]]} return
+        # With no place free it goes to the queue's end, not its head as a
+        # seal's does: anybody's <propose/> comes here.
+        $self FetchBundle $jid $dev $p {} [expr {[$self RoomNow $jid] ? "now" : 0}]
+    }
+
     # Whether the warm-ups wait for the account's catch-up now.
     method WarmHolds {} {
         expr {[$omemo Walking] && !$WarmDue && $::xmpp::client::omemo::WARM_HOLD_MS > 0}
@@ -306,20 +336,39 @@ tacky::type tacky_omemo_bundles {
     #   {*}$cb $jid $device $profile $ok
     # $ok 0 when the device cannot be used this connection. At most
     # MAX_BUNDLE_FETCHES are on the wire. A queued fetch holds a send as one
-    # on the wire does (ResolvedBundleFetch); $urgent puts it at the head,
-    # since a send waits on it.
+    # on the wire does (ResolvedBundleFetch); $urgent 1 puts it at the head,
+    # since a send waits on it, and `now` on the wire at once, past the
+    # queue and its limit: the one key a call waits for (PlanDevice), which
+    # eight that nobody answers would hold up for their whole deadline. Of
+    # those MAX_NOW_FETCHES are out at once and one of a JID, or a caller
+    # with many dead devices would have as many requests sent and hold up
+    # everybody else's first message and call; one more waits at the head of
+    # the queue, and is sent when it is asked for again with a place free (a
+    # call does at every step).
     method FetchBundle {jid dev p {cb ""} {urgent 0}} {
         set key [list $jid $dev $p]
         if {[dict exists $BundleWaiters $key]} {
             dict lappend BundleWaiters $key $cb
             # Queued (not on the wire yet): an urgent ask moves it to the front.
-            if {$urgent && ([dict exists $BundleQueue $key] || [dict exists $BundleUrgentAt $key])} {
-                $self QueueBundle $key 1
+            if {$urgent ne "0" && ([dict exists $BundleQueue $key] || [dict exists $BundleUrgentAt $key])} {
+                if {$urgent eq "now" && [$self RoomNow $jid]} {
+                    $self UnqueueBundle $key
+                    $self SendNow $key
+                } else {
+                    $self QueueBundle $key 1
+                }
             }
             return
         }
         dict set BundleWaiters $key [list $cb]
         dict incr BundlesOf $jid
+        if {$urgent eq "now"} {
+            if {[$self RoomNow $jid]} {
+                $self SendNow $key
+                return
+            }
+            set urgent 1
+        }
         $self QueueBundle $key $urgent
         $self PumpBundleFetches
     }
@@ -469,11 +518,22 @@ tacky::type tacky_omemo_bundles {
     # Send queued fetches while there is room; one is on the wire while its
     # deadline runs.
     method PumpBundleFetches {} {
-        while {[dict size $BundleTimers] < $::xmpp::client::omemo::MAX_BUNDLE_FETCHES} {
+        while {[dict size $BundleTimers] - [dict size $NowFetches] < $::xmpp::client::omemo::MAX_BUNDLE_FETCHES} {
             set key [$self PopBundle]
             if {$key eq ""} break
             $self SendBundleFetch {*}$key
         }
+    }
+
+    # Whether a key of $jid's may be asked for past the queue.
+    method RoomNow {jid} {
+        expr {[dict size $NowFetches] < $::xmpp::client::omemo::MAX_NOW_FETCHES
+            && [lsearch -exact -index 0 [dict keys $NowFetches] $jid] < 0}
+    }
+
+    method SendNow {key} {
+        dict set NowFetches $key 1
+        $self SendBundleFetch {*}$key
     }
 
     method SendBundleFetch {jid dev p} {
@@ -490,6 +550,7 @@ tacky::type tacky_omemo_bundles {
             tacky::clock after cancel [dict get $BundleTimers $key]
             dict unset BundleTimers $key
         }
+        dict unset NowFetches $key
         $self UnqueueBundle $key
         $self PumpBundleFetches
         if {![dict exists $BundleWaiters $key]} { return [list] }
@@ -683,6 +744,7 @@ tacky::type tacky_omemo_bundles {
         set key [list $jid $dev $p]
         dict unset BundleUnavailable $key
         dict unset SendRefetch $key
+        dict unset CallRefetched $key
         $omemo RetryDone PeerGone $key
     }
 
@@ -711,6 +773,29 @@ tacky::type tacky_omemo_bundles {
                     $self FetchBundle $chatJid $dev $p {} 1
                     set wait 1
                 }
+            }
+        }
+        return $wait
+    }
+
+    # The same for a call's seal, to device $dev of $jid alone: its fetch goes
+    # past the queue, once a call (prepareDevice), and is the call's own. The
+    # one a send has is left to it, or a message after a failed call would
+    # fail where it waits for the key otherwise.
+    method RefetchForCall {jid dev ps} {
+        set wait 0
+        foreach p $ps {
+            if {$dev ni [$omemo ListOf $jid $p]} continue
+            set key [list $jid $dev $p]
+            if {[dict exists $BundleWaiters $key]} {
+                # Out already, or in the queue and sent with a place free.
+                $self FetchBundle $jid $dev $p {} now
+                set wait 1
+            } elseif {[dict exists $BundleUnavailable $key] && ![dict exists $CallRefetched $key]} {
+                jlog debug "OMEMO $jid/$dev ($p): no bundle yet; a call asks again"
+                dict set CallRefetched $key 1
+                $self FetchBundle $jid $dev $p {} now
+                set wait 1
             }
         }
         return $wait
@@ -847,7 +932,7 @@ tacky::type tacky_omemo_bundles {
     # The connection is gone, and with it every bundle and who waits for
     # one. The refusals kept live on.
     method down {} {
-        foreach v {Bundles BundleWaiters BundleUnavailable SendRefetch BundlesOf WarmHeld WarmKeys KeyAsks
+        foreach v {Bundles BundleWaiters BundleUnavailable SendRefetch CallRefetched BundlesOf WarmHeld WarmKeys KeyAsks
                 BundleQueue BundleUrgent BundleUrgentAt} {
             set $v {}
         }

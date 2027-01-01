@@ -161,7 +161,7 @@ tacky::type tacky_calls_legs {
         if {$omemo eq "" || ![$record has $sid]} return
         if {![::tacky::xmpp::isint $dev] || $dev <= 0} return
         $record set $sid omemo_device $dev
-        {*}$omemo prepare_chat -jid [jid bare [$record get $sid peer]]
+        {*}$omemo prepareDevice [jid bare [$record get $sid peer]] $dev
     }
 
     # A session-initiate carrying <muji room/>, for a sid we do not hold:

@@ -2536,9 +2536,9 @@ set seal_env [tacky_env -mock conn -capture-emit 1 -backend-client {
         switch -- $method {
             usable - usableAnnounced { return 1 }
             listed_device_id { return 9 }
-            prepare_chat { return }
+            prepareDevice { return }
             trustOf { return $::ms_trust }
-            encrypt {
+            encryptFor {
                 if {!$::ms_ready} { return -code error -errorcode TACKY_OMEMO_NOT_READY "not ready" }
                 return [j encrypted -ns eu.siacs.conversations.axolotl { j header { foreach r $::ms_rids { j key -rid $r } } }]
             }

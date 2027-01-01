@@ -534,6 +534,347 @@ test calls-omemo-initiate-waits-for-keys {an offer ready before the keys are is 
                          -ns $::test::callsomemo::NS -get node] ne ""}]
     } -result {1 1 1}
 
+# A dozen more devices on romeo's list and a dozen on ours, all of whose
+# bundles the server never answers for: what an account gathers over the
+# years. His phone, $RDEV, is answered as it is asked for.
+proc ::test::callsomemo::manyDevices {} {
+    variable JBARE; variable ROMEO; variable RDEV
+    set theirs {}
+    set ours {}
+    for {set i 1} {$i <= 12} {incr i} {
+        lappend theirs [expr {6000 + $i}]
+        lappend ours [expr {7000 + $i}]
+    }
+    foreach d [concat $theirs $ours] { srv mute [::xmpp::client::omemo::bundlesNode legacy $d] }
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list $RDEV {*}$theirs]]
+    srv put $JBARE [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy $ours]
+}
+
+# The devices whose keys a description's seals carry.
+proc ::test::callsomemo::sealedFor {jingle} {
+    variable NS
+    lsort -unique [xsearch $jingle content transport fingerprint -ns $NS encrypted header key -gather @rid]
+}
+
+test calls-omemo-initiate-waits-for-the-device-that-answered-alone {both accounts with a dozen devices whose bundles never come: the offer goes as soon as the key of the device named in the proceed is in, sealed for that device and no other, and it opens it (#206)} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::manyDevices
+        ::test::callsomemo::up
+        set sid [::test::callsomemo::juliet_calls]
+        set jg [::test::callsomemo::jingleSent session-initiate]
+        if {$jg eq ""} { error "no session-initiate: [::test::callsomemo::eventsNamed <Failed>]" }
+        ::test::callsomemo::romeoLearnsJuliet
+        list [::test::callsomemo::sealedFor $jg] \
+            [::test::callsomemo::romeoOpens [xsearch $jg content transport fingerprint \
+                -ns $::test::callsomemo::NS encrypted -get node]] \
+            [xsearch $jg content transport fingerprint -ns $::test::callsomemo::NS_DTLS -gather body]
+    } -result [list $::test::callsomemo::RDEV AA:BB:CC {}]
+
+test calls-omemo-accept-waits-for-the-device-that-called-alone {the callee's side of the same: its session-accept is sealed for the device that called, and waits for no other} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::manyDevices
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoLearnsJuliet
+        ::test::callsomemo::romeo_calls tk-many \
+            [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF]]]
+        mockrtc::fire [::test::callsomemo::pc tk-many] localDescription \
+            sdp $::test::callsomemo::ANSWER sdpType answer
+        ::test::callsomemo::settle
+        set jg [::test::callsomemo::jingleSent session-accept]
+        if {$jg eq ""} { error "no session-accept: [::test::callsomemo::eventsNamed <Failed>]" }
+        list [::test::callsomemo::sealedFor $jg] \
+            [::test::callsomemo::romeoOpens [xsearch $jg content transport fingerprint \
+                -ns $::test::callsomemo::NS encrypted -get node]]
+    } -result [list $::test::callsomemo::RDEV DD:EE:FF]
+
+test calls-omemo-the-key-of-the-device-that-answered-is-asked-for-first {as many bundle requests as are allowed stand unanswered when the proceed comes: that device's bundle is asked for at once, not after them} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::manyDevices
+        ::test::callsomemo::up
+        # His list is known, and the slots are full of devices nobody answers for.
+        set node [::xmpp::client::omemo::bundlesNode legacy $::test::callsomemo::RDEV]
+        srv mute $node
+        set sid [c.calls start -to $::test::callsomemo::ROMEO]
+        c omemo prepare_chat -jid $::test::callsomemo::ROMEO
+        ::test::callsomemo::settle
+        foreach d {1 2 3 4 5 6 7 8 9} { c omemo FetchBundle nurse@montague.lit $d legacy {} 1 }
+        c conn clear
+        c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+        set asked {}
+        foreach w [c conn get_written] {
+            set n [xsearch $w pubsub items -get @node]
+            if {[string match *bundles* $n]} { lappend asked [expr {$n eq $node}] }
+        }
+        set asked
+    } -result 1
+
+test calls-omemo-initiate-without-the-key-of-the-device-that-answered-fails-closed {every other device's key is in and that of the device that answered never comes: nothing goes out, sealed past it or unsealed, and the call ends} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set other [omemo_peer $::test::callsomemo::ROMEO 4343]
+        srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::callsomemo::RDEV 4343]]
+        srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4343] current \
+            [::xmpp::client::omemo::bundleToNode [$other bundle legacy]]
+        $other destroy
+        srv mute [::xmpp::client::omemo::bundlesNode legacy $::test::callsomemo::RDEV]
+        set sid [::test::callsomemo::juliet_calls]
+        ::test::callsomemo::settle
+        list [::test::callsomemo::jingleSent session-initiate] \
+            [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -gather tag] \
+            [dict exists [calls_state] $sid]
+    } -result {{} security-error 0}
+
+test calls-omemo-a-seal-for-one-device-keeps-to-its-trust {the device that answered is the only one, declined or, with blind trust off, undecided: no offer goes, sealed for it or unsealed, and the call ends saying why} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        c omemo prepare_chat -jid $::test::callsomemo::ROMEO
+        ::test::callsomemo::settle
+        set out {}
+        foreach {blind state} {1 untrusted 0 undecided} {
+            c omemo set_blind_trust -value $blind
+            c omemo trust -jid $::test::callsomemo::ROMEO -device $::test::callsomemo::RDEV -state $state
+            set sid [::test::callsomemo::juliet_calls]
+            lappend out [::test::callsomemo::jingleSent session-initiate] [dict exists [calls_state] $sid] \
+                [regexp -inline {declined|not verified} [join [dict get [lindex [::test::callsomemo::eventsNamed <Failed>] end] -reason]]]
+        }
+        set out
+    } -result {{} 0 declined {} 0 {{not verified}}}
+
+test calls-omemo-a-message-still-waits-for-every-device {a call sealed for one device leaves a message's sealing as it was: with other devices' keys still to come it is held, and goes for all} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set other [omemo_peer $::test::callsomemo::ROMEO 4343]
+        ::test::callsomemo::romeoOffers
+        srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $::test::callsomemo::RDEV 4343]]
+        srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy 4343] current \
+            [::xmpp::client::omemo::bundleToNode [$other bundle legacy]]
+        $other destroy
+        set late [::xmpp::client::omemo::bundlesNode legacy 4343]
+        srv mute $late
+        ::test::callsomemo::juliet_calls
+        set call [::test::callsomemo::sealedFor [::test::callsomemo::jingleSent session-initiate]]
+        set early [catch {c omemo encrypt $::test::callsomemo::ROMEO hi} - opts]
+        set early [list $early [dict get $opts -errorcode]]
+        srv unmute $late
+        foreach w [c conn get_written] {
+            if {[xsearch $w pubsub items -get @node] ne $late} continue
+            c conn feed [srv Reply $w $::test::callsomemo::ROMEO]
+        }
+        ::test::callsomemo::settle
+        list $call $early [lsort [xsearch [c omemo encrypt $::test::callsomemo::ROMEO hi] header key -gather @rid]]
+    } -result [list $::test::callsomemo::RDEV {1 TACKY_OMEMO_NOT_READY} [list $::test::callsomemo::RDEV 4343]]
+
+# The bundle requests written so far: {jid device} each.
+proc ::test::callsomemo::bundlesAsked {} {
+    set out {}
+    foreach w [c conn get_written] {
+        set n [xsearch $w pubsub items -get @node]
+        if {[string match *bundles* $n]} { lappend out [list [xsearch $w -get @to] [lindex [split $n :] end]] }
+    }
+    return $out
+}
+
+# The requests for $jid's device $dev's bundle answered with no more than that
+# it may not be had.
+proc ::test::callsomemo::refused {jid dev} {
+    set node [::xmpp::client::omemo::bundlesNode legacy $dev]
+    foreach w [c conn get_written] {
+        if {[xsearch $w pubsub items -get @node] ne $node || [xsearch $w -get @to] ne $jid} continue
+        c conn feed [j iq -type error -id [xsearch $w -get @id] -from $jid {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+    }
+}
+
+# romeo's list holds $n devices whose bundles never come, and each rings us
+# and takes it back.
+proc ::test::callsomemo::deadDevicesRing {n} {
+    variable ROMEO
+    set devs {}
+    for {set i 1} {$i <= $n} {incr i} {
+        lappend devs [expr {6000 + $i}]
+        srv mute [::xmpp::client::omemo::bundlesNode legacy [expr {6000 + $i}]]
+    }
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy $devs]
+    c omemo prepare_chat -jid $ROMEO
+    settle
+    foreach d $devs {
+        c conn feed [jmi propose dead-$d $d]
+        c conn feed [jmi retract dead-$d]
+    }
+    settle
+}
+
+test calls-omemo-many-dead-devices-that-ring-are-asked-for-a-few-at-once {a contact with forty devices whose bundles never come, each ringing and taking it back: no more than the queue's requests and the calls' own are out} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::deadDevicesRing 40
+        set most [expr {$::xmpp::client::omemo::MAX_BUNDLE_FETCHES + $::xmpp::client::omemo::MAX_NOW_FETCHES}]
+        set n [llength [::test::callsomemo::bundlesAsked]]
+        if {$n > $most} { error "$n requests out" }
+        expr {$n >= $::xmpp::client::omemo::MAX_BUNDLE_FETCHES}
+    } -result 1
+
+test calls-omemo-calls-keys-hold-up-no-message-to-another {the same, and a first message to another contact: its key is asked for as soon as one request of the queue is answered, the calls' own still out} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::deadDevicesRing 40
+        srv put nurse@montague.lit [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy 77]
+        # Her list, then her device's key.
+        foreach - {1 2} {
+            catch {c omemo encrypt nurse@montague.lit hi}
+            ::test::callsomemo::settle
+        }
+        set before [lsearch -exact -inline [::test::callsomemo::bundlesAsked] {nurse@montague.lit 77}]
+        # The first asked for was the queue's.
+        lassign [lindex [::test::callsomemo::bundlesAsked] 0] - dev
+        ::test::callsomemo::refused $::test::callsomemo::ROMEO $dev
+        list $before [lsearch -exact -inline [::test::callsomemo::bundlesAsked] {nurse@montague.lit 77}]
+    } -result {{} {nurse@montague.lit 77}}
+
+test calls-omemo-a-calls-key-in-the-queue-goes-when-a-place-is-free {the calls' places and the queue's taken when the proceed comes: the key of the device that answered is asked for once one of the former is free, the queue not moved} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::manyDevices
+        ::test::callsomemo::up
+        srv mute [::xmpp::client::omemo::bundlesNode legacy $::test::callsomemo::RDEV]
+        set sid [c.calls start -to $::test::callsomemo::ROMEO]
+        c omemo prepare_chat -jid $::test::callsomemo::ROMEO
+        ::test::callsomemo::settle
+        foreach d {1 2 3 4 5 6 7 8 9 10 11} { c omemo FetchBundle nurse@montague.lit $d legacy {} 1 }
+        foreach {j d} {nurse@montague.lit 21 tybalt@montague.lit 22} { c omemo FetchBundle $j $d legacy {} now }
+        set dev [list $::test::callsomemo::ROMEO $::test::callsomemo::RDEV]
+        set out [expr {$dev in [::test::callsomemo::bundlesAsked]}]
+        c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+        lappend out [expr {$dev in [::test::callsomemo::bundlesAsked]}]
+        ::test::callsomemo::refused nurse@montague.lit 21
+        catch {c omemo PlanDevice {*}$dev legacy}
+        lappend out [expr {$dev in [::test::callsomemo::bundlesAsked]}] \
+            [expr {{nurse@montague.lit 1} in [::test::callsomemo::bundlesAsked]}]
+    } -result {0 0 1 0}
+
+test calls-omemo-a-calls-key-fetched-again-goes-when-a-place-is-free {the same for a key that could not be had before: the call's fetch of it waits in the queue, and goes once a place of the calls' own is free} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::up
+        srv mute [::xmpp::client::omemo::bundlesNode legacy $::test::callsomemo::RDEV]
+        c omemo prepare_chat -jid $::test::callsomemo::ROMEO
+        ::test::callsomemo::settle
+        set dev [list $::test::callsomemo::ROMEO $::test::callsomemo::RDEV]
+        ::test::callsomemo::refused {*}$dev
+        foreach d {1 2 3 4 5 6 7 8 9} { c omemo FetchBundle nurse@montague.lit $d legacy {} 1 }
+        foreach {j d} {nurse@montague.lit 21 tybalt@montague.lit 22} { c omemo FetchBundle $j $d legacy {} now }
+        set out {}
+        foreach - {1 2} {
+            set n [llength [lsearch -all -exact [::test::callsomemo::bundlesAsked] $dev]]
+            catch {c omemo PlanDevice {*}$dev legacy} - opts
+            lappend out [dict get $opts -errorcode] \
+                [expr {[llength [lsearch -all -exact [::test::callsomemo::bundlesAsked] $dev]] - $n}]
+            ::test::callsomemo::refused nurse@montague.lit 21
+        }
+        set out
+    } -result {TACKY_OMEMO_NOT_READY 0 TACKY_OMEMO_NOT_READY 1}
+
+# With the queue full and the devices of $rings (jid devices ...) having rung,
+# the key of nurse's device 77 asked for by a call of ours: whether it was out
+# before, went at once, and has gone with one request of the queue answered.
+proc ::test::callsomemo::realCallAfterRings {rings} {
+    # First, since a list read asks for its devices' keys.
+    for {set d 1} {$d <= 12} {incr d} {
+        srv mute [::xmpp::client::omemo::bundlesNode legacy $d]
+        c omemo FetchBundle benvolio@montague.lit $d legacy {} 1
+    }
+    srv put nurse@montague.lit [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy 77]
+    srv mute [::xmpp::client::omemo::bundlesNode legacy 77]
+    c omemo FetchDevicelist nurse@montague.lit legacy [list apply {args {}}]
+    foreach {jid devs} $rings {
+        foreach d $devs { srv mute [::xmpp::client::omemo::bundlesNode legacy $d] }
+        srv put $jid [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy $devs]
+        c omemo FetchDevicelist $jid legacy [list apply {args {}}]
+    }
+    settle
+    foreach {jid devs} $rings {
+        foreach d $devs { c omemo prepareDevice $jid $d }
+    }
+    set out [expr {{nurse@montague.lit 77} in [bundlesAsked]}]
+    catch {c omemo PlanDevice nurse@montague.lit 77 legacy}
+    lappend out [expr {{nurse@montague.lit 77} in [bundlesAsked]}]
+    refused {*}[lsearch -inline -index 0 [bundlesAsked] benvolio@montague.lit]
+    lappend out [expr {{nurse@montague.lit 77} in [bundlesAsked]}]
+}
+
+test calls-omemo-two-dead-devices-that-ring-hold-up-no-call-to-another {two devices of one contact that answer nothing ring while the queue is full: the key our call to somebody else waits for is asked for at once} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::realCallAfterRings {romeo@montague.lit {6001 6002}}
+    } -result {0 1 1}
+
+test calls-omemo-a-calls-key-with-no-place-free-goes-before-the-queue {the same, two contacts' having the calls' places: the key goes before all that waits in the queue} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::realCallAfterRings {romeo@montague.lit 6001 tybalt@montague.lit 6003}
+    } -result {0 0 1}
+
+test calls-omemo-a-later-call-asks-for-the-key-again {a call given up for want of the key, its one request more unanswered: the next call to that device has one of its own} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::up
+        srv mute [::xmpp::client::omemo::bundlesNode legacy $::test::callsomemo::RDEV]
+        set dev [list $::test::callsomemo::ROMEO $::test::callsomemo::RDEV]
+        set out {}
+        foreach - {1 2} {
+            c omemo prepareDevice {*}$dev
+            ::test::callsomemo::settle
+            ::test::callsomemo::refused {*}$dev
+            c conn clear
+            foreach - {1 2} {
+                catch {c omemo PlanDevice {*}$dev legacy} - opts
+                lappend out [dict get $opts -errorcode]
+                ::test::callsomemo::refused {*}$dev
+                c conn clear
+            }
+        }
+        set out
+    } -result {TACKY_OMEMO_NOT_READY {TACKY_OMEMO_TERMINAL DEVICE} TACKY_OMEMO_NOT_READY {TACKY_OMEMO_TERMINAL DEVICE}}
+
+test calls-omemo-a-message-after-a-call-without-the-key-waits-for-it {a call to a device whose key does not come is given up; a message then, with no other device to go to, asks for the key itself and waits, as it does with no call before it} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::up
+        set node [::xmpp::client::omemo::bundlesNode legacy $::test::callsomemo::RDEV]
+        srv mute $node
+        c omemo prepare_chat -jid $::test::callsomemo::ROMEO
+        ::test::callsomemo::settle
+        set dev [list $::test::callsomemo::ROMEO $::test::callsomemo::RDEV]
+        ::test::callsomemo::refused {*}$dev
+        c conn clear
+        # The call asks once of its own, and no more.
+        set out {}
+        foreach - {1 2} {
+            catch {c omemo PlanDevice {*}$dev legacy} - opts
+            lappend out [dict get $opts -errorcode]
+            ::test::callsomemo::refused {*}$dev
+            c conn clear
+        }
+        srv unmute $node
+        catch {c omemo encrypt $::test::callsomemo::ROMEO hi} - opts
+        lappend out [dict get $opts -errorcode]
+        ::test::callsomemo::settle
+        lappend out [xsearch [c omemo encrypt $::test::callsomemo::ROMEO hi] header key -gather @rid]
+    } -result [list TACKY_OMEMO_NOT_READY {TACKY_OMEMO_TERMINAL DEVICE} TACKY_OMEMO_NOT_READY $::test::callsomemo::RDEV]
+
 test calls-omemo-initiate-fails-closed-without-keys {a peer with no keys to fetch ends the call, not the secrecy} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up
@@ -1693,7 +2034,7 @@ proc ::test::callsomemo::accepts {sid} {
     }]
 }
 
-test calls-omemo-a-video-taken-back-while-keys-come-is-not-accepted {a video of the peer's accepted while the key of a new device of theirs is on its way waits for it; taken back meanwhile, no content-accept goes when the key is there; not taken back, it does} \
+test calls-omemo-a-video-taken-back-while-keys-come-is-not-accepted {a video of the peer's accepted while the key of the device in the call has to be fetched again waits for it; taken back meanwhile, no content-accept goes when the key is there; not taken back, it does} \
     {*}$::test::callsomemo::env -body {
         set out {}
         mockrtc::caps {renegotiate 1 autoAnswer 0}
@@ -1703,6 +2044,16 @@ test calls-omemo-a-video-taken-back-while-keys-come-is-not-accepted {a video of 
         ::test::callsomemo::settle
         ::test::callsomemo::romeoLearnsJuliet
         set device 5151
+        # The device's session and key are in hand in a call that stands:
+        # $::keysOut 1 is an omemo that lost them and asks for them again.
+        set ::keysOut 0
+        rename ::c.omemo ::c.omemo.real
+        proc ::c.omemo {method args} {
+            if {$method eq "encryptFor" && $::keysOut} {
+                return -code error -errorcode TACKY_OMEMO_NOT_READY "fetching the key"
+            }
+            ::c.omemo.real $method {*}$args
+        }
         foreach back {1 0} {
             set ::tacky_calls::KEY_WAIT_STEP_MS 1
             set sid [::test::callsomemo::juliet_calls]
@@ -1710,10 +2061,12 @@ test calls-omemo-a-video-taken-back-while-keys-come-is-not-accepted {a video of 
                 [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active]]]
             ::test::callsomemo::settle
             c.calls OnPcState $sid connected
-            # The new device: known by the list, its bundle asked for and
-            # not answered yet (srv answers when it is told to).
+            # A new device of his, its bundle asked for and never answered:
+            # nothing in the call waits for that one (#206).
             incr device
+            srv mute [::xmpp::client::omemo::bundlesNode legacy $device]
             ::test::callsomemo::romeoListed [list $::test::callsomemo::RDEV $device]
+            set ::keysOut 1
             c conn feed [::test::callsomemo::changes content-add $sid v1 \
                 [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF]]]
             set ::tacky_calls::KEY_WAIT_STEP_MS 40
@@ -1722,9 +2075,7 @@ test calls-omemo-a-video-taken-back-while-keys-come-is-not-accepted {a video of 
                     $::test::callsomemo::OFFER2] sdpType answer
             lappend out [::test::callsomemo::accepts $sid]
             if {$back} { c conn feed [::test::callsomemo::changes content-remove $sid v1] }
-            set R2 [omemo_peer $::test::callsomemo::ROMEO $device]
-            srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy $device] current \
-                [::xmpp::client::omemo::bundleToNode [$R2 bundle legacy]]
+            set ::keysOut 0
             for {set i 0} {$i < 8} {incr i} {
                 srv answer probe $::test::callsomemo::JBARE
                 after 20
@@ -1732,7 +2083,9 @@ test calls-omemo-a-video-taken-back-while-keys-come-is-not-accepted {a video of 
             }
             lappend out [::test::callsomemo::accepts $sid] [dict exists [calls_state] $sid]
             catch {c.calls hangup -sid $sid}
-            $R2 destroy
         }
+        rename ::c.omemo {}
+        rename ::c.omemo.real ::c.omemo
+        unset ::keysOut
         set out
     } -result {0 0 1 0 1 1}

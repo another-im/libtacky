@@ -226,22 +226,25 @@ tacky::type tacky_omemo_sealer {
     # encrypt_message does, and {TACKY_OMEMO_TERMINAL MODE} for a chat set to
     # OMEMO 2 alone -- unless $anyMode: a group-call leg's seal, which the
     # 1:1 chat's settings have no say over (calls/fingerprints.tcl WantsOmemo), and which
-    # the draft seals under 0.3 alone.
-    method encrypt {chatJid plaintext {anyMode 0}} {
+    # the draft seals under 0.3 alone. With $dev it is sealed for that device
+    # of $chatJid's and no other (PlanDevice).
+    method encrypt {chatJid plaintext {anyMode 0} {dev ""}} {
         set sealed [tacky::omemo::ratchet payload seal [encoding convertto utf-8 $plaintext]]
-        $self Element [$self LegacyPlan $chatJid $anyMode] legacy $sealed
+        $self Element [$self LegacyPlan $chatJid $anyMode $dev] legacy $sealed
     }
-    method encryptAnyMode {chatJid plaintext} { $self encrypt $chatJid $plaintext 1 }
+    # `encrypt` for device $dev, the text last: a call's seal.
+    method encryptFor {dev anyMode chatJid plaintext} { $self encrypt $chatJid $plaintext $anyMode $dev }
 
     # The plan of a send only OMEMO 0.3 can carry: refused under mode
-    # modern unless $anyMode.
-    method LegacyPlan {chatJid {anyMode 0}} {
+    # modern unless $anyMode; for device $dev alone when one is named.
+    method LegacyPlan {chatJid {anyMode 0} {dev ""}} {
         set room [string match {*\?join} $chatJid]
         set bare [if {$room} {roomOf $chatJid} else {jid bare $chatJid}]
         if {!$anyMode && "legacy" ni [$omemo ModeProfiles $bare]} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL MODE} \
                 "$bare is set to OMEMO 2 alone, and this is sent under OMEMO 0.3"
         }
+        if {$dev ne ""} { return [$omemo PlanDevice $bare $dev legacy] }
         if {$room} { return [$omemo PlanRoom $bare legacy] }
         return [$omemo PlanWith $chatJid legacy]
     }

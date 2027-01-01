@@ -207,7 +207,7 @@
 # who announced theirs fails closed on a fingerprint we left unsealed; nor
 # has its OMEMO mode: the draft's seal is OMEMO 0.3 alone, so
 # under "OMEMO 2 alone" every leg with that participant would fail as a
-# seal failure and never be dialled again (omemo encryptAnyMode).
+# seal failure and never be dialled again (omemo encryptFor).
 #
 #   $client calls StartGroupSession -room $room -peer $fullJid ?-video 0|1? ?-device $dev?  ;# -> sid
 #   $client calls LegState $sid   ;# {state S}, "" if gone
@@ -269,7 +269,10 @@
 # plaintext from one that announced none). From a peer that seals under
 # OMEMO 2 the payload may be the whole <fingerprint/> element instead (since
 # 1.5.0), whose sealed hash and setup are then the ones taken
-# (jingle_sealed_fingerprint); we send the text. The receiver opens it with the peer's session,
+# (jingle_sealed_fingerprint); we send the text. It is sealed for the one
+# device that announced itself, whose key alone is waited for (#206): the
+# description goes to its full JID, and no other device ever reads it, as
+# Conversations has it. The receiver opens it with the peer's session,
 # puts the plaintext back where jinglesdp reads it, and the media backend --
 # libdatachannel or the browser's RTCPeerConnection -- verifies the handshake
 # against a value the server never saw. The sealing device and its trust go
@@ -1295,10 +1298,12 @@ tacky::type tacky_calls {
 
     # Send the session-initiate or session-accept, sealing its fingerprints
     # first when this call is OMEMO-verified. The peer's keys are usually in
-    # hand -- omemo WarmBundles asked for them when the device was announced -- but
-    # an encrypt can still say not ready, in which case the description
-    # waits a step and tries again. A call whose keys never come fails
-    # closed rather than go out with a fingerprint the server could swap.
+    # hand -- omemo prepareDevice asked for them when the device was announced --
+    # but an encrypt can still say not ready, in which case the description
+    # waits a step and tries again. It is sealed for the device in the call
+    # alone, whose key is the only one waited for (#206). A call whose key
+    # never comes fails closed rather than go out with a fingerprint the
+    # server could swap.
     method ShipDescription {sid jingle sdpType tries {cb ""}} {
         if {![$record has $sid]} return
         set call [$record get $sid]
@@ -1332,7 +1337,10 @@ tacky::type tacky_calls {
             # under "OMEMO 2 alone" the 0.3 seal the draft has would be refused
             # TERMINAL, the leg failing closed as a seal failure.
             set anyMode [$legs is $sid]
-            if {[catch {$self SealFingerprints $jingle $peer $anyMode} sealed err]} {
+            set dev [dict get $call omemo_device]
+            set failed [catch {$self SealFingerprints $jingle $peer $dev $anyMode} sealed err]
+            set barred [expr {$failed && [dict get $err -errorcode] eq {TACKY_OMEMO_TERMINAL DEVICE}}]
+            if {$failed && !$barred} {
                 if {[dict get $err -errorcode] eq "TACKY_OMEMO_NOT_READY" && $tries > 0} {
                     $record timer $sid keys[incr KeyWaits] $KEY_WAIT_STEP_MS \
                         [mymethod ShipDescription $sid $jingle $sdpType [expr {$tries - 1}] $cb]
@@ -1350,12 +1358,12 @@ tacky::type tacky_calls {
                 return
             }
             # The device that announced itself is the one that opens it, and
-            # an encrypt leaves out a device not to be encrypted to (one
-            # undecided beside a verified one, a declined one): sent anyway,
-            # the call would fail on the peer's side alone (BUG_84). A key
-            # not in yet is waited for as a not-ready encrypt is.
-            set dev [dict get $call omemo_device]
-            if {$dev ni [jingle_sealed_rids $sealed]} {
+            # one not to be encrypted to (undecided beside a verified one,
+            # declined) is not sealed for: the call ends here, where the
+            # reason is known (BUG_84). A device whose key could not be had,
+            # or that is not listed yet, is waited for as a not-ready
+            # encrypt is.
+            if {$barred || $dev ni [jingle_sealed_rids $sealed]} {
                 set trust [$client omemo trustOf $peer $dev]
                 if {$trust eq "" && $tries > 0} {
                     $record timer $sid keys[incr KeyWaits] $KEY_WAIT_STEP_MS \

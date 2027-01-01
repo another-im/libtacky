@@ -65,8 +65,10 @@
 #                     fetched: retry on omemo:<SessionReady>,
 #                     <DevicelistResolved> or <SelfReady>) or
 #                     TACKY_OMEMO_TERMINAL
-#   encrypt, decryptElement             a call's sealed DTLS fingerprint (0.3;
-#                     decryptElement opens an OMEMO 2 one too)
+#   encrypt, encryptFor, decryptElement a sealed DTLS fingerprint (0.3;
+#                     decryptElement opens an OMEMO 2 one too); encryptFor
+#                     for one device alone, a call's
+#   prepareDevice     a peer's lists and that device's key, asked for ahead
 #   keyTransport, openKeyTransport      JET key transports (0.3, XEP-0396)
 #   encrypt_content, decrypt_content    a XEP-0420 envelope's <content/> for a
 #                     1:1 peer under OMEMO 2 (JET-OMEMO 2's key transport, a
@@ -366,6 +368,8 @@ namespace eval ::xmpp::client::omemo {
     # deadline and were left out of the send. The deadline runs from when a
     # fetch is sent.
     variable MAX_BUNDLE_FETCHES 8
+    # Those of calls past them, one of a JID (FetchBundle `now`).
+    variable MAX_NOW_FETCHES 2
     # Our own :2 bundles still to fetch are asked for together, the node's
     # newest OWN_NODE_MAX in one answer, from OWN_NODE_MIN of them on
     # (FetchOwnNode). A bundle is some 7 kB, a stanza of over 1 MiB is not
@@ -902,6 +906,8 @@ tacky::type tacky_omemo {
     delegate method OwnKeys to bundling
     delegate method BundleStale to bundling
     delegate method RefetchForSend to bundling
+    delegate method RefetchForCall to bundling
+    delegate method prepareDevice to bundling
     delegate method FindBundle to bundling
     delegate method ResolvedBundleFetch to bundling
     delegate method BundleOf to bundling
@@ -1093,6 +1099,7 @@ tacky::type tacky_omemo {
     delegate method LegacyStarted to planner
     delegate method Downgraded to planner
     delegate method PlanWith to planner
+    delegate method PlanDevice to planner
     delegate method FetchMissing to planner
     delegate method DeviceProfile to planner
     delegate method LegacyIsNew to planner
@@ -1109,7 +1116,7 @@ tacky::type tacky_omemo {
     delegate method Envelope to sealer
     delegate method RequireV2 to sealer
     delegate method encrypt to sealer
-    delegate method encryptAnyMode to sealer
+    delegate method encryptFor to sealer
     delegate method keyTransport to sealer
     delegate method encrypt_content to sealer
     delegate method encrypt_envelope to sealer
