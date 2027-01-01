@@ -72,7 +72,7 @@ tacky::type tacky_matrix_eventfiles {
     method SendFile {args} {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" -thumb "" -thumb-width 0
             -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -thread "" -thread_parent ""
-            -caption "" -reply_to_ts "" -mentions {}}
+            -caption "" -reply_to_ts "" -mentions {} -require_encryption 0}
         array set opts $args
         set chat $opts(-chat)
         if {$opts(-path) eq ""} {
@@ -103,6 +103,7 @@ tacky::type tacky_matrix_eventfiles {
         dict set row attachments [list [dict replace $att url ""]]
         dict set row thread $opts(-thread)
         dict set row thread_parent $opts(-thread_parent)
+        if {[string is true -strict $opts(-require_encryption)]} { $client message sealedonly mark $ts $chat }
         $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts] 1
         # Its place in the chat's queue is taken now (the job waits for its
@@ -119,7 +120,7 @@ tacky::type tacky_matrix_eventfiles {
     # body the sticker's name, info its type, size and dimensions. The row
     # is a sticker row of ours (sticker 1, its pack), its attachment the
     # mxc once up, the local copy its path.
-    method SendSticker {chat name sticker} {
+    method SendSticker {chat name sticker {sealedOnly 0}} {
         set att [dict get $sticker attachment]
         dict set att type image
         set row [$ownevents OwnRow $chat $name ""]
@@ -128,6 +129,7 @@ tacky::type tacky_matrix_eventfiles {
         dict set row attachments [list $att]
         dict set row sticker 1
         dict set row sticker_pack [dict getdef $sticker pack ""]
+        if {$sealedOnly} { $client message sealedonly mark $ts $chat }
         $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts] 1
         $sendqueue Enqueue $chat [dict create kind file oid $ts content "" etype m.sticker]
@@ -167,7 +169,7 @@ tacky::type tacky_matrix_eventfiles {
     # HEADER, message.tcl's forward header (who wrote it, when, its ids),
     # stays on our row alone: nothing of it goes on the wire. TEXT is the
     # original's body, SHARE its share ({} for none).
-    method Forward {chat header text share} {
+    method Forward {chat header text share {sealedOnly 0}} {
         if {[dict size $share]} {
             set url [dict get $share url]
             set text [string trim [string map [list $url ""] $text]]
@@ -177,6 +179,7 @@ tacky::type tacky_matrix_eventfiles {
         set row [$ownevents OwnRow $chat $text ""]
         set ts [dict get $row timestamp]
         dict set row forward $header
+        if {$sealedOnly} { $client message sealedonly mark $ts $chat }
         if {![dict size $share]} {
             $client message messagestore store [list [dict remove $row reply_evid]]
             $client message HandleInsertion $chat [list $ts] 1

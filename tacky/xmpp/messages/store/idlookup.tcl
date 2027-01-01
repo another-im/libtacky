@@ -338,6 +338,18 @@ tacky::type tacky_messagestore_idlookup {
         Alias $db $account $chatJid $id
     }
 
+    # {server_status timestamp ..} of our messages under $ownId: in $chatJid,
+    # and where it has none in any other chat (moveChat), chat by chat down the
+    # own-id index.
+    method ownStates {chatJid ownId} {
+        set row [$self rowByOwnId $chatJid $ownId]
+        if {$row ne ""} { return [list [dict get $row server_status] [dict get $row timestamp]] }
+        $db eval [Sql {WITH EACH_CHAT
+            SELECT m.server_status, m.timestamp FROM chats CROSS JOIN chat_message m
+            WHERE m.account_id=$account AND m.chat_jid=chats.jid AND m.own_id != '' AND m.own_id=+$ownId
+                AND m.kind='message'}]
+    }
+
     method rowByOwnId {chatJid ownId} {
         if {$ownId eq ""} { return "" }
         lindex [Rows $db {SELECT COLS FROM chat_message

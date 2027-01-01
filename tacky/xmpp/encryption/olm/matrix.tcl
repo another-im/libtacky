@@ -432,6 +432,7 @@ tacky::type tacky_matrix {
     delegate method NativeRedact to ownevents
     delegate method OwnRow to ownevents
     delegate method React to ownevents
+    delegate method ReactsSealed to ownevents
     delegate method RefuseWrite to ownevents
     delegate method RekeyReaction to ownevents
     delegate method Resend to ownevents
@@ -469,6 +470,7 @@ tacky::type tacky_matrix {
     component sendqueue
     delegate method Addressing to sendqueue
     delegate method Enqueue to sendqueue
+    delegate method sealedEdit to sendqueue
     delegate method FailFile to sendqueue
     delegate method Plan to sendqueue
     delegate method Pump to sendqueue

@@ -187,8 +187,9 @@ namespace eval ::tacky_backup {
     # takes nothing in the clear before it has said its mode again, and what
     # the user answered of an unencrypted lobby (mux.tcl LobbyChoice). The
     # chats a module carried encrypted (message.tcl "Carriers") too: they take
-    # no cleartext after a restore either.
-    variable ModulesKept   {setting roster bookmarks mux_mode mux_domain mux_lobby_choice carried}
+    # no cleartext after a restore either. And the lines that are to go
+    # encrypted or not at all (sealedonly.tcl): one that waits goes from here.
+    variable ModulesKept   {setting roster bookmarks mux_mode mux_domain mux_lobby_choice carried message_sealed_only}
     # The sync store (sync.tcl): its buckets' entries (b:<bid>), what the
     # hosts keep there since 1.3 (drafts, pins, workspaces, chat styles:
     # docs/protocol/sync-0.md 7.1), the account settings of 1.2's place.
@@ -977,8 +978,9 @@ proc ::tacky_backup::SecretChats {db acc} {
 # A setting with every secret chat taken out of it, or "-" for one that is
 # a secret chat's alone (its draft): the chat list's pins and closed chats
 # (lists of chat JIDs), chatsync's mutes and pinned messages (dicts keyed by
-# chat JID). Anything else, or a value that does not parse, as it is.
+# chat JID); "-" for the mark of a line in one (sealedonly.tcl). Anything else, or a value that does not parse, as it is.
 proc ::tacky_backup::WithoutSecret {module key value secret} {
+    if {$module eq "message_sealed_only" && ![catch {FromUtf8 $value} chat] && $chat in $secret} { return "-" }
     if {$module ne "setting" || ![llength $secret]} { return $value }
     if {[regexp {^draft(?:_cleared)?:(.*)$} $key -> jid]} {
         return [if {$jid in $secret} {string cat -} else {string cat $value}]

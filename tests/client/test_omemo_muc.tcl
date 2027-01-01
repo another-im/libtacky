@@ -4354,6 +4354,54 @@ test omemo-muc-encrypted-room-reconfigured-open-fails-closed {a room in which me
         list $open $anon [c message upload_encrypt -chat $::t::ROOM?join] [dict get $up -encrypt] [::t::plainKeys]
     } -result {{1 room_was_encrypted 0 failed encrypt 1} {1 room_was_encrypted 0 failed encrypt 1} 1 1 0}
 
+test omemo-muc-encrypted-or-not-at-all {require_encryption in a private room: a line, a correction and a reaction go sealed; in the private chat with an occupant, which is in the clear, a line, a file and a forward are refused} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        c message send -chat $::t::ROOM?join -body one -require_encryption 1
+        ::t::settle
+        set id [c message messagestore idAt $::t::ROOM?join [dict get [lindex [::t::rows] end] timestamp]]
+        set out [lmap s [::t::sent] { llength [xsearch $s encrypted] }]
+        set pm $::t::ROOM/romeo
+        foreach cmd [list [list send -chat $pm -body words] [list send_file -chat $pm -path /etc/hostname] \
+                [list forward -chat $::t::ROOM?join -id $id -to $pm]] {
+            lappend out [catch {c message {*}$cmd -require_encryption 1} - o] [dict get $o -errorcode]
+        }
+        ::t::settle
+        lappend out [llength [lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $pm} continue
+            set s
+        }]]
+    } -result {1 1 {TACKY_MESSAGE SEND NOT_ENCRYPTED} 1 {TACKY_MESSAGE SEND NOT_ENCRYPTED} 1 {TACKY_MESSAGE SEND NOT_ENCRYPTED} 0}
+
+test omemo-muc-encrypted-or-not-at-all-and-the-room-turns-open {a line of require_encryption waits for the members' keys in a private room which then says it is open, nothing ever encrypted there: it fails `not_encrypted`, a retry too; one without the argument as it did; nothing of either in the clear} \
+    {*}$::t::common -body {
+        set out {}
+        foreach arg {1 0} {
+            set ::t::hold 1
+            if {$arg} {
+                ::t::up
+                set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member]
+                ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+            } else { ::t::reconfigure $::t::PRIVATE {104} }
+            c message send -chat $::t::ROOM?join -body words$arg -require_encryption $arg
+            ::t::settle
+            set row [lindex [::t::rows] end]
+            lappend out [dict get $row server_status]
+            set ::t::hold 0
+            ::t::reconfigure $::t::OPEN {104}
+            c message RetryPending "" 1
+            ::t::settle
+            set row [lindex [::t::rows] end]
+            lappend out [dict get $row server_status] [dict get $row fail_reason]
+            c message retry -chat $::t::ROOM?join -id [c message messagestore idAt $::t::ROOM?join [dict get $row timestamp]]
+            ::t::settle
+            set row [lindex [::t::rows] end]
+            lappend out [dict get $row server_status] [dict get $row fail_reason] \
+                [lmap s [::t::sent] { xsearch $s body -get body }]
+        }
+        set out
+    } -result {pending failed not_encrypted failed not_encrypted {} pending failed encrypt failed encrypt {}}
+
 test omemo-muc-own-encrypted-history-alone-holds-a-room-that-says-otherwise-now {as after a restart or the update: nothing known of the room but a message of ours in its history that went out encrypted, and the room says at the join that it is open: OMEMO is on, the message fails, nothing in the clear} \
     {*}$::t::common -body {
         ::t::up

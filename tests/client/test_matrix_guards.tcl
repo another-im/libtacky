@@ -206,6 +206,105 @@ test guard-matrix-another-room-of-no-encryption-takes-nothing \
             [lindex [::mxg::field c $::mxg::BOBJID server_status] 1]
     } -result {{event 1} 0 failed}
 
+test guard-matrix-encrypted-or-not-at-all \
+    {require_encryption in bob's encrypted DM: a line, a correction, a retry and a file are taken as Megolm's, and a reaction is refused, whose emoji the gateway reads beside the ciphertext; in the chat of a room not heard of yet, which is in the clear, a line and a forward fail `not_encrypted`; so do, once it is known, a line and a retry, and a file (which finds no upload service here) goes nowhere} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "one" -require_encryption 1]
+        ::mxg::pump
+        set id [row_id_of c $::mxg::BOBJID $ts]
+        c message edit -chat $::mxg::BOBJID -id $id -body "two" -require_encryption 1
+        catch {c message react -chat $::mxg::BOBJID -id $id -emoji 👍 -require_encryption 1} - o
+        set reacted [list [dict getdef $o -errorcode ""] [c message messagestore ownReactions $::mxg::BOBJID \
+            [c message ReferenceId $::mxg::BOBJID $ts] [c message OwnReactionSenderId $::mxg::BOBJID]]]
+        c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile a.txt words] -mime text/plain -require_encryption 1
+        ::mxg::pump
+        set ts [c message send -chat $::mxg::BOBJID -body "three"]
+        c message MarkOutgoingFailed $::mxg::BOBJID [dict get [c message messagestore rowAt $::mxg::BOBJID $ts] own_id] matrix
+        c message retry -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID $ts] -require_encryption 1
+        ::mxg::pump
+        set out [list {*}$reacted [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] msgtype }] \
+            [lsort -unique [::mxg::field c $::mxg::BOBJID server_status]] [::mxg::inClear c]]
+        ::mxg::newRoom [::mxg::carolJid] 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        set out1 [c message send -chat [::mxg::carolJid] -body words -require_encryption 1]
+        c message forward -chat $::mxg::BOBJID -id $id -to [::mxg::carolJid] -require_encryption 1
+        ::mxg::pump
+        lappend out [::mxg::inClear c] [::mxg::field c [::mxg::carolJid] server_status] [::mxg::field c [::mxg::carolJid] fail_reason]
+        # Heard of now: an ordinary contact, whose OMEMO lists are not read.
+        foreach cmd {{send -body words} {send_file -path /etc/hostname}} {
+            catch {c message {*}$cmd -chat [::mxg::carolJid] -require_encryption 1} - o
+            lappend out [dict getdef $o -errorcode ""]
+        }
+        c message retry -chat [::mxg::carolJid] -id [row_id_of c [::mxg::carolJid] $out1]
+        ::mxg::pump
+        lappend out [::mxg::inClear c] [::mxg::field c [::mxg::carolJid] fail_reason]
+    } -result {{TACKY_MESSAGE SEND NOT_ENCRYPTED} {} {m.text m.text m.file m.text m.text} {{}} {} {} {failed failed} {not_encrypted not_encrypted} {} {} {} {not_encrypted not_encrypted not_encrypted upload}}
+
+foreach {name how} {
+    waiting {}
+    restarted { foreach v {SendQ SendBusy} { set [c.matrix.sendqueue info vars $v] {} } }
+    failed {
+        c message MarkOutgoingFailed $chat [dict get [c message messagestore rowAt $chat $ts] own_id] matrix
+        foreach v {SendQ SendBusy} { set [c.matrix.sendqueue info vars $v] {} }
+        c message retry -chat $chat -id $id
+    }
+} {
+    test guard-matrix-encrypted-or-not-at-all-correction-of-a-line-$name \
+        "a line to a chat whose room is not heard of yet waits without the argument ($name), and is corrected with it, then once more without: no new words in the clear, in the line's own stanza neither" \
+        {*}$::mxg::common -body [string map [list @HOW@ $how] {
+            ::mxg::up c
+            set chat [::mxg::carolJid]
+            ::mxg::newRoom $chat 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+            set ts [c message send -chat $chat -body OLD]
+            set id [row_id_of c $chat $ts]
+            c message edit -chat $chat -id $id -body NEWSECRET -require_encryption 1
+            c message edit -chat $chat -id $id -body NEWSECRET2
+            @HOW@
+            c message RetryPending "" 1
+            ::mxg::pump
+            list [lsearch -all -inline -glob [::mxg::inClear c] *NEWSECRET*] [::mxg::field c $chat fail_reason]
+        }] -result {{} not_encrypted}
+}
+
+test guard-matrix-encrypted-or-not-at-all-correction-of-an-old-line \
+    {a line thirty hours old is corrected with the argument and the correction waits over a restart; the user sends the line again: no new words in the clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set chat [::mxg::carolJid]
+        ::mxg::newRoom $chat 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        set ts [expr {[tacky::clock microseconds] - 30 * 3600000000}]
+        c message messagestore store [list [dict create timestamp $ts chat_jid $chat from_jid $::mxg::ME body OLD \
+            server_id "" own_id old1 origin_id old1 server_status "" encryption ""]]
+        set id [row_id_of c $chat $ts]
+        c message edit -chat $chat -id $id -body NEWSECRET -require_encryption 1
+        foreach v {SendQ SendBusy} { set [c.matrix.sendqueue info vars $v] {} }
+        set [c.message.sealedonly info vars Rows] -
+        c message sealedonly held another
+        c message resend -chat $chat -id $id
+        ::mxg::pump
+        list [::mxg::inClear c] [::mxg::field c $chat fail_reason]
+    } -result {{} not_encrypted}
+
+test guard-matrix-encrypted-or-not-at-all-files \
+    {a file and a sticker with the argument to a chat whose room is not heard of yet and then is not encrypted: nothing goes, the rows say not_encrypted} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set chat [::mxg::carolJid]
+        ::mxg::newRoom $chat 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        set ts [c message send_file -chat $chat -path [::mxg::mkfile a.txt words] -mime text/plain -require_encryption 1]
+        set att [dict create url https://up.example/s.png name s.png size 5 mime image/png type image path ""]
+        set ::mxg::pic [::mxg::mkfile s.png picture]
+        mock_rename ::tacky_file plain_copy plain_copy.real
+        mock_proc ::tacky_file plain_copy {args} { return $::mxg::pic }
+        try { c message send -chat $chat -body smile -sticker [dict create pack p attachment $att] -require_encryption 1 } finally {
+            mock_rename ::tacky_file plain_copy {}
+            mock_rename ::tacky_file plain_copy.real plain_copy
+        }
+        set out [lmap r [c message messagestore rows $chat] { c message sealedonly held [dict get $r own_id] }]
+        ::mxg::pump
+        lappend out [::mxg::inClear c] [::mxg::field c $chat server_status] [::mxg::field c $chat fail_reason]
+    } -result {1 1 {} {failed failed} {not_encrypted not_encrypted}}
+
 test guard-matrix-a-file-that-fails-does-not-send-the-line-before-it-twice \
     {a line waits for bob's keys, a file behind it fails to upload: bob reads the line once} \
     {*}$::mxg::common -body {

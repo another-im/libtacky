@@ -123,6 +123,8 @@ tacky::type tacky_message {
     delegate method UploadPeer to sealing as uploadPeer
     # Who writes a chat's messages (message/writers.tcl).
     component writers -public writers
+    # What goes encrypted or not at all (message/sealedonly.tcl).
+    component sealedonly -public sealedonly
     delegate method PrivateChat to writers as private
     delegate method SecretChat to writers as isPrivate
     delegate method MatrixRoutes to writers as routed
@@ -712,6 +714,7 @@ tacky::type tacky_message {
             -sendertrustcmd [mymethod SenderUntrusted] \
             -undecidedcmd [mymethod RowUndecided]
         install writers using tacky_message_writers $self.writers -client $client -message $self -store $messagestore
+        install sealedonly using tacky_message_sealedonly $self.sealedonly -client $client -message $self -store $messagestore
         install sealing using tacky_message_sealing $self.sealing -client $client -message $self -store $messagestore
         install shares using tacky_message_shares $self.shares -client $client -message $self -store $messagestore
         install roompace using tacky_message_roompace $self.roompace -client $client -message $self
@@ -922,6 +925,7 @@ tacky::type tacky_message {
         catch {$mds destroy}
         catch {$writers destroy}
         catch {$sealing destroy}
+        catch {$sealedonly destroy}
         catch {$shares destroy}
         catch {$replies destroy}
         catch {$roompace destroy}
@@ -3860,6 +3864,13 @@ tacky::type tacky_message {
         # What it goes under now (sealing rowMode), and its stamp with it.
         $sealing byUser $oid [dict getdef $msg plaintext 0]
         lassign [$sealing rowMode $chatJid $oid $dbRow [dict getdef $msg encryption ""]] encMode stamp failed words
+        # To go encrypted or not at all: its stamp stays, and a retry may find
+        # the chat encrypted.
+        if {!$failed && ![Encrypts $encMode] && [$sealedonly held $oid]} {
+            $stickercopy forget $oid
+            $sealedonly over $oid $chatJid
+            return
+        }
         if {$stamp ne "" && $dbRow ne ""} {
             dict set dbRow encryption $encMode
             $sealing stamp $chatJid $rowTs $encMode pending {*}$stamp
@@ -3949,13 +3960,22 @@ tacky::type tacky_message {
     # Does NOT touch the chat toggle: downgrading one message leaves the
     # chat's default encryption for future messages unchanged. Fire-and-
     # forget; the outcome surfaces via <Status> like any other send.
+    #
+    # -require_encryption 1: from now on it goes encrypted or not at all
+    # (sealedonly.tcl), and its <Status> says so where it does not go.
+    # -plaintext 1 takes that off a row, the two together are an error.
     method resend {args} {
         set args [$self RowArgs $args]
-        array set opts {-plaintext 0}
+        array set opts {-plaintext 0 -require_encryption 0}
         array set opts $args
         set chatJid $opts(-chat)
         set ts      $opts(-timestamp)
 
+        if {[string is true -strict $opts(-require_encryption)]} {
+            if {$opts(-plaintext)} { error "resend: plaintext and require_encryption together" }
+            set raw [$messagestore rowAt $chatJid $ts]
+            if {$raw ne ""} { $sealedonly hold $chatJid $raw }
+        }
         if {!$opts(-plaintext)} { $lobby retried $chatJid $ts }
         set row [$self MessageRowAt $chatJid $ts]
         if {$row eq ""} return
@@ -4044,7 +4064,7 @@ tacky::type tacky_message {
         if {!$opts(-plaintext)} {
             set raw [$messagestore rowByOwnId $chatJid $oid]
             if {$raw ne "" && [dict get $raw server_status] eq "failed"
-                    && [dict get $raw fail_reason] in {encrypt resource-constraint policy-violation}
+                    && [dict get $raw fail_reason] in {encrypt not_encrypted resource-constraint policy-violation}
                     && [dict getdef [dict get $raw attach] state ""] eq "sent"
                     && [llength [dict getdef [dict get $raw attach] src_pending {}]]} {
                 $self ResendSources $chatJid $raw
@@ -4053,6 +4073,7 @@ tacky::type tacky_message {
         }
         if {$opts(-plaintext)} {
             set enc ""
+            if {$raw ne ""} { $sealedonly lift $chatJid $raw }
             $sealing stamp $chatJid $ts "" "" -down user
             set stamp [list -encryption ""]
         }
@@ -4090,6 +4111,10 @@ tacky::type tacky_message {
         set ts $opts(-timestamp)
         set row [$self MessageRowAt $chatJid $ts]
         if {$row eq ""} return
+        # As resend has it: no error here, where nobody would hear it.
+        if {[string is true -strict [dict getdef $args -require_encryption 0]]} {
+            $sealedonly hold $chatJid [$messagestore rowAt $chatJid $ts]
+        }
         if {[dict exists $row content] && [dict get $row content type] eq "media"
             && [dict get $row server_status] eq "failed"
             && [dict get $row content attachments] ne ""
@@ -4141,6 +4166,12 @@ tacky::type tacky_message {
             return
         }
         dict unset ClearTried $oid
+        # To go encrypted or not at all, whatever path built it in the clear.
+        if {[ClearContent $stanza] && [$sealedonly held $oid]} {
+            dict unset PmWaiting $oid
+            $sealedonly over $oid $chatJid
+            return
+        }
         # A room's private message, and since 1.3.0 a groupchat line, waits
         # until this client is in the room (PmHeld).
         if {[$self PmHeld $chatJid $oid $stanza]} return
@@ -4598,7 +4629,9 @@ tacky::type tacky_message {
     # ciphertext, 'delivery' = the archive says it never landed, 'too-large'
     # = over the stanza size the server takes, WriteOrFail); persisted
     # on the row and carried in the <Status> so the GUI picks the right
-    # affordance (e.g. resend-as-plaintext). With `acked` a row our server
+    # affordance (e.g. resend-as-plaintext); `encrypt` of a row to go encrypted
+    # or not at all, in a chat that is in the clear, is `not_encrypted`
+    # (sealedonly.tcl). With `acked` a row our server
     # already acked fails too (a bounce, OnMessage).
     method MarkOutgoingFailed {chatJid oid reason {acked 0} {text ""}} {
         if {$acked} {
@@ -4615,6 +4648,7 @@ tacky::type tacky_message {
                 return
             }
         }
+        if {$reason eq "encrypt"} { set reason [$sealedonly reason $oid $chatJid] }
         set ts [$messagestore markFailed $chatJid $oid $reason $acked $text]
         if {$ts eq ""} return
         $self ClearWired $oid
@@ -5014,6 +5048,7 @@ tacky::type tacky_message {
         if {![reaction_is_one_emoji $opts(-emoji)]} {
             error "react: \"$opts(-emoji)\" is not one emoji"
         }
+        set sealedOnly [string is true -strict [dict getdef $args -require_encryption 0]]
         set targetTs $opts(-timestamp)
         set targetId [$self ReferenceId $opts(-chat) $targetTs]
         if {$targetId eq ""} return
@@ -5025,7 +5060,7 @@ tacky::type tacky_message {
         } else {
             lappend current $opts(-emoji)
         }
-        $changes react $opts(-chat) $targetTs $current
+        $changes react $opts(-chat) $targetTs $current $sealedOnly
     }
 
     # Where the buttons $quick (QuickFromArgs) of a send or an edit to
@@ -5264,6 +5299,8 @@ tacky::type tacky_message {
         array set opts $args
         lassign [SpoilerArgs opts] spoilerFlag spoilerHint
         set args [array get opts]
+        set sealedOnly [string is true -strict [dict getdef $args -require_encryption 0]]
+        dict unset args -require_encryption
         set chatJid $opts(-chat)
         set private [$writers private $chatJid]
         if {$private ne "" && [$client ask of privately RefusesEdit $private]} { $client $private RefuseWrite edit }
@@ -5277,10 +5314,11 @@ tacky::type tacky_message {
         }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
         set writer [$writers of $chatJid]
-        if {$writer ne ""} { return [$client $writer Edit {*}$args] }
+        if {$writer ne ""} { return [$client $writer Edit {*}$args -require_encryption $sealedOnly] }
         set carrier [$writers carrier $chatJid]
         if {$carrier ne ""} { return [$client $carrier Edit {*}$args] }
         $self RefuseRoomAddress edit $chatJid
+        if {$sealedOnly} { $sealedonly need edit $chatJid }
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {$row eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
@@ -5311,6 +5349,12 @@ tacky::type tacky_message {
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set encMode [$changes encMode $chatJid $msgType $targetId]
+        # One of a message that is to go encrypted or not at all, and is not
+        # the server's yet, is held to that too.
+        if {[dict get $row server_status] ne "" && [$sealedonly held [dict get $row own_id]]} { set sealedOnly 1 }
+        # So is one in place of an earlier one that was to go so.
+        if {[$changes sealedOnly $chatJid [dict get $row own_id]]} { set sealedOnly 1 }
+        if {$sealedOnly && ![Encrypts $encMode]} { $sealedonly refuse edit $chatJid }
         # A correction is the whole message again (XEP-0308): its thread,
         # the reply it is and its mentions (below) go with it.
         lassign [RowThread $rawRow] thread threadParent
@@ -5353,6 +5397,7 @@ tacky::type tacky_message {
             at [tacky::clock microseconds] since "" own [dict get $row own_id] edit_ts 0 before {} \
             enc [if {![$lobby pending $chatJid] || ![dict exists [$lobby marks] $chatJid]} {string cat $encMode}] \
             quick $quickOnly args [list $wireBody $replyId $replyTo $cExtra $thread $threadParent $cMore]]
+        if {$sealedOnly} { dict set op sealed_only 1 }
         # One that never left goes as it reads now, and needs no correction.
         set neverLeft [expr {[dict get $row server_status] eq "pending" && ![$self IsWired [dict get $row own_id]]
             && ([IsRoomChatJid $chatJid] ? [$self NeverIn $chatJid [dict get $row own_id]]
@@ -5382,6 +5427,10 @@ tacky::type tacky_message {
                     "The correction could not be encrypted: $emsg"
             }
         }
+        # The new words are the line's own from here on, and it may go again with
+        # them whatever became of the correction: not out yet, failed, refused
+        # or lost later. So it is held to it too, before it has them.
+        if {$sealedOnly} { $sealedonly hold $chatJid $rawRow }
         # The row as it is before the correction, for a bounce to put back
         # (RevertEdit).
         set before [$messagestore editStateAt $chatJid $opts(-timestamp)]
@@ -9339,6 +9388,7 @@ source [file join [file dirname [info script]] message kept.tcl]
 source [file join [file dirname [info script]] message changes.tcl]
 source [file join [file dirname [info script]] message writers.tcl]
 source [file join [file dirname [info script]] message sealing.tcl]
+source [file join [file dirname [info script]] message sealedonly.tcl]
 source [file join [file dirname [info script]] message shares.tcl]
 source [file join [file dirname [info script]] message replies.tcl]
 source [file join [file dirname [info script]] message roompace.tcl]

@@ -166,6 +166,7 @@ tacky::type tacky_message_followups {
         set caption [dict getdef $attach caption ""]
         set replyTs [dict getdef $attach reply_ts ""]
         set mentions [dict getdef $attach mentions {}]
+        set sealedOnly [dict getdef $attach sealed_only 0]
         dict unset attach caption
         dict unset attach mentions
         $store setAttach $chatJid $ts $attach
@@ -175,7 +176,7 @@ tacky::type tacky_message_followups {
                 list -attach_ref [dict get [lindex $srcs end] id]
             }]
             $message send -chat $chatJid -body $caption -attach_ts $ts {*}$last \
-                -reply_ts $replyTs -silent $silent -mentions $mentions \
+                -reply_ts $replyTs -silent $silent -mentions $mentions -sealed_only $sealedOnly \
                 -spoiler [dict getdef $row spoiler 0] -spoiler_hint [dict getdef $row spoiler_hint ""]
         }
     }
@@ -306,6 +307,10 @@ tacky::type tacky_message_followups {
             # A file that went up in the clear is told of in the clear while
             # the chat takes that: not while its room has yet to say what it
             # is, nor once the chat is encrypted.
+            if {$row ne "" && [$message sealedonly held [dict get $row own_id]]} {
+                $self SourceFailed $chatJid $ts $id $::tacky_message_sealedonly::WORDS $::tacky_message_sealedonly::REASON
+                return
+            }
             set again [mymethod SourceAgain $chatJid $ts $src $silent]
             set fail [mymethod SourceFailed $chatJid $ts $id]
             if {[$message httpupload clearWaits $chatJid $again $fail]} return
@@ -398,7 +403,8 @@ tacky::type tacky_message_followups {
         lassign [RowThread $row] thread threadParent
         dict get [$message compose wire [dict create chat $chatJid to $toJid type $msgType \
             id [dict get $src id] enc [dict get $row encryption] body $url share [dict replace $att url $url] \
-            thread $thread thread_parent $threadParent]] stanza
+            thread $thread thread_parent $threadParent \
+            sealed_only [$message sealedonly held [dict get $row own_id]]]] stanza
     }
 
     # A source message that cannot go now. Its row, when there still is
@@ -501,7 +507,7 @@ tacky::type tacky_message_followups {
     # when there is none.
     method set_caption {args} {
         set args [$message RowArgs $args]
-        array set opts {-chat "" -timestamp "" -caption "" -mentions {}}
+        array set opts {-chat "" -timestamp "" -caption "" -mentions {} -require_encryption 0}
         array set opts $args
         set chatJid $opts(-chat)
         $message writers refuse $chatJid "a caption"
@@ -510,6 +516,8 @@ tacky::type tacky_message_followups {
                 || ![llength [dict get $row attachments]]} {
             error "set_caption: no file of ours at that stamp"
         }
+        set sealedOnly [string is true -strict $opts(-require_encryption)]
+        if {$sealedOnly} { $message sealedonly need set_caption $chatJid }
         set ts [dict get $row timestamp]
         set caption [string trim [XmlText $opts(-caption)]]
         set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
@@ -517,6 +525,7 @@ tacky::type tacky_message_followups {
         if {$attach ne "" && [dict getdef $attach state ""] eq "wait"} {
             dict set attach caption $caption
             dict set attach mentions $mentions
+            if {$sealedOnly} { dict set attach sealed_only 1 }
             $store setAttach $chatJid $ts $attach
             $message EmitMessagePatch $chatJid $ts
             return ""
@@ -529,7 +538,7 @@ tacky::type tacky_message_followups {
             }
             # The correction carries the caption's own mentions the new words
             # still have (edit), not -mentions.
-            $message edit -chat $chatJid -id [dict get $cap id] -body $caption
+            $message edit -chat $chatJid -id [dict get $cap id] -body $caption -require_encryption $sealedOnly
             return [dict get $cap timestamp]
         }
         if {$caption eq ""} { return "" }
@@ -537,7 +546,7 @@ tacky::type tacky_message_followups {
             error "set_caption: the file has not reached the room yet"
         }
         return [$message send -chat $chatJid -body $caption -attach_ts $ts \
-            -silent [dict get $row silent] -mentions $mentions \
+            -silent [dict get $row silent] -mentions $mentions -require_encryption $sealedOnly \
             -spoiler [dict getdef $row spoiler 0] -spoiler_hint [dict getdef $row spoiler_hint ""]]
     }
 }

@@ -10,6 +10,7 @@ tacky::type::method tacky_matrix Enrol {} {
         stamps        AskStamps
         sealsNow      AskSealsNow
         sealedWith    AskSealedWith
+        sealedEdit    sealedEdit
         opens         Sealed
         opened        AskOpened
         openedIn      decryptRoom

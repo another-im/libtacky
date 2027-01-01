@@ -738,15 +738,15 @@ test album-sealed-only-the-store-fails-on-the-first-look {
         $::_client omemo set_enabled -jid bob@example.com -value 0
         {*}[dict get [lindex $::uploads 0] -command] $::KEYED
         set row [lindex [album_rows bob@example.com] 0]
-        set marks [$::_client message httpupload info vars SealedOnlyRows]
-        set var [$::_client message httpupload info vars store]
+        set marks [$::_client message sealedonly info vars Rows]
+        set var [$::_client message sealedonly info vars store]
         set store [set $var]
         set $marks -
         proc ::sealed_store_fails {args} { error "disk I/O error" }
         set out {}
         set $var ::sealed_store_fails
         try {
-            foreach _ {1 2} { lappend out [catch {$::_client message httpupload SealedRows}] [set $marks] }
+            foreach _ {1 2} { lappend out [catch {$::_client message sealedonly Read}] [set $marks] }
         } finally {
             set $var $store
             rename ::sealed_store_fails {}
@@ -771,7 +771,7 @@ foreach what {file album} {
                     {*}[dict get [lindex $::uploads 0] -command] $::KEYED
                     set row [lindex [album_rows bob@example.com] 0]
                     lappend out [dict get $row server_status] [dict get $row fail_reason] [sealed_leaks]
-                    if {@RESTART@} { set [$::_client message httpupload info vars SealedOnlyRows] - }
+                    if {@RESTART@} { set [$::_client message sealedonly info vars Rows] - }
                     set n [llength $::uploads]
                     tacky message retry_upload -acc $acc -chat bob@example.com -id [dict get $row id]
                     lappend out [dict get [lindex [album_rows bob@example.com] 0] server_status] [expr {[llength $::uploads] - $n}]
@@ -780,7 +780,7 @@ foreach what {file album} {
                     lappend out [dict get [lindex $::uploads end] -encrypt] [lindex [sealed_leaks] 1]
                 }
                 set out
-            }] -result {{} 1 failed upload {0 0} failed 0 1 0}
+            }] -result {{} 1 failed not_encrypted {0 0} failed 0 1 0}
     }
 }
 
@@ -815,7 +815,7 @@ test album-sealed-only-file-held-after-a-wait \
 
 foreach what {file album} {
     test album-sealed-only-$what-last-look \
-        "require_encryption ($what): its row in the clear by the time its files are up, though the chat reads as encrypted and nothing else stops it: it fails and no link is written; one that goes as it should is held no longer, here and in the store" \
+        "require_encryption ($what): its row in the clear by the time its files are up, though the chat reads as encrypted and nothing else stops it: it fails and no link is written; one that goes as it should is kept in the store until it cannot go again" \
         {*}$common -body [string map [list @WHAT@ $what] {
             sealed_env {
                 $::_client omemo set_enabled -jid bob@example.com -value 1
@@ -847,7 +847,7 @@ foreach what {file album} {
                 lappend out [expr {[eval $marks] - $n}]
             }
             set out
-        }] -result {2 failed 0 0}
+        }] -result {2 failed 0 2}
 }
 
 test album-sealed-only-off-is-as-before \

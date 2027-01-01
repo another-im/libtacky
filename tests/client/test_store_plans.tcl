@@ -55,6 +55,7 @@ namespace eval ::plans {
         unreadTallies           {2 "chats: its two forms, with threads read alone and without"}
         receivedSince           {1 chats}
         plainChatsOfRooms       {1 chats}
+        ownStates               {1 chats}
         ownChats                {1 "whole: our rows' index, for the chats we wrote in"}
         clearChat               {3 whole}
         ClearDelete             {1 whole}

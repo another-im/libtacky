@@ -79,12 +79,13 @@ tacky::type tacky_matrix_ownevents {
     # session, the room key to every device that lacks it -- and the Megolm
     # event; the row is sent on the gateway's <sent/> and failed on an error.
     method Send {args} {
-        array set opts {-body "" -reply_to_ts ""}
+        array set opts {-body "" -reply_to_ts "" -require_encryption 0}
         array set opts $args
         set chat $opts(-chat)
         # stickers send's sticker (since 1.3.0): an m.sticker (SendSticker).
         if {[info exists opts(-sticker)] && $opts(-sticker) ne ""} {
-            return [$eventfiles SendSticker $chat $opts(-body) $opts(-sticker)]
+            return [$eventfiles SendSticker $chat $opts(-body) $opts(-sticker) \
+                [string is true -strict $opts(-require_encryption)]]
         }
         # Whom it names, checked before a row is made, as message.tcl `send`
         # does.
@@ -97,6 +98,7 @@ tacky::type tacky_matrix_ownevents {
         # send_location's place (since 1.3.0): an m.location (LocationJob).
         set loc [if {[info exists opts(-location)]} {string cat $opts(-location)}]
         if {$loc ne ""} { dict set row location $loc }
+        if {[string is true -strict $opts(-require_encryption)]} { $client message sealedonly mark $ts $chat }
         $client message messagestore store [list [dict remove $row reply_evid]]
         $client message HandleInsertion $chat [list $ts] 1
         if {$loc ne ""} {
@@ -308,12 +310,21 @@ tacky::type tacky_matrix_ownevents {
     # message edit on a Matrix chat: an m.replace of our message, applied
     # here at once (its prior form kept as a revision).
     method Edit {args} {
+        array set opts {-require_encryption 0}
         array set opts $args
         set chat $opts(-chat)
         set row [$client message messagestore rowAt $chat $opts(-timestamp)]
         if {$row eq "" || [dict get $row own_id] eq ""} return
         set evid [$self EventOf $chat $row]
         set oid [tacky::clock microseconds]
+        # Encrypted or not at all: as message.tcl `edit` has it, one of a line held
+        # to it, or behind a correction that is, is too, and the line, which has
+        # the new words from here on and may go again with them (ResendLine).
+        set own [dict get $row own_id]
+        set sealedOnly [expr {[string is true -strict $opts(-require_encryption)]
+            || ([dict get $row server_status] ne "" && [$client message sealedonly held $own])
+            || [$sendqueue sealedEdit $chat $own]}]
+        if {$sealedOnly} { $client message sealedonly hold $chat $row }
         set stamp [dict create encryption matrix sender_fp ""]
         set before [$client message messagestore editStateAt $chat [dict get $row timestamp]]
         # Those the new words still have, as message.tcl `edit` keeps them.
@@ -323,7 +334,8 @@ tacky::type tacky_matrix_ownevents {
             $opts(-body) "" $oid $stamp local]
         if {$targetTs ne ""} { $client message EmitMessagePatch $chat $targetTs }
         $sendqueue Enqueue $chat [dict create kind edit oid $oid body $opts(-body) target $evid \
-            target_oid [dict get $row own_id] mentions $mentions before $before]
+            target_oid [dict get $row own_id] mentions $mentions before $before \
+            sealed_only $sealedOnly]
     }
 
     # message retract on a Matrix chat: <redact/> to the gateway, then the
@@ -415,6 +427,7 @@ tacky::type tacky_matrix_ownevents {
         } else {
             return
         }
+        if {$why eq $::tacky_message_sealedonly::WORDS} { set cond $::tacky_message_sealedonly::REASON }
         jlog inform "matrix: a change of ours in $chat did not go: $why"
         $client emit message <EditRefused> -jid $chat -timestamp $ts -change $change \
             -condition $cond -error $why
@@ -527,7 +540,7 @@ tacky::type tacky_matrix_ownevents {
     # m.reaction for each emoji added, a redaction of our reaction event for
     # each taken back (one not yet sent is not sent, one whose event id has
     # not been told is redacted when it is: Unqueue).
-    method React {chat targetTs old new} {
+    method React {chat targetTs old new {sealedOnly 0}} {
         set row [$client message messagestore rowAt $chat $targetTs]
         if {$row eq ""} return
         set target [$self EventOf $chat $row]
@@ -549,7 +562,8 @@ tacky::type tacky_matrix_ownevents {
                     [::tacky::xmpp::matrix::jstr [dict get $row own_id]]]
             }
             $sendqueue Enqueue $chat [dict create kind event oid r[tacky::clock microseconds].[incr ReactSeq] \
-                type m.reaction content $c react [list $target $k]]
+                type m.reaction content $c react [list $target $k] \
+                sealed_only $sealedOnly]
         }
         foreach k $old {
             if {$k in $new} continue
@@ -558,6 +572,11 @@ tacky::type tacky_matrix_ownevents {
             $self TakeBack $chat $evid
         }
     }
+
+    # Whether all of a reaction goes sealed: between XMPP accounts. Through a
+    # gateway its relation, the emoji in it, stands beside the ciphertext
+    # (sendqueue PlanEncrypt).
+    method ReactsSealed {chat} { expr {[$bridge claims $chat] eq "0"} }
 
     # Our reaction event EVID taken back.
     method TakeBack {chat evid} {

@@ -161,7 +161,7 @@ tacky::type tacky_messagestore {
         idlookup {
             resolveReply ownTargetTs markerTargetTs addAlias aliasesRow resolveTargetTs
             refTargetTs holdsAnyId serverIdTs stampTaken rowFacts rowAt wireIdAt idAt stampOf
-            rowByTarget rowsByTarget aliasesOf aliasOf rowByOwnId
+            rowByTarget rowsByTarget aliasesOf aliasOf rowByOwnId ownStates
         }
         sendstates {
             markUploaded markUploadFailed setP2pRow clearFailReason failStaleP2pOffers

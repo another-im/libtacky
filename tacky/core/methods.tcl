@@ -998,8 +998,8 @@ namespace eval ::tacky::core::wire {
         mam/set_prefs {always list never list}
         message/delete {ids list}
         message/delete_files {files list_int}
-        message/edit {actions list_dict responses list spoiler bool}
-        message/forward {files list_int}
+        message/edit {actions list_dict require_encryption bool responses list spoiler bool}
+        message/forward {files list_int require_encryption bool}
         message/goto {date int general bool limit int}
         message/goto_reply {limit int}
         message/history {after int before int general bool limit int}
@@ -1007,14 +1007,17 @@ namespace eval ::tacky::core::wire {
         message/media {before int limit int}
         message/own_read {count bool}
         message/p2p_target {size int}
-        message/resend {plaintext bool}
+        message/react {require_encryption bool}
+        message/resend {plaintext bool require_encryption bool}
+        message/retry {require_encryption bool}
+        message/retry_upload {require_encryption bool}
         message/search {before int limit int}
-        message/send {actions list_dict link_preview bool mentions list_dict responses list silent bool spoiler bool}
+        message/send {actions list_dict link_preview bool mentions list_dict require_encryption bool responses list silent bool spoiler bool}
         message/send_album {files list_dict mentions list_dict require_encryption bool silent bool}
-        message/send_contact {silent bool tel list}
+        message/send_contact {require_encryption bool silent bool tel list}
         message/send_file {animation bool duration int height int mentions list_dict require_encryption bool silent bool spoiler bool thumb-height int thumb-width int width int}
-        message/send_location {accuracy double lat double lon double silent bool}
-        message/set_caption {mentions list_dict}
+        message/send_location {accuracy double lat double lon double require_encryption bool silent bool}
+        message/set_caption {mentions list_dict require_encryption bool}
         message/threads {general bool light bool}
         message/upload_file {encrypt bool id int}
         message/upload_slot {own bool size int}
@@ -1066,7 +1069,7 @@ namespace eval ::tacky::core::wire {
         otr/verify {value bool}
         ox/ensure {new bool}
         ox/set_enabled {value bool}
-        polls/send {allow_multiple bool deadline int emojis list hide_results bool options list silent bool}
+        polls/send {allow_multiple bool deadline int emojis list hide_results bool options list require_encryption bool silent bool}
         polls/vote {choices list_int}
         presence/set {follow_mood bool priority int}
         presence/set_idle {since int}
@@ -1098,7 +1101,7 @@ namespace eval ::tacky::core::wire {
         stickers/add_files {paths list}
         stickers/catalogue {pages int refresh bool}
         stickers/create_pack {files list_dict}
-        stickers/send {silent bool}
+        stickers/send {require_encryption bool silent bool}
         storage/close_main {cancel bool}
         storage/export {passwords bool}
         storage/import {enable bool}
@@ -1111,6 +1114,9 @@ namespace eval ::tacky::core::wire {
         vcard/set {email list impp list tel list urls list}
         vcard/set_fields {email list tel list}
         verify/start {device int}
+        webxdc/send_app {require_encryption bool}
+        webxdc/send_realtime {require_encryption bool}
+        webxdc/send_update {require_encryption bool}
         webxdc/updates {since int}
     }
     variable jidargs {

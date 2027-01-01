@@ -658,6 +658,40 @@ test ox-turned-off-for-a-chat-what-waited-fails {
     list $out [dict get $r server_status] [dict get $r fail_reason] [llength $::oxf::Dropped]
 } -result {pending failed encrypt 0}
 
+test ox-encrypted-or-not-at-all {
+    require_encryption in a chat set to OpenPGP: a line, a correction, a reaction, an app's update and realtime data are taken and go sealed; one still waiting for keys when the chat is switched to the clear fails `not_encrypted`, a retry of it waits for the keys again, and nothing is in the clear
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c omemo set_enabled -jid bob@example.org -value 0
+    ::oxf::say c one -require_encryption 1
+    set ts [dict get [::oxf::last c bob@example.org] timestamp]
+    set id [row_id_of c bob@example.org $ts]
+    c message edit -chat bob@example.org -id $id -body two -require_encryption 1
+    c message react -chat bob@example.org -id $id -emoji \U1f44d -require_encryption 1
+    c webxdc send_update -jid bob@example.org -app_id app -payload 1 -require_encryption 1
+    c webxdc send_realtime -jid bob@example.org -app_id app -data x -require_encryption 1
+    ::oxf::pump
+    set out [lmap d $::oxf::Dropped { llength [xsearch [lindex $d 1] openpgp -ns $::NS] }]
+    set n [llength $::oxf::Dropped]
+    # One that waits for the keys of a contact who says nothing.
+    set ::oxf::Mute carol@example.org
+    c omemo set_enabled -jid carol@example.org -value 0
+    c ox set_enabled -jid carol@example.org -value 1
+    c message send -chat carol@example.org -body secret -require_encryption 1
+    lappend out [dict get [::oxf::last c carol@example.org] server_status]
+    c ox set_enabled -jid carol@example.org -value 0
+    ::oxf::pump
+    foreach again {0 1} {
+        if {$again} {
+            c message retry -chat carol@example.org -id [dict get [::oxf::shown c carol@example.org] id]
+            ::oxf::pump
+        }
+        set r [::oxf::last c carol@example.org]
+        lappend out [dict get $r server_status] [dict get $r fail_reason]
+    }
+    lappend out [expr {[llength $::oxf::Dropped] - $n}]
+} -result {1 1 1 1 1 pending failed not_encrypted pending {} 0}
+
 test ox-a-pin-a-timer-an-app-and-a-call-invite-are-sealed-too {
     what other modules write to a chat goes under its encryption: a message pinned for both, a disappearing timer, a web app's update; each is one <openpgp/> with nothing of it beside, and does its work at the other end. With OpenPGP turned off none of them goes, in the clear or at all
 } {*}$::oxf::common -body {

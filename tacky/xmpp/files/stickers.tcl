@@ -1065,7 +1065,8 @@ tacky::type tacky_stickers {
         if {[dict getdef $args -reply_to_id ""] ne ""} { lappend reply -reply_to_id [dict get $args -reply_to_id] }
         $client message send -acc [dict get $args -acc] -chat $chat -body $name \
             -sticker [dict create pack $packId attachment $att] \
-            -silent [dict getdef $args -silent 0] {*}$reply
+            -silent [dict getdef $args -silent 0] \
+            -require_encryption [dict getdef $args -require_encryption 0] {*}$reply
     }
 
     # -- the account's own node ----------------------------------------------

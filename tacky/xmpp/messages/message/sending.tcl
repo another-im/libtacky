@@ -11,8 +11,8 @@ if 0 {
 
     The face:
       send ARGS             the wire's `send`; -attach_ts, -attach_ref,
-                            -location, -content and -sticker are the
-                            library's own
+                            -location, -content, -sticker and
+                            -sealed_only are the library's own
       send_location, send_contact ARGS   the wire's
       linkOf OID            the link whose preview the row waits for, or ""
       linkGone OID          its words name the link no more
@@ -112,7 +112,7 @@ tacky::type tacky_message_sending {
     method send {args} {
         set args [$message RowArgs $args 0 -reply_to_id -reply_ts]
         array set opts {-mentions {} -silent 0 -link_preview 1 -thread "" -thread_parent "" -reply_ts ""
-            -attach_ts "" -attach_ref "" -location "" -content "" -sticker ""}
+            -attach_ts "" -attach_ref "" -location "" -content "" -sticker "" -require_encryption 0 -sealed_only 0}
         array set opts $args
         CheckThreadParent opts
         # XEP-0439: the buttons the message offers, checked
@@ -135,6 +135,9 @@ tacky::type tacky_message_sending {
         foreach k {-thread -thread_parent -reply_ts -attach_ts -attach_ref -location -content -sticker} {
             if {![dict exists $args $k]} { dict unset given $k }
         }
+        # A secret chat's and a carrier's goes encrypted or not at all by itself.
+        dict unset given -require_encryption
+        dict unset given -sealed_only
         set private [$message writers private $opts(-chat)]
         if {$private ne ""} { return [$client $private Send {*}[ReplyTsOut $given]] }
         set opts(-mentions) [XmlTextMentions $opts(-body) $opts(-mentions)]
@@ -143,8 +146,13 @@ tacky::type tacky_message_sending {
         dict set given -body $opts(-body)
         # An encrypted Matrix chat (matrix.tcl): Megolm through its gateway.
         set writer [$message writers other $opts(-chat)]
-        if {$writer ne ""} { return [$client $writer Send {*}[ReplyTsOut $given]] }
+        if {$writer ne ""} {
+            if {[$message writers of $opts(-chat)] ne ""} { dict set given -require_encryption $opts(-require_encryption) }
+            return [$client $writer Send {*}[ReplyTsOut $given]]
+        }
         $message RefuseRoomAddress send $opts(-chat)
+        set sealedOnly [string is true -strict $opts(-require_encryption)]
+        if {$sealedOnly} { $message sealedonly need send $opts(-chat) }
         set checked [CheckMentions $opts(-body) $opts(-mentions)]
         if {[IsRoomChatJid $opts(-chat)]} {
             lassign [PlainNickMentions $opts(-body) $checked] opts(-body) checked
@@ -157,6 +165,15 @@ tacky::type tacky_message_sending {
         lassign [$message DeriveAddressing $opts(-chat)] msgType toJid fromJid fromRes
         set asked [$message sealing asksFirst $opts(-chat)]
         set encMode [$message sealing mode $opts(-chat) $msgType]
+        # Encrypted or not at all (sealedonly.tcl), kept before the row is
+        # there. -sealed_only: a caption of a file sent so, which follows by
+        # itself: its caller is gone, so its row says that it did not go.
+        set barred 0
+        if {$sealedOnly || $opts(-sealed_only)} {
+            set barred [expr {![Encrypts $encMode]}]
+            if {$barred && $sealedOnly} { $message sealedonly refuse send $opts(-chat) }
+            $message sealedonly mark $oid $opts(-chat)
+        }
         # The message, and the row beside what is the message's own.
         set out [dict create chat $opts(-chat) to $toJid type $msgType id $oid enc $encMode \
             body $opts(-body) reply_id "" reply_to "" quote_end 0 extra {} outside {} \
@@ -193,7 +210,7 @@ tacky::type tacky_message_sending {
                 && $opts(-attach_ts) eq ""} {
             # While the contact is asked about once more the line may yet go
             # in the clear, where the preview goes as in any such chat.
-            lassign [$self Link $opts(-body) [if {$asked} {dict replace $out enc ""} else {set out}]] linkMeta linkLater
+            lassign [$self Link $opts(-body) [if {$asked && !$sealedOnly} {dict replace $out enc ""} else {set out}]] linkMeta linkLater
         }
         dict lappend out extra {*}[linkmeta::nodes $linkMeta]
 
@@ -208,7 +225,11 @@ tacky::type tacky_message_sending {
         set status pending
         set failReason ""
         set failText ""
-        if {!$stickerLater && $linkLater eq "" && !$behind} {
+        if {$barred} {
+            set status failed
+            set failReason $::tacky_message_sealedonly::REASON
+            set failText $::tacky_message_sealedonly::WORDS
+        } elseif {!$stickerLater && $linkLater eq "" && !$behind} {
             try {
                 set built [$message compose wire $out]
             } trap TACKY_OMEMO_NOT_READY {emsg} {
@@ -467,7 +488,8 @@ tacky::type tacky_message_sending {
         set name [string range [string trim [dict getdef $args -name ""]] 0 255]
         if {$name ne ""} { dict set loc description $name }
         $self send -acc [dict get $args -acc] -chat [dict get $args -jid] \
-            -body [LocationBody $loc] -location $loc -silent [dict getdef $args -silent 0]
+            -body [LocationBody $loc] -location $loc -silent [dict getdef $args -silent 0] \
+            -require_encryption [dict getdef $args -require_encryption 0]
     }
 
     # A contact card (https://ns.another.im/contact/0, docs/protocol/contact-0.md, since
@@ -480,7 +502,7 @@ tacky::type tacky_message_sending {
             [dict getdef $args -name ""] [dict getdef $args -tel {}]]
         if {$card eq ""} { error "message send_contact: a card names a JID or a phone" }
         $self send -chat [dict get $args -jid] -body [content::contact_body $card] \
-            -silent [dict getdef $args -silent 0] \
+            -silent [dict getdef $args -silent 0] -require_encryption [dict getdef $args -require_encryption 0] \
             -content [dict create nodes [list [content::contact_node $card] \
                 [content::fallback_node https://ns.another.im/contact/0]] columns [dict create contact $card]]
     }

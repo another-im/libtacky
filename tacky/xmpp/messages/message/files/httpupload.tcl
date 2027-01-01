@@ -24,9 +24,8 @@ if 0 {
           one that went up in the clear is told to nobody when the chat is
           encrypted by now: it goes up again, encrypted, or the row fails
 
-    require_encryption: a row sent so is kept by its id until its files are
-    up, in the store too (module message_sealed_only, id -> chat), and stops
-    at both looks unless its chat is known to be encrypted.
+    A row of require_encryption (sealedonly.tcl) stops at both looks unless
+    its chat is known to be encrypted.
 
     The face, for hosts:
       send_file, uploaded, retry_upload, pending_uploads
@@ -35,7 +34,7 @@ if 0 {
       put ID CHAT ENC PATH NAME CMD ONERROR     the one place a file goes up
       done CHAT OID TS PATH ATT ENC DIRECT URL ?TEXT?
                                 an upload's end, URL "" for one that failed
-      fail CHAT OID TS ?TEXT? ?DIRECT?          the row fails, and is told
+      fail CHAT OID TS ?TEXT? ?DIRECT? ?REASON?   the row fails, and is told
     a row's way, each told as it is stored:
       newRow MSG ENC            a row with files begins, written under ENC: its
                                 stamp
@@ -48,15 +47,11 @@ if 0 {
       rowWaits, clearWaits ...  1 while a room has not said what it is
       clearStops CHAT OID TS ATT AGAIN   1 when a file in the clear goes no
                                 further; AGAIN runs if it may after all
-      needSealed WHAT CHAT      an error unless CHAT is known as encrypted;
-                                notSealed is that error
-      sealedMark OID CHAT, sealedStops OID CHAT TS, sealedFails OID CHAT TS ENC
-                                require_encryption's rows
 
     Asked of the module, what decides: sealing mode, sealing mustEncrypt,
     sealing encryptsNow, sealing raise, sealing notOpenpgp, sealing openpgpChosen, sealing stamp (what the
     chat is), UploadEncrypt, UploadHide, UploadPeer (how a file goes),
-    lobby pending, lobby defer, lobby marks, lobby uploadGo, lobby away, lobby written (what
+    sealedonly, lobby pending, lobby defer, lobby marks, lobby uploadGo, lobby away, lobby written (what
     waits for a room), RefuseSecret, RefuseRoomAddress, PrivateChat,
     writers of, writers carrier, writers carried (whose chat it is). The rest: the stanza
     (compose wire, RetrySend, WriteOrFail, MarkWired, DeriveAddressing,
@@ -73,11 +68,6 @@ tacky::type tacky_message_httpupload {
     variable client
     variable message
     variable store
-
-    typevariable SEALED_ONLY message_sealed_only
-    # The rows of require_encryption whose files are not up yet: own id ->
-    # chat; "-" until they are read from the store.
-    variable SealedOnlyRows -
 
     constructor {args} {
         $self configurelist $args
@@ -134,7 +124,7 @@ tacky::type tacky_message_httpupload {
         $message RefuseRoomAddress send_file $chatJid
         $message writers refuse $chatJid "a file"
         set sealedOnly [string is true -strict $opts(-require_encryption)]
-        if {$sealedOnly} { $self needSealed send_file $chatJid }
+        if {$sealedOnly} { $message sealedonly need send_file $chatJid }
         # A file of no bytes is refused before any row: a host whose bridge
         # lost the bytes on the way (Android's file_put once handed over an
         # empty file) would otherwise send an empty attachment for good.
@@ -153,8 +143,8 @@ tacky::type tacky_message_httpupload {
         set encMode [$message sealing [expr {$link ? "mode" : "uploadMode"}] $chatJid $msgType]
         # Before the row is there, so that there is no moment at which it is
         # and is not held to it. A send that fails below leaves a mark of no
-        # row, dropped at the next start (SealedRows).
-        if {$sealedOnly} { $self sealedMark $oid $chatJid }
+        # row, dropped in time.
+        if {$sealedOnly} { $message sealedonly mark $oid $chatJid }
         # Internal (send_album): the file whose message this one's follows.
         $message albums after $oid $opts(-after)
         set att [ShareAttachment -path $opts(-path) -name $opts(-name) \
@@ -176,6 +166,7 @@ tacky::type tacky_message_httpupload {
         if {$caption ne ""} {
             set attach [dict create state wait form file caption $caption \
                 reply_ts $opts(-reply_ts) silent $silent mentions $mentions]
+            if {$sealedOnly} { dict set attach sealed_only 1 }
             # Internal (send_album): the own ids of the album's other
             # files, whose messages the caption follows too.
             if {[llength $opts(-caption_after)]} {
@@ -210,7 +201,7 @@ tacky::type tacky_message_httpupload {
     method begin {chatJid oid ts path att encMode} {
         if {![IsRoomChatJid $chatJid]} {
             if {[$self rowWaits $chatJid $oid $ts $encMode begin $path $att]} return
-            if {[$self sealedStops $oid $chatJid $ts]} return
+            if {[$message sealedonly stops $oid $chatJid $ts]} return
             set encMode [$message sealing raise $chatJid $oid $ts $encMode uploading]
         }
         # A file goes direct when directs target names a device;
@@ -277,7 +268,7 @@ tacky::type tacky_message_httpupload {
     # nothing in the clear (a row stamped so before its room was known as
     # encrypted, retried): no byte goes up.
     method start {chatJid oid ts path att encMode {direct 1}} {
-        if {[$self sealedStops $oid $chatJid $ts]} return
+        if {[$message sealedonly stops $oid $chatJid $ts]} return
         if {[$self rowWaits $chatJid $oid $ts $encMode file $path $att $direct]} return
         if {$encMode ne "omemo" && [$message sealing mustEncrypt $chatJid]} {
             $self fail $chatJid $oid $ts "the channel is encrypted; send the file again"
@@ -347,10 +338,11 @@ tacky::type tacky_message_httpupload {
     # fail_reason `cancelled`: no failure to show them. retry_upload takes
     # either.
     # $direct: what the <Status> says of a direct send (directs status).
-    method fail {chatJid oid ts {text ""} {direct {}}} {
+    # $reason: a fail_reason of another kind (sealedonly.tcl).
+    method fail {chatJid oid ts {text ""} {direct {}} {reason ""}} {
         # Told only when a row changed: one retracted or moved on meanwhile
         # is not failed now.
-        set reason [expr {$text eq "cancelled" ? "cancelled" : "upload"}]
+        if {$reason eq ""} { set reason [expr {$text eq "cancelled" ? "cancelled" : "upload"}] }
         # Its room did not say what it is (lobby wake): room_unknown, as a
         # line's row.
         if {[string match "* $::tacky_message::ROOM_UNKNOWN" $text]} {
@@ -398,6 +390,7 @@ tacky::type tacky_message_httpupload {
     # file; the row fails where that is gone (or for a MUX channel).
     method clearStops {chatJid oid ts att again} {
         if {[$self clearWaits $chatJid $again [mymethod fail $chatJid $oid $ts] $ts]} { return 1 }
+        if {[$message sealedonly stops $oid $chatJid $ts]} { return 1 }
         if {[$message sealing mustEncrypt $chatJid]} {
             $self fail $chatJid $oid $ts "the room is encrypted now; send the file again"
             return 1
@@ -410,72 +403,6 @@ tacky::type tacky_message_httpupload {
             $self fail $chatJid $oid $ts "the chat is encrypted now, and the file is not on this device: send it again"
         }
         return 1
-    }
-
-    # -- encrypted or not at all (send_file and send_album -require_encryption,
-    # since 1.5-rc3) --------------------------------------------------------
-    #
-    # Whether what is sent to $chatJid now goes encrypted, and that is known:
-    # not while a room has not said what it is.
-    method SealedNow {chatJid} {
-        if {[$message sealing openpgpChosen $chatJid]} { return 1 }
-        if {[$message lobby pending $chatJid] || [catch {$client omemo ChatState $chatJid} st]} { return 0 }
-        expr {[dict get $st enabled] && [dict get $st reason] ne "mode_pending"}
-    }
-    # The refusal of a call that asks for encryption where it is not known.
-    method notSealed {what chatJid} {
-        return -code error -errorcode {TACKY_MESSAGE SEND NOT_ENCRYPTED} \
-            "$what: $chatJid is not encrypted, or has not said yet whether it is: nothing was sent"
-    }
-    method needSealed {what chatJid} { if {![$self SealedNow $chatJid]} { $self notSealed $what $chatJid } }
-    # A row sent so, its files not up yet, is kept in the store as well: a
-    # retry after a restart is held to it. What went on is encrypted by its
-    # row's stamp and never sent in the clear. A row that cannot be kept so is
-    # not sent: the call fails.
-    method sealedMark {oid chatJid} {
-        $self SealedRows
-        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] $SEALED_ONLY $oid $chatJid]]
-        dict set SealedOnlyRows $oid $chatJid
-    }
-    # The last look, its files up and its message to go under $encMode: held
-    # to it no more, or 1 and the row failed where that is the clear.
-    method sealedFails {oid chatJid ts encMode} {
-        if {![dict exists [$self SealedRows] $oid]} { return 0 }
-        if {![Encrypts $encMode]} {
-            $self fail $chatJid $oid $ts "the chat is not encrypted: nothing was sent"
-            return 1
-        }
-        dict unset SealedOnlyRows $oid
-        tacky::kept::drop $client $SEALED_ONLY $oid
-        return 0
-    }
-    # 1 when $oid is one of them and its chat is not, or no more, known to be
-    # encrypted: the row failed.
-    method sealedStops {oid chatJid ts} {
-        if {![dict exists [$self SealedRows] $oid] || [$self SealedNow $chatJid]} { return 0 }
-        $self fail $chatJid $oid $ts "the chat is not encrypted: nothing was sent"
-        return 1
-    }
-    # Read the first time it is asked. A store that cannot be read is an
-    # error here, not an empty table: nothing goes up on a guess.
-    method SealedRows {} {
-        if {$SealedOnlyRows ne "-"} { return $SealedOnlyRows }
-        set kept [[$client store] module_prefix [$client account_id] $SEALED_ONLY ""]
-        # Kept only once read whole: a store that fails on a row fails the
-        # next question too, and no file is taken for one free to go clear.
-        set rows [dict create]
-        foreach {id chat} $kept {
-            set chat [encoding convertfrom utf-8 $chat]
-            # One deleted, or gone on, needs it no more.
-            set row [$store rowByOwnId $chat $id]
-            if {$row ne "" && [dict get $row server_status] in {uploading failed}} {
-                dict set rows $id $chat
-            } else {
-                tacky::kept::drop $client $SEALED_ONLY $id
-            }
-        }
-        return [set SealedOnlyRows $rows]
     }
 
     # A row's file is up at $url, or with "" is not, for $text's reason: the
@@ -491,7 +418,7 @@ tacky::type tacky_message_httpupload {
         # One of several files, whose message goes after another's.
         if {[$message albums turn $chatJid $oid $ts \
                 [mymethod Arrived $chatJid $oid $ts $att $encMode $url $text]]} return
-        if {[$self sealedStops $oid $chatJid $ts]} return
+        if {[$message sealedonly stops $oid $chatJid $ts]} return
         $message writers refuse $chatJid "a file"
         # One that went up encrypted goes on so (a host's, whose row may
         # have been made in the clear).
@@ -508,7 +435,7 @@ tacky::type tacky_message_httpupload {
             set encMode openpgp
         }
         # Only now: what waited above comes here again and is asked again.
-        if {[$self sealedFails $oid $chatJid $ts $encMode]} return
+        if {[$message sealedonly fails $oid $chatJid $ts $encMode]} return
         $self SendShare $chatJid $oid $ts $ownRow $att $encMode $url
     }
 
@@ -644,9 +571,21 @@ tacky::type tacky_message_httpupload {
         array set opts $args
         set chatJid $opts(-chat)
         set carrier [$message writers by $chatJid RetryUpload]
-        if {$carrier ne ""} { return [$client $carrier RetryUpload $chatJid $opts(-timestamp)] }
+        if {$carrier ne ""} {
+            if {[string is true -strict [dict getdef $args -require_encryption 0]]
+                    && $carrier ne [$message writers private $chatJid]} {
+                set raw [$store rowAt $chatJid $opts(-timestamp)]
+                if {$raw ne ""} { $message sealedonly hold $chatJid $raw }
+            }
+            return [$client $carrier RetryUpload $chatJid $opts(-timestamp)]
+        }
         $message writers refuse $chatJid "a file"
         set ts $opts(-timestamp)
+        if {[string is true -strict [dict getdef $args -require_encryption 0]]} {
+            $message sealedonly need retry_upload $chatJid
+            set raw [$store rowAt $chatJid $ts]
+            if {$raw ne ""} { $message sealedonly hold $chatJid $raw }
+        }
         $message lobby retried $chatJid $ts
         set row [lindex [$store get ids $chatJid [list $ts]] 0]
         if {$row eq "" || ![dict exists $row content] \

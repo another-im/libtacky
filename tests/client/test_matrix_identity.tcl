@@ -1180,4 +1180,37 @@ test matrix-identity-a-retraction-that-nobody-could-read \
             [expr {[llength [::mgx::wrote c event $::mgx::NS]] - $n}] [dict get [lindex [::mgx::rows d $::mgx::JULIET] end] retracted]
     } -result [list [list [list retract matrix "no device of @romeo:montague.lit is trusted; verify or trust one, then send again"]] 0 0]
 
+# Encrypted or not at all (test_sealed_only.tcl) says not_encrypted of a room in
+# the clear; of an encrypted one the word is this suite's.
+test matrix-identity-and-encrypted-or-not-at-all \
+    {a line and a correction with require_encryption: to bob, whose identity changed, they say identity_changed, sent again too; in carol's chat, whose room turns out in the clear, not_encrypted; nothing of either goes} \
+    {*}$::mxi::common -body {
+        ::mxg::up c
+        ::mxi::verified
+        set ts [c message send -chat $::mxg::BOBJID -body "one"]
+        ::mxg::pump
+        set id [row_id_of c $::mxg::BOBJID $ts]
+        ::mxi::replace
+        ::mxg::devicesChanged
+        ::mxg::pump
+        set n [::mxi::out]
+        set out {}
+        set carol carol%matrix.org@$::mxg::GW
+        ::mxg::newRoom $carol 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        set old [c message send -chat $carol -body "old"]
+        foreach {chat line} [list $carol [row_id_of c $carol $old] $::mxg::BOBJID $id] {
+            set ::_emitted {}
+            c message edit -chat $chat -id $line -body "changed" -require_encryption 1
+            set ts [c message send -chat $chat -body "two" -require_encryption 1]
+            set two [row_id_of c $chat $ts]
+            ::mxg::pump
+            lappend out [lindex [::mxg::field c $chat fail_reason] end] \
+                [lmap e [::mxg::events message <EditRefused>] { dict get $e -condition }]
+            c message retry -chat $chat -id $two
+            ::mxg::pump
+            lappend out [lindex [::mxg::field c $chat fail_reason] end]
+        }
+        lappend out [expr {[::mxi::out] - $n}]
+    } -result {not_encrypted not_encrypted not_encrypted identity_changed identity_changed identity_changed 0}
+
 cleanupTests

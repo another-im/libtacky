@@ -21,6 +21,7 @@ and elements are read into, and written from, is in `content/`.
 | `replies.tcl` | what a reply of ours names and quotes (XEP-0461), and the quote of one that could not leave yet |
 | `shares.tcl` | how a file is told of in a message (XEP-0385, XEP-0447, XEP-0448): in the clear, in an envelope, beside a ciphertext |
 | `sealing.tcl` | which encryption a message or a file goes under, by the chat as it is now, and who makes it; the last gates |
+| `sealedonly.tcl` | `require_encryption`: what goes encrypted or not at all, kept over restarts and retries |
 | `writers.tcl` | who writes a chat's messages: the message module, a secret chat's module, one whose own events its lines are, or one that carries the chat |
 | `lobby.tcl` | what waits until a room has said what it is (mux-0 6.4): rows whose stamp may yet fall to the clear, uploads not begun |
 | `pmchats.tcl` | a room's private chat follows its occupant from nick to nick |

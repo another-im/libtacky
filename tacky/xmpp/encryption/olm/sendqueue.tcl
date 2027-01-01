@@ -105,6 +105,18 @@ tacky::type tacky_matrix_sendqueue {
         return 0
     }
 
+    # Whether a correction of the line OWN that waits, one of an earlier process
+    # too, is to go encrypted or not at all.
+    method sealedEdit {chat own} {
+        foreach k [$olmrows Keys job/*] {
+            set e [$olmrows Get $k]
+            set job [dict get $e job]
+            if {[dict get $e chat] eq $chat && [dict get $job kind] eq "edit" && [dict get $job target_oid] eq $own
+                    && [dict getdef $job sealed_only 0]} { return 1 }
+        }
+        return 0
+    }
+
     method Enqueue {chat job} {
         # A correction, a reaction or a retraction has no row that says it is
         # still to go, as a line has: it is kept until it went (Done).
@@ -185,6 +197,7 @@ tacky::type tacky_matrix_sendqueue {
         # (A file that failed behind the head leaves the head at its work.)
         if {$i == 0} { dict set SendBusy $chat 0 }
         if {$why ne "" && [dict get $job kind] in {message file location}} {
+            if {$why eq $::tacky_message_sealedonly::WORDS} { set reason $::tacky_message_sealedonly::REASON }
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] $reason 0 $why
         }
@@ -343,6 +356,12 @@ tacky::type tacky_matrix_sendqueue {
         # encryption): the job fails and nothing is written.
         if {[$chatrooms ChatWasEncrypted $chat]} {
             $self Done $chat $job "the gateway names this encrypted chat's room unencrypted or unknown; not sent in the clear"
+            return
+        }
+        # Encrypted or not at all (message sealedonly.tcl): a room taken for
+        # an encrypted one until it was heard of.
+        if {[dict getdef $job sealed_only 0] || [$client message sealedonly held $oid]} {
+            $self Done $chat $job $::tacky_message_sealedonly::WORDS
             return
         }
         if {[dict get $job kind] eq "file"} {

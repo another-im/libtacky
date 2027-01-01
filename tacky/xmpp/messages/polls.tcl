@@ -103,7 +103,7 @@ tacky::type tacky_polls {
 
     tackymethod send {args} {
         array set opts {-question "" -options {} -emojis {} -description ""
-            -allow_multiple 0 -hide_results 0 -deadline 0 -silent 0}
+            -allow_multiple 0 -hide_results 0 -deadline 0 -silent 0 -require_encryption 0}
         array set opts $args
         set q [string trim $opts(-question)]
         if {$q eq "" || [string length $q] > $MaxQuestion} {
@@ -148,7 +148,7 @@ tacky::type tacky_polls {
             dict set poll deadline [expr {wide($deadline)}]
         }
         $client message send -chat $opts(-jid) -body [FallbackBody $poll] \
-            -silent $opts(-silent) \
+            -silent $opts(-silent) -require_encryption $opts(-require_encryption) \
             -content [dict create nodes [list [PollNode $poll] [PollFallback]] \
                 columns [dict create poll $poll] \
                 outside [list [j store -ns urn:xmpp:hints]]]

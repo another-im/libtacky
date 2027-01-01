@@ -176,6 +176,10 @@ tacky::type tacky_message_sealing {
     method encryptsNow {chatJid oid} {
         if {[dict exists $PlainByUser $oid]} { return 0 }
         if {[IsRoomChatJid $chatJid]} { return [expr {[catch {$client omemo IsEnabled $chatJid} on] || $on}] }
+        # Under OMEMO as soon as the chat is, for one that goes no other way.
+        if {[$message sealedonly held $oid]} {
+            return [expr {[catch {$self mode $chatJid [lindex [$message DeriveAddressing $chatJid] 0]} m] || $m eq "omemo"}]
+        }
         # By the user's switch, or for a contact who has shown OMEMO; the
         # default for one not known yet makes no old line an encrypted one.
         expr {[catch {

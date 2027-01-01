@@ -67,6 +67,9 @@ if 0 {
       fallback_body           the body beside a ciphertext in place of omemo's,
                               which "" leaves as it is
       spoiler                 XEP-0382: its hint, "" for none
+      sealed_only 1           encrypted or not at all (sealedonly.tcl), as a row
+                              held so is without it: of what 0.3 leaves beside
+                              its ciphertext, no words of the writer's
       eph_ttl                 XEP-0466: the timer, else the row's or the chat's
 
     Asked of the module: sealing (what may go in the clear, who seals), lobby,
@@ -380,8 +383,11 @@ tacky::type tacky_message_compose {
         if {$beside} { lappend nodes {*}[dict get $p attach] }
         lappend nodes {*}[dict get $msg outside]
         if {$beside} {
-            lappend nodes {*}[dict get $p reply] {*}[dict get $p thread] {*}[dict get $p spoiler] \
-                {*}[$self ShareBeside [dict get $msg share]] {*}$signals
+            set quiet [expr {[dict getdef $msg sealed_only 0] || [$message sealedonly held [dict get $msg id]]}]
+            # That it is a spoiler, without the hint.
+            set spoiler [if {$quiet && [llength [dict get $p spoiler]]} {list [SpoilerNode ""]} else {dict get $p spoiler}]
+            lappend nodes {*}[dict get $p reply] {*}[dict get $p thread] {*}$spoiler \
+                {*}[$self ShareBeside [dict get $msg share] $quiet] {*}$signals
         }
         set stanza [$self Stanza $msg $nodes]
         # What the envelope holds beside the body, for the record: 0.3 seals
@@ -479,10 +485,11 @@ tacky::type tacky_message_compose {
     # the size and the kind, not the name, from the upload slot request
     # (upload_hidden_slot `name`). A direct file's bare <jinglepub/> names
     # no file (the session id alone) and is sent whatever the setting says.
-    method ShareBeside {share} {
+    # QUIET (sealed_only) leaves the metadata out whatever it says.
+    method ShareBeside {share {quiet 0}} {
         if {![dict size $share]} { return {} }
         if {[dict getdef $share p2p 0]} { return [list [jinglepub_node $share]] }
-        if {![$message shares mayTell]} { return {} }
+        if {$quiet || ![$message shares mayTell]} { return {} }
         list [$message shares simsBare $share]
     }
 

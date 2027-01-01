@@ -193,6 +193,29 @@ test webxdc-omemo-an-update-waits-for-the-keys \
         list $early [llength $ms] [lindex $sh 2] [lindex $sh 4]
     } -result {0 1 0 {thread x}}
 
+test webxdc-omemo-encrypted-or-not-at-all \
+    {require_encryption: an update and realtime data while the peer's keys are not read yet are refused, nothing filed and nothing sent later; with the keys there both go sealed} \
+    {*}$::test::wxo::env -body {
+        ::test::wxo::up
+        set out {}
+        foreach keys {0 1} {
+            if {$keys} {
+                ::test::wxo::romeoOffers v2
+                c omemo ApplyDevicelist $::test::wxo::ROMEO v2 4242
+                c omemo envelope_check $::test::wxo::ROMEO
+                ::test::wxo::settle
+            }
+            foreach cmd {{send_update -payload 1} {send_realtime -data x}} {
+                lappend out [catch {c webxdc {*}$cmd -jid $::test::wxo::ROMEO -app_id $::test::wxo::APP -require_encryption 1} - o] \
+                    [dict getdef $o -errorcode ""]
+            }
+            ::test::wxo::settle
+            lappend out [lmap m [::test::wxo::toRomeo] { lindex [::test::wxo::shape $m] 2 }] \
+                [llength [c webxdc updates -jid $::test::wxo::ROMEO -app_id $::test::wxo::APP]]
+        }
+        set out
+    } -result {1 {TACKY_MESSAGE SEND NOT_ENCRYPTED} 1 {TACKY_MESSAGE SEND NOT_ENCRYPTED} {} 0 0 {} 0 {} {0 0} 1}
+
 test webxdc-omemo-a-legacy-only-peer-is-refused \
     {to a peer whose devices are on the 0.3 list alone, send_update and send_realtime refuse ({WEBXDC ENCRYPTED}) and nothing goes to the peer} \
     {*}$::test::wxo::env -body {

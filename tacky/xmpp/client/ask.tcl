@@ -71,6 +71,7 @@ tacky::type tacky_client_ask {
         sealsNow  {rule any   none 0   failed 0}
         sealedWith {rule any  none 0   failed 1}
         sealUnsaid {rule any  none 0   failed 1}
+        sealedEdit {rule any  none 0   failed 1}
         sealer    {rule value none ""  failed ""}
         untrusted {rule value none ""  failed ""}
         secret    {rule any   none 0   failed 0}
@@ -158,6 +159,9 @@ tacky::type tacky_client_ask {
     #                        encrypted, and is asked: what would go there in
     #                        the clear waits (message SealSaid). A failure is
     #                        a yes
+    #   sealedEdit CHAT OWN  a correction of our line OWN that is to go
+    #                        encrypted or not at all still waits with an
+    #                        owner. A failure is a yes: the line stays held
     #   sealer ENC           the command that seals a chat's messages in ENC
     #                        where the user chose it ("" : it is off, and
     #                        the message ends there, never in the clear)

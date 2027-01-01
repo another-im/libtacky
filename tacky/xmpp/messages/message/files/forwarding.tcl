@@ -15,7 +15,7 @@ if 0 {
     goes up encrypted instead.
 
     The face:
-      forward -chat CHAT -id ID -to CHAT ?-files PLACES?   the wire method:
+      forward -chat CHAT -id ID -to CHAT ?-files PLACES? ?-require_encryption 1?   the wire method:
                                    the forwarded row's stamp
       wire CHAT HEADER BODY SHARE ENC   {body nodes}: how one goes out, for
                                    a row sent again too
@@ -104,6 +104,9 @@ tacky::type tacky_message_forwarding {
         }
         set row [$store rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq ""} { error "no such message" }
+        set sealedOnly [expr {[string is true -strict [dict getdef $args -require_encryption 0]]}]
+        if {$carrier ne "" && [$message writers of $opts(-to)] eq ""} { set sealedOnly 0 }
+        if {$sealedOnly} { $message sealedonly need forward $opts(-to) }
         set target   $opts(-to)
         set origBody [dict get $row body]
         set origFrom [dict get $row from_jid]
@@ -173,7 +176,7 @@ tacky::type tacky_message_forwarding {
         if {!$first} { set header [dict replace $header orig_id "" orig_sid "" orig_by ""] }
         if {[llength $shares] < 2} {
             return [$self One $target $header $origBody \
-                [lindex $shares 0] $carrier]
+                [lindex $shares 0] $carrier $sealedOnly]
         }
         set n [llength $shares]
         set i 0
@@ -181,7 +184,7 @@ tacky::type tacky_message_forwarding {
         foreach share $shares {
             incr i
             set ts [$self One $target $header \
-                [if {$i == $n} {string cat $origBody}] $share $carrier]
+                [if {$i == $n} {string cat $origBody}] $share $carrier $sealedOnly]
             set header [dict replace $header orig_id "" orig_sid "" orig_by ""]
         }
         return $ts
@@ -189,15 +192,21 @@ tacky::type tacky_message_forwarding {
 
     # One forward of `forward`: $origBody with $share (a ForwardShares
     # element, or {} for none) under $header, into $target. Answers the
-    # forwarded row's stamp.
-    method One {target header origBody share carrier} {
+    # forwarded row's stamp. $sealedOnly: encrypted or not at all, so never a
+    # file put up again in the clear, and it waits for the word of a contact
+    # asked about once more.
+    method One {target header origBody share carrier {sealedOnly 0}} {
         if {$carrier ne ""} {
-            return [$client $carrier Forward $target $header $origBody $share]
+            return [$client $carrier Forward $target $header $origBody $share {*}[if {$sealedOnly} {list 1}]]
         }
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$message DeriveAddressing $target] msgType toJid fromJid fromRes
-        set encMode [$message sealing uploadMode $target $msgType]
+        set encMode [$message sealing [expr {$sealedOnly ? "mode" : "uploadMode"}] $target $msgType]
+        if {$sealedOnly} {
+            if {![Encrypts $encMode]} { $message sealedonly refuse forward $target }
+            $message sealedonly mark $oid $target
+        }
         # The row says what the readers are told.
         set header [$self Shown $target $header]
 

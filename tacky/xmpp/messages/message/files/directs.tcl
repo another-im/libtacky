@@ -114,8 +114,10 @@ tacky::type tacky_message_directs {
 
     # A row's file offered to the device $target, encrypted exactly when its
     # message is ($encMode): the one place a direct transfer starts. 0 when it
-    # could not; its end goes to $cmd.
+    # could not; its end goes to $cmd. One that would go in the clear against
+    # require_encryption is over: 1, its row failed.
     method offer {chatJid oid ts target path att encMode cmd} {
+        if {[$message sealedonly fails $oid $chatJid $ts $encMode]} { return 1 }
         $client jinglefile send -id $ts -chat $chatJid -oid $oid -to $target -path $path -att $att \
             -encrypt [Encrypts $encMode] -command $cmd
     }
@@ -277,6 +279,7 @@ tacky::type tacky_message_directs {
                 || ![dict exists $row content] || [dict get $row content type] ne "media"} {
             error "send_direct: no failed file at $opts(-timestamp)"
         }
+        if {[$message sealedonly held [dict get $row own_id]]} { $message sealedonly need send_direct $chatJid }
         set atts [dict get $row content attachments]
         if {[llength $atts] != 1} { error "send_direct: an album goes by upload only" }
         set att [dict remove [lindex $atts 0] url]
@@ -339,6 +342,7 @@ tacky::type tacky_message_directs {
         set body [p2p_fallback_body [dict get $share name]]
         set encMode [$message sealing raise $chatJid $oid $ts $encMode pending]
         if {[$message sealing notOpenpgp $chatJid $encMode]} { set encMode openpgp }
+        if {[$message sealedonly fails $oid $chatJid $ts $encMode]} return
         set out [dict create chat $chatJid to $toJid type $msgType id $oid enc $encMode body $body \
             reply_id $replyId reply_to $replyTo share $share thread $thread thread_parent $threadParent \
             {*}[SpoilerMore $ownRow]]

@@ -603,14 +603,28 @@ tacky::type tacky_webxdc {
         return clear
     }
 
+    # -require_encryption: an update and realtime data have no row that could
+    # say later that they did not go, so what is not sealed at once is refused,
+    # while the keys are still fetched too.
+    method SealedOnly {args what chat how} {
+        if {![string is true -strict [dict getdef $args -require_encryption 0]]} { return 0 }
+        if {$how eq "clear"} { $client message sealedonly refuse "webxdc $what" $chat }
+        if {$how ne "seal"} {
+            return -code error -errorcode {TACKY_MESSAGE SEND NOT_ENCRYPTED} \
+                "webxdc $what: the keys of $chat are still being fetched: nothing was sent, try again in a moment"
+        }
+        return 1
+    }
+
     # Write the message to $to of $msgType with id $id carrying $content (the
     # update's or the data's children) and $outside (hints, origin-id,
     # which are the server's and stand beside a ciphertext): in the clear,
     # or sealed in an OMEMO 2 envelope with nothing of the app's outside
     # it. A send whose keys are being fetched waits for them (SEAL_RETRY_MS,
     # at most SEAL_TRIES times; realtime data, worth nothing late, not at
-    # all) and is then dropped, never sent in the clear.
-    method Deliver {chat how to msgType id content outside {tries 0}} {
+    # all) and is then dropped, never sent in the clear. $sealedOnly: so is
+    # one whose chat turns out to be in the clear meanwhile.
+    method Deliver {chat how to msgType id content outside {tries 0} {sealedOnly 0}} {
         if {$how eq "wait"} {
             set realtime [expr {"no-store" in [lmap k $outside { dict get $k tag }]}]
             if {$tries >= ($realtime ? 0 : $SEAL_TRIES)} {
@@ -625,12 +639,16 @@ tacky::type tacky_webxdc {
                 # Back in a room whose join's answer is slow: not counted
                 # past the first (muc RejoinAsks).
                 if {$tries == 0 || [catch {$client muc RejoinAsks $to} once] || !$once} { incr tries }
-                tacky::clock after $SEAL_RETRY_MS [mymethod Deliver $chat wait $to $msgType $id $content $outside $tries]
+                tacky::clock after $SEAL_RETRY_MS [mymethod Deliver $chat wait $to $msgType $id $content $outside $tries $sealedOnly]
                 return
             }
         }
         set stanza [j message -to $to -type $msgType -id $id]
         if {$how eq "clear"} {
+            if {$sealedOnly} {
+                jlog warn "webxdc: $id to $chat dropped: the chat is not encrypted"
+                return
+            }
             # Never into a room that takes nothing in the clear (ClearInto):
             # the callers' Seal refused it; this is the last gate.
             if {[catch {$self ClearInto deliver $chat} err]} {
@@ -650,7 +668,7 @@ tacky::type tacky_webxdc {
         try {
             set enc [{*}[$client message Sealer $chat] encrypt_envelope $chat $content]
         } trap TACKY_OMEMO_NOT_READY {} {
-            $self Deliver $chat wait $to $msgType $id $content $outside [incr tries]
+            $self Deliver $chat wait $to $msgType $id $content $outside [incr tries] $sealedOnly
             return
         } trap TACKY_OMEMO_TERMINAL {err} {
             jlog warn "webxdc: $id to $chat dropped, not sent in the clear: $err"
@@ -685,7 +703,8 @@ tacky::type tacky_webxdc {
             error "webxdc send_app: not a .xdc file: [file tail $path]"
         }
         set thread [NewThread]
-        $client message send_file -chat $chat -path $path -thread $thread
+        $client message send_file -chat $chat -path $path -thread $thread \
+            -require_encryption [dict getdef $args -require_encryption 0]
         return $thread
     }
 
@@ -695,6 +714,7 @@ tacky::type tacky_webxdc {
         set appId [string trim [dict get $opts -app_id]]
         if {$appId eq ""} { error "webxdc send_update: -app_id is required" }
         set how [$self Seal send_update $chat]
+        set sealedOnly [$self SealedOnly $opts send_update $chat $how]
         set payload [dict get $opts -payload]
         if {[string length [encoding convertto utf-8 $payload]] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_update: the payload is over $::webxdc::MAX_PAYLOAD bytes"
@@ -718,7 +738,7 @@ tacky::type tacky_webxdc {
         lassign [$self Address $chat chat] to type
         set id [NewId]
         $self Deliver $chat $how $to $type $id [webxdc::update_children $update] \
-            [list [j origin-id -ns urn:xmpp:sid:0 -id $id] [j store -ns $::webxdc::NS_HINTS]]
+            [list [j origin-id -ns urn:xmpp:sid:0 -id $id] [j store -ns $::webxdc::NS_HINTS]] 0 $sealedOnly
         $self StoreUpdate $chat $appId [jid bare [$client cget -jid]] 1 $id \
             [tacky::clock microseconds] $update [$self Who $chat 1 ""]
         return $id
@@ -747,6 +767,7 @@ tacky::type tacky_webxdc {
         set appId [string trim [dict get $args -app_id]]
         if {$appId eq ""} { error "webxdc send_realtime: -app_id is required" }
         set how [$self Seal send_realtime $chat]
+        set sealedOnly [$self SealedOnly $args send_realtime $chat $how]
         set data [dict get $args -data]
         if {[string length $data] > $::webxdc::MAX_PAYLOAD} {
             error "webxdc send_realtime: the data is over $::webxdc::MAX_PAYLOAD bytes"
@@ -757,7 +778,7 @@ tacky::type tacky_webxdc {
         # <no-store/> is the server's: beside the envelope, not in it.
         set outside [lmap k $kids { if {[dict get $k tag] ne "no-store"} continue; set k }]
         set content [lmap k $kids { if {[dict get $k tag] eq "no-store"} continue; set k }]
-        $self Deliver $chat $how $to $type $id $content $outside
+        $self Deliver $chat $how $to $type $id $content $outside 0 $sealedOnly
         return $id
     }
 

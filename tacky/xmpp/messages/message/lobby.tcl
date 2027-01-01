@@ -199,6 +199,8 @@ tacky::type tacky_message_lobby {
     }
 
     method stamped {row} {
+        # One to go encrypted or not at all is no wait's.
+        if {[$message sealedonly held [dict get $row own_id]]} { return 0 }
         if {![$self StampsRead]} { return 0 }
         if {[dict exists $Stamps [dict get $row own_id]]} { return 1 }
         set first [dict get $Stamps first]

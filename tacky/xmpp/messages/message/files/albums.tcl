@@ -118,7 +118,7 @@ tacky::type tacky_message_albums {
         $message RefuseRoomAddress send_album $chatJid
         set sealedOnly [string is true -strict $opts(-require_encryption)]
         if {$sealedOnly && ![$message httpupload elsewhere $chatJid]} {
-            $message httpupload needSealed send_album $chatJid
+            $message sealedonly need send_album $chatJid
         }
         set files $opts(-files)
         if {[llength $files] < 2} {
@@ -146,7 +146,7 @@ tacky::type tacky_message_albums {
         if {$encMode eq "omemo" && [IsRoomChatJid $chatJid]
                 && ![catch {$client muc RejoinAsks [RoomOfChat $chatJid]} once] && $once
                 && ![catch {$client omemo RoomRule [RoomOfChat $chatJid]} rule] && !$rule} {
-            if {$sealedOnly} { $message httpupload notSealed send_album $chatJid }
+            if {$sealedOnly} { $message sealedonly refuse send_album $chatJid }
             set encMode ""
         }
         set caption [string trim [XmlText $opts(-caption)]]
@@ -181,7 +181,7 @@ tacky::type tacky_message_albums {
         set atts [lmap f $files h $hashes { FileAttachment $f $h }]
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
-        if {$sealedOnly} { $message httpupload sealedMark $oid $chatJid }
+        if {$sealedOnly} { $message sealedonly mark $oid $chatJid }
         # A reply rides on the caption; with none, on the announcement.
         set replyId ""
         set replyTo ""
@@ -192,6 +192,7 @@ tacky::type tacky_message_albums {
         }
         set attach [dict create state wait form [expr {$asks ? "ask" : $byFile ? "files" : "album"}] \
             caption $caption reply_ts $replyTs silent $silent mentions $mentions]
+        if {$sealedOnly} { dict set attach sealed_only 1 }
         if {$asks} { dict set attach files $files; dict set attach hashes $hashes }
         set msg [dict create \
             timestamp $sentAt chat_jid $chatJid \
@@ -285,7 +286,8 @@ tacky::type tacky_message_albums {
         $self FileByFile [lrange $files 1 end] [lrange $hashes 1 end] [dict get $attach caption] \
             [dict get $attach mentions] [dict get $attach reply_ts] \
             [list -chat $chatJid -thread $thread -thread_parent $threadParent \
-                -silent [dict get $attach silent]] [list $oid]
+                -silent [dict get $attach silent] \
+                -require_encryption [$message sealedonly held $oid]] [list $oid]
         return 0
     }
 
@@ -388,7 +390,7 @@ tacky::type tacky_message_albums {
     method next {chatJid oid ts} {
         set row [$store rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "uploading"} return
-        if {[$message httpupload sealedStops $oid $chatJid $ts]} return
+        if {[$message sealedonly stops $oid $chatJid $ts]} return
         # As httpupload start: nothing goes up for a room that has not said its
         # mode yet, nor in the clear for one that takes nothing so.
         if {[$message httpupload rowWaits $chatJid $oid $ts [dict getdef $row encryption ""] album]} return
@@ -430,7 +432,7 @@ tacky::type tacky_message_albums {
             }
             incr i
         }
-        if {[$message httpupload sealedFails $oid $chatJid $ts [dict getdef $row encryption ""]]} return
+        if {[$message sealedonly fails $oid $chatJid $ts [dict getdef $row encryption ""]]} return
         $self Send $chatJid $oid $ts
     }
 

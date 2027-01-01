@@ -63,6 +63,7 @@ if 0 {
                for a room's mode, and goes by what the mode is then),
                prior (the ids our earlier sets on the message went under)
       stanza   stanza
+      edit, react   sealed_only 1: encrypted or not at all (sealedonly.tcl)
 
     In the store a correction, a retraction and a stanza are the dict
     itself under their id (module message_ops); a reaction set is, as
@@ -162,6 +163,7 @@ tacky::type tacky_message_changes {
             old [dict get $change old] at [dict get $change at] sealed [dict get $change sealed]]
         if {[dict get $change lobby]} { dict set row lobby 1 }
         if {[dict get $change since] ne ""} { dict set row room [dict get $change since] }
+        if {[dict getdef $change sealed_only 0]} { dict set row sealed_only 1 }
         dict set row prior [dict get $change prior]
     }
     proc ReactionChange {key row} {
@@ -169,6 +171,7 @@ tacky::type tacky_message_changes {
             at [dict getdef $row at 0] since [dict getdef $row room ""] \
             emojis [dict get $row emojis] sender [dict get $row sender] old [dict get $row old] \
             sealed [dict getdef $row sealed 0] lobby [dict getdef $row lobby 0] \
+            {*}[if {[dict getdef $row sealed_only 0]} {list sealed_only 1}] \
             prior [dict getdef $row prior {}]
     }
 
@@ -443,7 +446,8 @@ tacky::type tacky_message_changes {
         lassign [$message DeriveAddressing [dict get $change chat]] msgType toJid
         $message compose wire [dict create chat [dict get $change chat] to $toJid type $msgType id $id \
             enc $mode body $body reply_id $replyId reply_to $replyTo replace_id [dict get $change target] \
-            extra $extra thread $thread thread_parent $threadParent {*}$more]
+            extra $extra thread $thread thread_parent $threadParent \
+            sealed_only [dict getdef $change sealed_only 0] {*}$more]
     }
 
     # A correction made under encryption in a chat the user has switched
@@ -451,6 +455,12 @@ tacky::type tacky_message_changes {
     # fails. 1 when it was.
     method TurnedOff {id change} {
         set chatJid [dict get $change chat]
+        if {[dict getdef $change sealed_only 0]} {
+            if {[Encrypts [$self encMode $chatJid [lindex [$message DeriveAddressing $chatJid] 0] \
+                    [dict get $change target]]]} { return 0 }
+            $self Fail $id $::tacky_message_sealedonly::REASON $::tacky_message_sealedonly::WORDS
+            return 1
+        }
         if {![Encrypts [dict get $change enc]] || [Encrypts [$self encMode $chatJid \
                 [lindex [$message DeriveAddressing $chatJid] 0] [dict get $change target]]]
                 || [$message PlainByDefault $chatJid]} { return 0 }
@@ -520,6 +530,16 @@ tacky::type tacky_message_changes {
         $self Put $id $change
         if {$keysOf ne ""} { dict set Keys $id mode $keysOf }
         if {[$message IsLive]} { $self awaitRooms [dict get $change chat] }
+    }
+
+    # Whether a correction of the row $own that is not the server's yet is to go
+    # encrypted or not at all.
+    method sealedOnly {chatJid own} {
+        dict for {id prior} $Kept {
+            if {[dict get $prior kind] eq "edit" && [dict get $prior chat] eq $chatJid
+                    && [dict get $prior own] eq $own && [dict getdef $prior sealed_only 0]} { return 1 }
+        }
+        return 0
     }
 
     # A newer correction of the row $own says it all: an earlier one that
@@ -765,8 +785,9 @@ tacky::type tacky_message_changes {
     # ---- reactions ----------------------------------------------------
 
     # Our reaction set on the message at $targetTs becomes $emojis: shown
-    # here at once, then sent, or kept until it can be.
-    method react {chatJid targetTs emojis} {
+    # here at once, then sent, or kept until it can be. $sealedOnly: encrypted
+    # or not at all, as is one that takes the place of such a one not sent yet.
+    method react {chatJid targetTs emojis {sealedOnly 0}} {
         set targetId [$message ReferenceId $chatJid $targetTs]
         if {$targetId eq ""} return
         set sender [$message OwnReactionSenderId $chatJid]
@@ -780,6 +801,8 @@ tacky::type tacky_message_changes {
         # A carrier that could not say it now refuses before the set is
         # ours here: a reaction shown and told to nobody is worse than none.
         if {$carrier ne ""} { $client $carrier Sendable $chatJid "a reaction" }
+        if {$sealedOnly && !$matrix && $carrier eq ""} { $message sealedonly need react $chatJid }
+        if {$sealedOnly && $matrix && ![$client $writer ReactsSealed $chatJid]} { $message sealedonly refuse react $chatJid }
         set old [$store ownReactions $chatJid $targetId $sender]
         # Whether the set its readers have of us went sealed (ReactionForm).
         set wasSealed [expr {[$store ownReactionSeal $chatJid $targetId $sender] ni {"" -}}]
@@ -787,6 +810,7 @@ tacky::type tacky_message_changes {
         # and so is one that may have, but a refusal goes back to that.
         set waiting [$self ReactionAt $chatJid $targetId]
         if {$waiting ne ""} {
+            if {[dict getdef [dict get $Kept $waiting] sealed_only 0]} { set sealedOnly 1 }
             if {[$self Recall $waiting]} {
                 set old [dict get $Kept $waiting old]
                 set wasSealed [dict get $Kept $waiting sealed]
@@ -805,14 +829,17 @@ tacky::type tacky_message_changes {
             $emojis [tacky::clock microseconds] local {} $seal 1
         $message EmitReactionPatch $chatJid $targetTs
         if {$matrix} {
-            $client $writer React $chatJid $targetTs $old $emojis
+            $client $writer React $chatJid $targetTs $old $emojis $sealedOnly
             return
         }
         if {$carrier ne ""} {
             $client $carrier React $chatJid $targetTs $old $emojis
             return
         }
-        set why [$self sendReaction $chatJid $targetId $emojis [new_wire_id] $sender $old $wasSealed]
+        set why [$self sendReaction $chatJid $targetId $emojis [new_wire_id] $sender $old $wasSealed $sealedOnly]
+        if {$why eq $::tacky_message_sealedonly::WORDS} {
+            return -code error -errorcode {TACKY_MESSAGE SEND NOT_ENCRYPTED} "the reaction was not sent: $why"
+        }
         if {$why ne ""} {
             return -code error -errorcode {MESSAGE REACTION ENCRYPT} "the reaction was not sent: $why"
         }
@@ -851,8 +878,8 @@ tacky::type tacky_message_changes {
     # applyReaction): the new one goes sealed for the OMEMO 2 devices with
     # the same set in the clear beside it for the others, in one stanza.
     # Where nobody can be reached it is refused as a message is, never
-    # sent in the clear.
-    method sendReaction {chatJid targetId emojis rid sender old {wasSealed 0}} {
+    # sent in the clear. $sealedOnly: refused too where any of it would be.
+    method sendReaction {chatJid targetId emojis rid sender old {wasSealed 0} {sealedOnly 0}} {
         lassign [$message DeriveAddressing $chatJid] msgType toJid
         set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
             foreach e $emojis { j reaction -body $e }
@@ -861,11 +888,16 @@ tacky::type tacky_message_changes {
         set change [dict create kind react chat $chatJid target $targetId \
             at [if {$waited} {dict get $Kept $rid at} else {tacky::clock microseconds}] since "" \
             emojis $emojis sender $sender old $old sealed $wasSealed lobby 0]
+        if {$sealedOnly} { dict set change sealed_only 1 }
         # A set that waited for a room's pending mode (not for a chat's
         # keys) goes by the mode: in the clear where the lobby turned out so.
         set forMode [expr {$waited && [dict get $Kept $rid lobby]}]
         lassign [$self ReactionForm $chatJid $msgType $node [expr {$waited && !$forMode}] $wasSealed] \
             form what beside
+        if {$sealedOnly && ($form eq "clear" || $beside eq "1"
+                || $form eq "refused" && ![$message sealedonly now $chatJid])} {
+            lassign [list refused $::tacky_message_sealedonly::WORDS] form what
+        }
         # Sealing it told of keys (an omemo event), and the pump that set
         # off has sent it already.
         if {$waited && [$self ReactionAt $chatJid $targetId] ne $rid} { return "" }
@@ -901,7 +933,8 @@ tacky::type tacky_message_changes {
         $self Note $rid $change
         if {$form eq "refused"} {
             jlog warn "message: a reaction in $chatJid not sent: $what"
-            $self refused $chatJid $rid [if {$waited} {string cat encrypt}] $what
+            $self refused $chatJid $rid [if {$waited} {expr {$what eq $::tacky_message_sealedonly::WORDS
+                ? $::tacky_message_sealedonly::REASON : "encrypt"}}] $what
             return $what
         }
         if {$form eq "clear"} {
@@ -955,7 +988,7 @@ tacky::type tacky_message_changes {
             return 1
         }
         $self sendReaction $chatJid $targetId [dict get $change emojis] $id [dict get $change sender] \
-            [dict get $change old] [dict get $change sealed]
+            [dict get $change old] [dict get $change sealed] [dict getdef $change sealed_only 0]
         set now [$self ReactionAt $chatJid $targetId]
         expr {$now eq "" || [dict exists $Wired $now]}
     }
