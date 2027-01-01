@@ -11,7 +11,7 @@ if 0 {
     who offers mid-call      nobody       we ask        the app        the page
     autoAnswer, sdpSanitize  1, 1         0, 0          0, 0           1, 0
     renegotiate              0            1             opened with    1
-    restartIce, iceRestart   0, 0         1, 1          opened with    0, 0
+    restartIce, iceRestart   0, 0         1, 1          opened with    opened with
     rtpReceived              -1           counts        -1             -1
     certificate              yes          yes           no             no
     twoVideos                no           opened with   no             opened with
@@ -322,7 +322,11 @@ tacky::type tacky_calls_peerconnection {
         if {[dict exists $ev fatal] && [dict get $ev fatal]} {
             # Once Jingle has started the peer thinks the call is live, so
             # it is told; before that there is no session to terminate.
-            $calls Finish $sid failed $reason -event Failed {*}[$calls ending IfSession $sid general-error]
+            # A page's own word that the path is lost (Firefox after `failed`,
+            # nothing heard after an ICE restart) is what ours would be.
+            set say [expr {[string match "media path failed*" $reason] || [string match "the media did not come back*" $reason]
+                ? "connectivity-error" : "general-error"}]
+            $calls Finish $sid failed $reason -event Failed {*}[$calls ending IfSession $sid $say]
             return
         }
         $client emit calls <Warning> -sid $sid -reason $reason

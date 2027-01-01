@@ -52,9 +52,9 @@ namespace eval ::tacky::core::wire {
         calls {
             accept audio_level conference_info data_low data_message
             data_state frame_state hangup hide history list local_candidate
-            local_description media_failed media_state media_track reject
-            set_devices set_hold set_mute set_screen_share set_video start
-            stats status
+            local_description media_failed media_received media_state
+            media_track reject set_devices set_hold set_mute set_screen_share
+            set_video start stats status
         }
         caps {
             server_features server_identities software_version time
@@ -378,6 +378,7 @@ namespace eval ::tacky::core::wire {
         calls/local_candidate {acc candidate mid sid}
         calls/local_description {acc sdp sid type}
         calls/media_failed {acc reason sid}
+        calls/media_received {acc sid}
         calls/media_state {acc sid state}
         calls/media_track {acc kind sid track}
         calls/reject {acc sid}
@@ -1191,6 +1192,7 @@ namespace eval ::tacky::core::wire {
         calls/local_candidate {acc jid}
         calls/local_description {acc jid}
         calls/media_failed {acc jid}
+        calls/media_received {acc jid}
         calls/media_state {acc jid}
         calls/media_track {acc jid}
         calls/reject {acc jid}

@@ -146,7 +146,8 @@ proc v_sent {} {
     foreach w [c.conn get_written] {
         if {[dict get $w tag] ne "iq" || [xsearch $w -get @type] ne "set"} continue
         set jn [xsearch $w jingle -ns $::NS_J -get node]
-        if {$jn eq ""} continue
+        # (nor the ping before an ICE restart)
+        if {$jn eq "" || [xsearch $jn -get @action] eq "session-info" && ![llength [dict get $jn children]]} continue
         lappend out [list [xsearch $jn -get @action] [xsearch $jn content -gather @name]]
     }
     return $out
@@ -1936,6 +1937,7 @@ test video-native-camera-on-during-an-ice-restart {the camera turned on while an
         foreach {how presses} {two 1 one 1 two {1 0} two {1 0 1}} {
             set sid [v2_call $how 0]
             mockrtc::fire [vn_pc $sid] connectionState state failed
+            calls_probed $sid
             foreach on $presses { c.calls set_video -sid $sid -on $on }
             set early [llength [vn_calls add-track]]
             mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [string map {abcd wxyz} $::AUDIO_OFFER]
@@ -2306,6 +2308,7 @@ test video-two-an-ice-restart-takes-our-add-back {the path breaks while the scre
         v2_mark
         set t [v2_track $sid]
         mockrtc::fire [vn_pc $sid] connectionState state failed
+        calls_probed $sid
         set out [list [v_sent] [string map [list $t TRACK] [v2_media]]]
         v2_mark
         # The restart's offer has the screen's next line in it.
@@ -2368,6 +2371,8 @@ test video-two-their-add-during-a-restart {a content-add while an ICE restart ha
         v2_caps
         set sid [v2_call]
         mockrtc::fire [vn_pc $sid] connectionState state failed
+        calls_probed $sid
+        c.conn clear
         v2_theirs $sid
         list [v2_error ca1] [v_sent]
     } -result {{conflict tie-break} {}}
@@ -2505,7 +2510,7 @@ set page_two_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
     -owner ::tacky
-} -bound-jid user@test.example.com/res -backend-args {-media remote -media-sfu-caps twoVideos}]
+} -bound-jid user@test.example.com/res -backend-args {-media remote -media-sfu-caps {twoVideos iceRestart}}]
 
 proc v2_page_call {how} {
     set sid [c.calls start -to peer@example.com -video 1]
@@ -2515,6 +2520,8 @@ proc v2_page_call {how} {
     c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
     c.conn feed [va_accept $sid [list [va_audio 0] [va_video 1]]]
     c.calls media_state -sid $sid -state connected
+    # As if it had restarted ICE before (calls.tcl FollowsRestarts).
+    c.calls.record set $sid followed 1
     c.conn clear
     set ::_emitted {}
     return $sid
@@ -2953,6 +2960,79 @@ test video-two-the-page-offers-while-theirs-waits-for-the-path {the peer's conte
         v2_settle
         lappend out [v_mlines [v_remote_sdp $sid offer]] [v_events $sid <MediaRemoveScreen>]
     } -result {{} {} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer's own change came first}}} {{audio 9 0} {video 0 3}} {{audio 9 0} {video 0 3} {video 9 s1}} {}}
+
+# The page's own offers and an ICE restart of the caller's.
+# The page's offer under $ufrag, $two with a video 2 of $track beside.
+proc v2_page_offer {ufrag {two 1} {track screen}} {
+    string map [list ice-ufrag:abcd ice-ufrag:$ufrag] \
+        [v2_offer [list 1 video sendrecv 9 {*}[if {$two} {list 2 $track sendonly 9}]]]
+}
+proc v2_new_credentials {sid} {
+    c.conn feed [v_action $sid transport-info [lmap n {0 1} {
+        j content -creator initiator -name $n {
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew
+        }
+    }] ti1]
+}
+
+foreach {how track} {two screen one second} {
+    test video-the-page-restarts-ice-after-its-content-add-$how "a page's camera or screen is out as the path fails, to a peer of $how: the restart is asked for once that is answered" \
+        {*}$page_two_env -body {
+            set sid [v2_page_call $how]
+            if {$how eq "two"} { c.calls set_screen_share -sid $sid -enabled 1 }
+            c.calls local_description -sid $sid -type offer -sdp [v2_page_offer abcd 1 $track]
+            set ::_emitted {}
+            c.calls media_state -sid $sid -state failed
+    calls_probed $sid
+            set out [list [v2_page $sid]]
+            v2_taken $sid
+            v2_settle
+            lappend out [v2_page $sid] [lsearch -all -inline -index 0 [v_events $sid] <MediaRestartIce>]
+            c.conn clear
+            c.calls local_description -sid $sid -type offer -sdp [v2_page_offer ours 1 $track]
+            lappend out [v_sent]
+        } -result {{} {<MediaRemote> <MediaRestartIce>} {{<MediaRestartIce> -sid SID}} {{transport-info {0 1 2}}}}
+}
+
+test video-the-page-never-answers-and-the-path-fails {the callee's content-add waits at the caller's page (a camera prompt nobody answers) as the path fails: the call ends in its time, it does not hang} {*}$page_two_env -body {
+    set was [list $::tacky_calls::RESTART_WAIT_MS $::tacky_calls::MEDIA_DEAD_MS]
+    lassign {60 400} ::tacky_calls::RESTART_WAIT_MS ::tacky_calls::MEDIA_DEAD_MS
+    try {
+        set out {}
+        foreach how {two one} {
+            set sid [v2_page_call $how]
+            c.conn feed [v_action $sid content-add [list [v_content responder v9]] ca9]
+            c.calls media_state -sid $sid -state failed
+    calls_probed $sid
+            lappend out [dict exists [calls_state] $sid]
+            after 1000 {set ::pt 1}; vwait ::pt
+            lappend out [dict exists [calls_state] $sid]
+        }
+        set out
+    } finally { lassign $was ::tacky_calls::RESTART_WAIT_MS ::tacky_calls::MEDIA_DEAD_MS }
+} -result {1 0 1 0}
+
+test video-the-pages-offer-crosses-its-ice-restart {the page's screen offered as the restart is asked for: told to offer again, no content-add and no session-initiate; the restart's own offer goes on with the contents the peer knows, one more before its answer is told the same, and the screen's next offer is a content-add} \
+    {*}$page_two_env -body {
+        set sid [v2_page_call two]
+        c.calls set_screen_share -sid $sid -enabled 1
+        set ::_emitted {}
+        c.calls media_state -sid $sid -state failed
+    calls_probed $sid
+        c.calls local_description -sid $sid -type offer -sdp [v2_page_offer abcd]
+        set out [list [v_sent] [lmap e [v_events $sid] { lindex $e 0 }]]
+        c.calls local_description -sid $sid -type offer -sdp [v2_page_offer ours 0]
+        lappend out [v_sent]
+        c.calls local_description -sid $sid -type offer -sdp [v2_page_offer ours]
+        lappend out [v_sent] [llength [v_events $sid <Renegotiated>]]
+        c.conn clear
+        v2_new_credentials $sid
+        lappend out [v_mlines [v_remote_sdp $sid answer]]
+        c.calls media_state -sid $sid -state connected
+        c.conn clear
+        c.calls local_description -sid $sid -type offer -sdp [v2_page_offer ours]
+        lappend out [v_sent] [dict get [calls_state] $sid state]
+    } -result {{} {<Warning> <MediaRestartIce> <Renegotiated>} {{transport-info {0 1}}} {{transport-info {0 1}}} 2 {{audio 9 0} {video 9 1} {video 0 2}} {{content-add 2}} active}
 
 test video-host-offers-into-an-ice-restart {the app's offer that crosses the caller's ICE restart is no session-initiate: the app is told to offer again, its answer to the restart goes back, and its next offer is a content-add} \
     {*}[tacky_env -mock conn -capture-emit 1 -backend-client {

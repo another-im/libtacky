@@ -107,9 +107,9 @@ test media-remote-close-data-carries-the-room \
     } -result {{<MediaDataClose> -sid ft-2 -room hall@muc.example -participant hall@muc.example/bob}}
 
 test media-remote-an-offer-with-an-ice-restart-is-asked-of-the-page \
-    {setLocalDescription -ice-restart 1 on a pc the page holds is <MediaRestartIce> for its sid; before that it opens the pc as ever} \
+    {setLocalDescription -ice-restart 1 on a pc the page holds is one <MediaRestartIce> for its sid; before that it opens the pc as ever, and a plain offer of an SFU's publisher says nothing} \
     {*}$rb_env -body {
-        ::tacky::media createPeer d3 -command rb_pc_sink -sid room#pub -emit rb_page
+        ::tacky::media createPeer d3 -command rb_pc_sink -sid room#pub -emit rb_page -sfu publisher
         ::tacky::media setLocalDescription d3 -type offer -ice-restart 1
         set first [lmap e $::rb_page { lindex $e 0 }]
         set ::rb_page {}
@@ -117,6 +117,27 @@ test media-remote-an-offer-with-an-ice-restart-is-asked-of-the-page \
         ::tacky::media setLocalDescription d3 -type offer -ice-restart 1
         list $first $::rb_page
     } -result {<MediaOpen> {{<MediaRestartIce> -sid room#pub}}}
+
+test media-remote-a-calls-next-offer-restarts-ice \
+    {a call's pc: the first offer opens it, another is asked for as <MediaRestartIce>; a file's pc is asked for none, and one closed, or made again under its name, hears nothing of the one before} \
+    {*}$rb_env -body {
+        ::tacky::media setLocalDescription p1 -type offer
+        set out [list [lmap e $::rb_page { lindex $e 0 }]]
+        set ::rb_page {}
+        ::tacky::media setLocalDescription p1 -type offer
+        ::tacky::media setLocalDescription p1 -type offer -ice-restart 1
+        lappend out $::rb_page
+        ::tacky::media createPeer d1 -command rb_pc_sink -sid ft-1 -emit rb_page -data 1
+        ::tacky::media setLocalDescription d1 -type offer
+        ::tacky::media closePeer p1
+        set ::rb_page {}
+        ::tacky::media setLocalDescription d1 -type offer
+        ::tacky::media setLocalDescription p1 -type offer -ice-restart 1
+        ::tacky::media createPeer p1 -command rb_pc_sink -sid tk-2 -emit rb_page
+        lappend out $::rb_page
+        ::tacky::media setLocalDescription p1 -type offer -ice-restart 1
+        lappend out [lmap e $::rb_page { lrange $e 0 2 }]
+    } -result {<MediaOpen> {{<MediaRestartIce> -sid tk-1} {<MediaRestartIce> -sid tk-1}} {} {{<MediaOpen> -sid tk-2}}}
 
 # -- the self-view with no pc ------------------------------------------------
 

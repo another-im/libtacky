@@ -54,6 +54,16 @@ tacky::type tacky_calls_pagereports {
         return
     }
 
+    # The peer's media arrives, though the page's pc does not say connected
+    # (since 1.5-rc10): its getStats counted more packets than a moment ago.
+    method media_received {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        if {[$self RemotePc $opts(-sid)] eq ""} return
+        $calls MediaArrived $opts(-sid)
+        return
+    }
+
     method media_failed {args} {
         array set opts {-sid "" -reason ""}
         array set opts $args

@@ -245,6 +245,7 @@
 # tacky calls local_description -acc $jid -sid $sid -sdp $sdp -type offer|answer
 # tacky calls local_candidate  -acc $jid -sid $sid -candidate "candidate:..." -mid $mid
 # tacky calls media_state      -acc $jid -sid $sid -state $s  ;# RTCPeerConnectionState
+# tacky calls media_received   -acc $jid -sid $sid ;# since 1.5-rc10, optional: the peer's media comes, pc connected or not
 # tacky calls media_failed     -acc $jid -sid $sid -reason $text
 # tacky calls media_track      -acc $jid -sid $sid -track $id -kind audio|video -mid $mid
 #                                  ;# since 1.3.0: a track an SFU subscriber pc receives
@@ -443,6 +444,28 @@ tacky::type tacky_calls {
     # waits for it. A connect gives the call its restarts back.
     typevariable RESTART_WAIT_MS 10000
     typevariable MAX_ICE_RESTARTS 3
+    # How often a path no restart will help is looked at, once a restart had
+    # its time.
+    typevariable PATH_LOOK_MS 1000
+    # How long the path has, once the peer answers again, to come back by
+    # itself before it is restarted (ProbePeer).
+    typevariable PATH_SETTLE_MS 2000
+    # And this much more where our pc has said `failed` and the peer follows
+    # restarts. libwebrtc looks at the path no more then, and is back once the
+    # peer looks: every 4 to 6 s (RFC 7675 §5.1), if it has not failed too. The
+    # restart keeps RESTART_LEFT_MS of the call's time for itself.
+    typevariable PATH_FAILED_SETTLE_MS 4000
+    typevariable RESTART_LEFT_MS 5000
+    # What a server answers for a peer that is not there (PeerProbed).
+    typevariable PEER_AWAY {service-unavailable recipient-unavailable
+        remote-server-not-found remote-server-timeout}
+    # The peer's media came this long ago at most: it arrives now (MediaArrives).
+    typevariable MEDIA_FRESH_MS 2500
+    # New ICE credentials of ours in one call, for a restart of ours or after
+    # one of the peer's: this many in this long, whatever comes. Two sides that
+    # take each other's answers for restarts stop here.
+    typevariable MAX_RENEWS 6
+    typevariable RENEW_PERIOD_MS 60000
 
     # After the media path was interrupted (the <Warning>), a pc that says
     # connected again is not taken at its word where the backend counts the
@@ -476,6 +499,7 @@ tacky::type tacky_calls {
     # Our video tracks added mid-call get fresh handles (NativeVideoOn).
     variable VideoSeq 0
     variable KeyWaits 0
+    variable ProbeCount 0
     # How much of one held sid is kept beside its initiate.
     typevariable MAX_HELD_STANZAS 64
     typevariable HELD_PROPOSE_MS 3000
@@ -1122,6 +1146,7 @@ tacky::type tacky_calls {
     tackymethod local_description {args} { $pagereports local_description {*}$args }
     tackymethod local_candidate {args} { $pagereports local_candidate {*}$args }
     tackymethod media_state {args} { $pagereports media_state {*}$args }
+    tackymethod media_received {args} { $pagereports media_received {*}$args }
     tackymethod media_failed {args} { $pagereports media_failed {*}$args }
     tackymethod media_track {args} { $pagereports media_track {*}$args }
     tackymethod audio_level {args} { $pagereports audio_level {*}$args }
@@ -1167,10 +1192,13 @@ tacky::type tacky_calls {
             $self PeerRenegotiationAnswer $sid $sdp
             return
         }
-        if {$sdpType eq "offer"} { $record set $sid offering 0 }
+        if {$sdpType eq "offer"} {
+            $record set $sid offering 0
+            $record set $sid restart_late 0
+        }
         # A page's own offer crossing the caller's ICE restart is one too.
         if {$sdpType eq "offer" && [$self Established $sid] && ([dict get $call restarting] == 0
-                || !$isInitiator && ![$peerconnection can ownsPc])} {
+                || ![$peerconnection can ownsPc] && (!$isInitiator || [$self CrossesRestart $sid $sdp]))} {
             $self LocalRenegotiation $sid $sdp $prevSdp
             return
         }
@@ -1197,7 +1225,8 @@ tacky::type tacky_calls {
         # the peer's that come back are the answer (FollowIceRestart).
         if {[dict get $call restarting] == 2 && $sdpType eq "offer"} {
             $record set $sid restarting 3
-            $self SendIceCredentials $sid
+            $record set $sid restart_heard 0
+            $self SendIceCredentials $sid [mymethod RestartHeard $sid]
             return
         }
         # The answer to a peer's ICE restart: its new credentials go out
@@ -1387,6 +1416,13 @@ tacky::type tacky_calls {
     method OnPcState {sid state} {
         if {![$record has $sid]} return
         set down [$self PathDown $sid]
+        if {$state eq "connected"} {
+            $record set $sid broken_at 0
+            $record set $sid probe ""
+            $record untimer $sid settle
+        } elseif {[$record get $sid media_up]} {
+            $record set $sid broken_at [tacky::clock milliseconds]
+        }
         $record set $sid media_up [expr {$state eq "connected"}]
         if {$down && $state eq "connected"} { $self RenegSettled $sid }
         # ICE lost consent. The backend recovers or moves on to failed by
@@ -1402,7 +1438,12 @@ tacky::type tacky_calls {
         $record untimer $sid lost
         # A failed path the caller restarts (or a restart still waiting) is
         # not the end of the call yet, and the call keeps its state.
-        if {$state eq "failed" && [$self RestartIce $sid]} return
+        $record set $sid pc_failed [expr {$state eq "failed"}]
+        if {$state eq "failed" && ([$self RestartIce $sid] || [$self AwaitRestart $sid])} {
+            if {[$record has $sid] && [$record get $sid state] eq "active"
+                    && ![$record getdef $sid warned 0]} { $self SayInterrupted $sid }
+            return
+        }
         set mapped [$self MapPcState $state]
         if {$mapped eq ""} return
         # A direct start's pc before anybody answered: the call is still
@@ -1465,10 +1506,14 @@ tacky::type tacky_calls {
     }
 
     method WarnInterrupted {sid} {
-        $client emit calls <Warning> -sid $sid -reason "media path interrupted"
+        $self SayInterrupted $sid
+        if {[$record has $sid]} { $self RestartIce $sid }
+    }
+
+    method SayInterrupted {sid} {
         $record set $sid warned 1
         $self NoteInterrupted $sid
-        $self RestartIce $sid
+        $client emit calls <Warning> -sid $sid -reason "media path interrupted"
     }
 
     # The media path broke: from now on the call must show the peer's
@@ -1481,6 +1526,36 @@ tacky::type tacky_calls {
         if {$pc eq -1 || [$peerconnection media $sid rtpReceived] < 0} return
         $record timer $sid dead $MEDIA_DEAD_MS [mymethod MediaDead $sid]
         $record set $sid media_rx [$peerconnection media $sid rtpReceived]
+        if {![$record timed $sid check]} {
+            $record timer $sid check $MEDIA_CHECK_MS [mymethod MediaCheck $sid]
+        }
+    }
+
+    # The peer's media arrives while the engine calls the path broken: counted
+    # by us (MediaCheck) or said by the page (`media_received`). An offer of a
+    # restart nobody answered keeps some engines from ever saying connected
+    # again (Firefox), and both sides hear each other: so the media's word
+    # goes before the engine's. The break counts from here on.
+    method MediaArrived {sid} {
+        if {![$record has $sid] || [$record get $sid media_up] || [$record get $sid answered_ts] eq ""} return
+        set now [tacky::clock milliseconds]
+        $record set $sid media_at $now
+        $record set $sid broken_at $now
+        if {[$record timed $sid dead]} {
+            $record untimer $sid dead
+            $record timer $sid dead $MEDIA_DEAD_MS [mymethod MediaDead $sid]
+        }
+        if {![$record getdef $sid warned 0]} return
+        $record unset $sid warned
+        $record set $sid state active
+        $client emit calls <Active> -sid $sid -since [$record get $sid answered_ts]
+        $self TellDue $sid
+    }
+
+    # Whether it arrives now, and did not only since the break.
+    method MediaArrives {sid} {
+        set at [$record get $sid media_at]
+        expr {$at && [tacky::clock milliseconds] - $at < $MEDIA_FRESH_MS}
     }
 
     # The pc says connected after an interruption: <Active> waits for the
@@ -1500,18 +1575,26 @@ tacky::type tacky_calls {
         set pc [dict get $call pc]
         if {$pc eq -1} return
         set rx [$peerconnection media $sid rtpReceived]
-        if {$rx > [dict get $call media_rx]} {
+        set more [expr {$rx > [dict get $call media_rx]}]
+        $record set $sid media_rx $rx
+        if {$more && ![dict get $call media_up]} {
+            $self MediaArrived $sid
+            if {[$record has $sid]} { $record timer $sid check $MEDIA_CHECK_MS [mymethod MediaCheck $sid] }
+            return
+        }
+        if {$more} {
             jlog inform "call $sid: the peer's media arrives again"
             $self CancelMediaWatch $sid
             $record set $sid state active
-            $record unset $sid warned
-            $client emit calls <Active> -sid $sid -since [dict get $call answered_ts]
+            # Told already where it came before the engine said connected.
+            if {[$record getdef $sid warned 0]} {
+                $record unset $sid warned
+                $client emit calls <Active> -sid $sid -since [dict get $call answered_ts]
+            }
             $self TellDue $sid
             return
         }
-        # Gone again meanwhile: the next connect looks anew.
-        if {![dict get $call media_up]} return
-        if {[tacky::clock milliseconds] - [dict get $call media_connected_at] >= $MEDIA_RESUME_MS} {
+        if {[dict get $call media_up] && [tacky::clock milliseconds] - [dict get $call media_connected_at] >= $MEDIA_RESUME_MS} {
             # Connected and silent: the path the agent kept carries nothing.
             # A new one (an ICE restart, the caller's to start) is tried, and
             # the wait starts over once it connects.
@@ -1542,22 +1625,47 @@ tacky::type tacky_calls {
     # back are the answer to it (FollowIceRestart). Only the caller starts
     # one, so two never cross; the callee follows. 1 while a restart is
     # under way (this one or an earlier one still waiting), else 0.
-    method RestartIce {sid} {
+    #
+    # A page makes one only with a peer that follows it (FollowsRestarts). An
+    # offer nobody answers harms the call that was: Firefox never says
+    # connected again, Chromium sends from a new port that the other side's
+    # Firefox drops, and a rollback mends neither. One answered while the old
+    # path is there does the same: Chromium stays on it and never tries the new
+    # one, with Firefox waiting for that, and an engine of ours does as Chromium
+    # does. So a restart is made only where the path does not come back by
+    # itself (ProbePeer).
+    # -now 1: the peer has just renewed its side, so neither is asked.
+    method RestartIce {sid args} {
         if {![$record has $sid]} { return 0 }
         set call [$record get $sid]
         if {[$record timed $sid restart]} { return 1 }
         if {![dict get $call initiator] || ![dict get $call accepted]
                 || [dict get $call pc] eq -1 || [dict get $call restarting]
                 || [dict get $call ice_restarts] >= $MAX_ICE_RESTARTS
-                || ![$peerconnection can restartIce]} { return 0 }
+                || ![$peerconnection can restartIce]
+                || [$peerconnection can pageReports] && ![$self FollowsRestarts $sid]} { return 0 }
+        if {[dict get $call media_up]} {
+            # Connected and silent (MediaCheck): the peer is there, and an
+            # engine of ours restarts at once. A page counts no packets.
+            if {[$peerconnection can pageReports] && ![dict getdef $args -now 0]} { return 0 }
+        } elseif {![dict getdef $args -now 0] && [dict get $call probe] ne "over"} {
+            $self ProbePeer $sid
+            return 1
+        }
         # A content-add waiting for its answer has the pc's offer: the
         # restart follows it (RenegNext), which RENEG_TIMEOUT_MS bounds.
         # One the peer may hold for the path goes back now.
-        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid] && ![$self YieldToRestart $sid]} {
+        if {([$self TwoVideoPeer $sid] || [$peerconnection can pageReports])
+                && [$self RenegBusy $sid] && ![$self YieldToRestart $sid]} {
             if {![$record has $sid]} { return 0 }
             $record set $sid restart_due 1
+            # What is before it may never end (a camera prompt nobody answers).
+            $self ArmRestartWait $sid
             return 1
         }
+        # An engine of ours is bound by MAX_ICE_RESTARTS from connect to connect.
+        if {[$peerconnection can pageReports] && ![$self MayRenew $sid]} { return 0 }
+        $record set $sid probe ""
         $record set $sid ice_restarts [expr {[dict get $call ice_restarts] + 1}]
         $record set $sid restarting 2
         $self ArmRestartWait $sid
@@ -1567,23 +1675,179 @@ tacky::type tacky_calls {
         return 1
     }
 
+    # A restart waits for the peer to answer an empty session-info, a
+    # ping (XEP-0166 §7.2.9): a network that is gone takes the signalling with
+    # it, an offer then would reach the peer when the old path is back too, and
+    # only harm it. Answered, the path has PATH_SETTLE_MS; gone still, the
+    # restart is made, and its offer is answered at once. An error is an answer
+    # too. No answer, no restart: the old path may still come back, and the call
+    # ends in its time (RestartTimedOut). Monal answers none, and follows no
+    # restart either.
+    #
+    # A ping or its answer can be lost with a stream, ours or the peer's. So it
+    # is asked again (ProbeAgain) on a fresh stream of ours (OnFreshStream), as
+    # a wait runs out, and a moment after a server said that the peer is away.
+    method ProbePeer {sid} {
+        $self ArmRestartWait $sid
+        if {[$record get $sid probe] eq ""} { $self Probe $sid }
+    }
+
+    method Probe {sid} {
+        $record set $sid probe [set id [incr ProbeCount]]
+        $holdmute SendSessionInfo $sid {} [mymethod PeerProbed $sid $id]
+    }
+
+    method ProbeAgain {sid} {
+        if {![string is integer -strict [$record get $sid probe]]} return
+        $record untimer $sid settle
+        if {[$self PathBack $sid]} {
+            $record set $sid probe ""
+            return
+        }
+        $self Probe $sid
+    }
+
+    # Any answer says that the peer is there, but one a server gives in its
+    # place: an offer now would reach nobody.
+    method PeerProbed {sid id stanza} {
+        if {![$record has $sid] || [$record get $sid probe] ne $id} return
+        if {[xsearch $stanza -get @type] eq "error"
+                && [dict get [::tacky::xmpp::stanza_error $stanza] condition] in $PEER_AWAY} {
+            $record timer $sid settle $PATH_SETTLE_MS [mymethod ProbeAgain $sid]
+            return
+        }
+        $record set $sid probe settling
+        $record timer $sid settle $PATH_SETTLE_MS [mymethod PathSettled $sid]
+    }
+
+    # Whether a restart is not needed any more. Media that comes while the engine
+    # calls the path broken may come one way only; the call of a peer that is not
+    # known to follow restarts ends at RESTART_WAIT_MS all the same, so it is
+    # still offered one.
+    method PathBack {sid} {
+        expr {[$record get $sid media_up] || [$self FollowsRestarts $sid] && [$self MediaArrives $sid]}
+    }
+
+    method PathSettled {sid {longer 1}} {
+        if {[$record get $sid probe] ne "settling"} return
+        if {[$self PathBack $sid]} {
+            $record set $sid probe ""
+            return
+        }
+        # Longer where the path is likely to come back: our engine's failed waits
+        # for the peer to look, and media that arrives says that it is coming.
+        if {$longer && ([$record get $sid pc_failed] && [$self FollowsRestarts $sid] || [$self MediaArrives $sid])} {
+            set left [expr {$MEDIA_DEAD_MS - [$self BrokenFor $sid] - $RESTART_LEFT_MS}]
+            $record timer $sid settle [expr {max(0, min($PATH_FAILED_SETTLE_MS, $left))}] [mymethod PathSettled $sid 0]
+            return
+        }
+        jlog inform "call $sid: the peer answers and the media path is still gone"
+        $record set $sid probe over
+        $record untimer $sid restart
+        if {![$self RestartIce $sid] && [$record has $sid] && [$record get $sid pc_failed]} {
+            $self MediaFailed $sid
+        }
+    }
+
+    # Whether the peer is known to follow an ICE restart: it restarted in this
+    # call, or answered one. Nothing in XEP-0176 or 0371 says whether one can.
+    method FollowsRestarts {sid} { $record get $sid followed }
+
+    # Whether we may take new ICE credentials once more (MAX_RENEWS), counted.
+    method MayRenew {sid} {
+        set now [tacky::clock milliseconds]
+        set had [lmap at [$record get $sid renewed] {
+            if {$now - $at >= $RENEW_PERIOD_MS} continue
+            set at
+        }]
+        if {[llength $had] >= $MAX_RENEWS} {
+            jlog warn "call $sid: $MAX_RENEWS ICE restarts in [expr {$RENEW_PERIOD_MS / 1000}] s; no more for now"
+            return 0
+        }
+        $record set $sid renewed [list {*}$had $now]
+        return 1
+    }
+
     # A restart, ours or the peer's, has RESTART_WAIT_MS to connect: a
-    # `failed` meanwhile waits for it (RestartIce answers 1).
-    method ArmRestartWait {sid} {
+    # `failed` meanwhile waits for it (RestartIce answers 1). No longer than
+    # the call may be without its path.
+    method ArmRestartWait {sid {wait ""}} {
         if {[$record timed $sid restart]} return
-        $record timer $sid restart $RESTART_WAIT_MS [mymethod RestartTimedOut $sid]
+        if {$wait eq ""} { set wait $RESTART_WAIT_MS }
+        set left [expr {$MEDIA_DEAD_MS - [$self BrokenFor $sid]}]
+        $record timer $sid restart [expr {max(0, min($wait, $left))}] [mymethod RestartTimedOut $sid]
+    }
+
+    # How long the path that was there has been gone, in ms; 0 while it is.
+    method BrokenFor {sid} {
+        set at [$record get $sid broken_at]
+        expr {$at ? [tacky::clock milliseconds] - $at : 0}
+    }
+
+    # The callee's path failed. The restart is the caller's, and may be on its
+    # way over the same broken network: waited for where the caller makes one
+    # (FollowsRestarts). Any other's call ends here. 1 while it waits.
+    method AwaitRestart {sid} {
+        set call [$record get $sid]
+        if {[dict get $call initiator] || ![dict get $call answered] || [dict get $call answered_ts] eq ""
+                || ![$peerconnection can iceRestart] || ![$self FollowsRestarts $sid]
+                || [$self BrokenFor $sid] >= $MEDIA_DEAD_MS} { return 0 }
+        $self ArmRestartWait $sid
+        return 1
     }
 
     # The restart did not bring the path back in time. A path that came back
-    # by itself meanwhile is left be, the restart given up.
+    # by itself meanwhile is left be, the restart given up. Gone still, up to
+    # MEDIA_DEAD_MS: ours that the peer has not even acknowledged is on its way
+    # and waited for, one it answered is made again, and the callee waits for
+    # the caller's next. A peer that acknowledged ours and sent no credentials
+    # knows no restart, and the old path is all there is: over once the engine
+    # says so. So is a call that never connected. None of them ends while the
+    # peer's media arrives.
+    #
+    # All that is for a peer that follows restarts (FollowsRestarts). Any other's
+    # call ends here: an offer it may not answer takes the old path from it. Only
+    # where it answered the ping in this time it is still offered the restart.
     method RestartTimedOut {sid} {
-        # Ours (2) as the peer's (3): a restart whose answer never came while
-        # the path recovered on its own must not block the next.
-        if {[$record get $sid restarting] in {2 3}} { $record set $sid restarting 0 }
+        set call [$record get $sid]
+        set follows [$self FollowsRestarts $sid]
+        if {!$follows && [dict get $call probe] eq "settling" && ![dict get $call media_up]} {
+            $self ArmRestartWait $sid
+            return
+        }
+        set ours [expr {[dict get $call restarting] in {2 3}}]
+        set on [expr {$follows && ![dict get $call media_up] && [dict get $call answered_ts] ne ""
+            && [$self BrokenFor $sid] < $MEDIA_DEAD_MS}]
+        if {$on && ([dict get $call probe] ne ""
+                || [dict get $call restarting] == 3 && ![dict get $call restart_heard])} {
+            $self ArmRestartWait $sid
+            # One that waits for our own stream goes out with it.
+            if {[$client iq IsLive]} { $self ProbeAgain $sid }
+            return
+        }
+        if {$on && $ours && ![dict get $call pc_failed]} {
+            $self ArmRestartWait $sid $PATH_LOOK_MS
+            return
+        }
+        # Ours (2 and 3) as the peer's (1), which the page or the engine never
+        # answered: a restart whose answer never came must not block the next.
+        if {[dict get $call restarting] == 3} { $record set $sid restart_late 1 }
+        $record set $sid restarting 0
         $self RenegSettled $sid
-        if {[$record get $sid media_up]} return
+        if {![$record has $sid] || [$record get $sid media_up] || [$record timed $sid restart]} return
+        if {$follows && [$self MediaArrives $sid]} {
+            $self ArmRestartWait $sid $PATH_LOOK_MS
+            return
+        }
         jlog inform "call $sid: the ICE restart did not reconnect"
+        if {$on && !$ours && ([$self RestartIce $sid] || [$self AwaitRestart $sid])} return
         $self MediaFailed $sid
+    }
+
+    # The peer's word on the transport-info of our restart: any says that it
+    # got there.
+    method RestartHeard {sid stanza} {
+        if {[$record has $sid]} { $record set $sid restart_heard 1 }
     }
 
     method MapPcState {state} {
@@ -3150,6 +3414,19 @@ tacky::type tacky_calls {
         $self Renegotiated $sid
     }
 
+    # Whether the caller's page made $sdp by itself (a camera, a screen) and
+    # not for the <MediaRestartIce> under way: it has the credentials we had,
+    # or it comes after the restart's own.
+    method CrossesRestart {sid sdp} {
+        if {![$peerconnection can pageReports]} { return 0 }
+        if {[$record get $sid restarting] == 3} { return 1 }
+        set had [$record get $sid local_ice]
+        dict for {name cred} [calls_ice_credentials [::jinglesdp::from_sdp $sdp -creator initiator -initiator 1]] {
+            if {[dict exists $had $name] && [dict get $had $name] eq $cred} { return 1 }
+        }
+        return 0
+    }
+
     # The peer restarted ICE on the contents in $restart (name ->
     # transport with the new credentials and candidates). The callee
     # applies the initiator's description with them as the offer it is,
@@ -3168,16 +3445,48 @@ tacky::type tacky_calls {
                 -reason "the peer restarted ICE; this media backend cannot follow"
             return
         }
+        set page [$peerconnection can pageReports]
+        # The callee's page still answers the restart before: that answer goes
+        # out first, or this one's would find none asked for.
+        set answering [expr {$page && ![dict get $call initiator] && [dict get $call restarting] == 1}]
         # The pc has another offer on it: after that one (RenegNext). Ours
         # that lost to the peer's action goes back now.
         # So does one the peer holds for the path.
-        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid] && ![$self YieldLost $sid]
-                && ![$self YieldToRestart $sid]} {
+        if {$answering || (([$self TwoVideoPeer $sid] || $page)
+                && [$self RenegBusy $sid] && ![$self YieldLost $sid]
+                && ![$self YieldToRestart $sid])} {
             if {![$record has $sid]} return
             $record set $sid restart_held \
                 [calls_join_restarts [dict get $call restart_held] $restart]
             return
         }
+        # The answer to our restart after its wait was over: the pc still has
+        # that offer.
+        set late [expr {[dict get $call restarting] == 0 && [dict get $call restart_late]}]
+        # Credentials the caller's page did not ask for. The callee may have
+        # restarted by itself: answered once in RENEW_PERIOD_MS, under new
+        # credentials of ours, as Firefox takes no other answer. A callee that
+        # follows restarts and starts none (ours) answers those in turn, and
+        # any more are that: passed over, for a restart of ours, whose answer
+        # is known for one. What is passed over is noted, for its candidates
+        # name it again and are neither a restart nor that answer.
+        set stray [expr {$page && !$late && [dict get $call initiator] && [dict get $call restarting] == 0}]
+        set again [expr {$stray && [dict get $call followed_at] ne ""
+            && [tacky::clock milliseconds] - [dict get $call followed_at] < $RENEW_PERIOD_MS}]
+        # The answer to a restart of ours costs no new credentials.
+        set asked [expr {$late || [dict get $call restarting] == 3}]
+        if {$again || !$asked && ![$self MayRenew $sid]} {
+            $self NoteRemoteIce $sid [calls_replace_transports [dict get $call remote_jingle] $restart]
+            if {$again} {
+                # None may be left to make: the call goes on for the wait.
+                $record untimer $sid restart
+                if {![$self RestartIce $sid -now 1] && [$record has $sid] && ![$record get $sid media_up]} {
+                    $self ArmRestartWait $sid
+                }
+            }
+            return
+        }
+        if {$stray} { $record set $sid followed_at [tacky::clock milliseconds] }
         set call [$record get $sid]
         set remote [calls_replace_transports [dict get $call remote_jingle] $restart]
         # The description keeps its author: the initiator's offer on the
@@ -3189,9 +3498,10 @@ tacky::type tacky_calls {
         }
         $record set $sid remote_jingle $remote
         $self NoteRemoteIce $sid $remote
+        $record set $sid followed 1
         $self ArmRestartWait $sid
         # The peer's answer to our own restart: our offer is set already.
-        if {[dict get $call restarting] == 3} {
+        if {$asked} {
             $record set $sid restart_answer $sdp
             $self ApplyRestartAnswer $sid
             return
@@ -3199,6 +3509,8 @@ tacky::type tacky_calls {
         $record set $sid restarting 1
         if {[dict get $call initiator]} {
             $record set $sid restart_answer $sdp
+            # Both at once: the offer asked for already serves the peer's too.
+            if {[dict get $call restarting] == 2} return
             $peerconnection media $sid setLocalDescription -type offer
             return
         }
@@ -3226,6 +3538,7 @@ tacky::type tacky_calls {
         set sdp [$record get $sid restart_answer]
         $record set $sid restart_answer ""
         $record set $sid restarting 0
+        $record set $sid restart_late 0
         $self RenegSettled $sid
         if {$sdp eq ""} return
         # Our offer keeps the line of a video that was left out, rejected or
@@ -3240,7 +3553,7 @@ tacky::type tacky_calls {
     # Our current credentials, one transport-info with a content per
     # content we hold credentials for and no candidate: the answer to the
     # peer's ICE restart. Our new candidates trickle after it.
-    method SendIceCredentials {sid} {
+    method SendIceCredentials {sid {cb ""}} {
         set call [$record get $sid]
         set jingle [j jingle -ns $::tacky_jingle::NS_JINGLE {
             dict for {name cred} [dict get $call local_ice] {
@@ -3258,7 +3571,7 @@ tacky::type tacky_calls {
             }
         }]
         set jingle [jingle_action $jingle transport-info $sid]
-        $self SendJingle $sid $jingle
+        $self SendJingle $sid $jingle $cb
     }
 
     method NoteRemoteIce {sid jingle} {
@@ -3394,7 +3707,10 @@ tacky::type tacky_calls {
             if {![$record has $sid]} continue
             set call [$record get $sid]
             if {[dict get $call state] eq "ringing" || [$openings waitsOn $sid]} continue
-            if {[$self OutlivesStream $sid $call $same]} continue
+            if {[$self OutlivesStream $sid $call $same]} {
+                $self ProbeAgain $sid
+                continue
+            }
             # A direct start's is Finish's to send.
             if {[dict get $call state] eq "proposed" && [dict get $call direct] != 1} {
                 set peer [jid bare [dict get $call peer]]
@@ -3504,6 +3820,8 @@ tacky::type tacky_calls {
     method SharesBeside {sid} { expr {[$record has $sid] && [$record get $sid share]} }
     method ScreenPreview {sid} { $record getdef $sid screen_preview "" }
 
+    # The device in the call, by its full JID, is asked whether it shows two
+    # videos.
     method AskTwoVideos {sid} {
         $record set $sid two ""
         if {[$record get $sid driver] ne "" || ![$peerconnection can twoVideos]} return
@@ -3533,12 +3851,11 @@ tacky::type tacky_calls {
 
     method TwoVideosSaid {sid peer stanza} {
         if {![$record has $sid] || [$record get $sid peer] ne $peer} return
-        set two 0
+        set have {}
         if {[xsearch $stanza -get @type] eq "result"} {
-            set two [expr {$::tacky_jingle::NS_TWO_VIDEOS in [xsearch $stanza \
-                query -ns http://jabber.org/protocol/disco#info feature -gather @var]}]
+            set have [xsearch $stanza query -ns http://jabber.org/protocol/disco#info feature -gather @var]
         }
-        $self NoteTwoVideos $sid $two
+        $self NoteTwoVideos $sid [expr {$::tacky_jingle::NS_TWO_VIDEOS in $have}]
     }
 
     method NoteTwoVideos {sid two} {

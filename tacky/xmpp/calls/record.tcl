@@ -50,6 +50,15 @@ tacky::type tacky_calls_record {
         {remote_jingle    ""     {calls renegotiation} -    "the peer's description as the session stands, a Jingle node"}
         {restarting       0      calls  -    "an ICE restart: 1 theirs is being answered, 2 ours is asked of the engine, 3 ours is on its way, 0 none"}
         {restart_answer   ""     calls  -    "the peer's half of a restart, kept until our offer is set"}
+        {restart_late     0      calls  -    "1 while a restart of ours has no answer after its wait, and the engine no offer since"}
+        {followed_at      ""     calls  -    "ms: when a page of the caller's last answered the callee's restart"}
+        {renewed          {}     calls  -    "ms: when we took new ICE credentials, the last RENEW_PERIOD_MS"}
+        {probe            ""     calls  -    "before a restart: a number while the peer is asked whether it is there, settling once it is, over when the restart may be made, \"\" none"}
+        {media_at         0      calls  -    "ms: when their media last came while the engine did not say connected"}
+        {restart_heard    0      calls  -    "1 once the peer acknowledged our restart's credentials"}
+        {followed         0      calls  -    "1 once the peer restarted ICE in this call, or answered a restart"}
+        {pc_failed        0      calls  -    "1 while the engine says failed"}
+        {broken_at        0      calls  -    "ms: when the path went, 0 while it is there"}
         {ice_restarts     0      calls  -    "restarts of ours since the path was last good"}
         {media_up         0      calls  -    "1 while the engine says connected"}
         {pending_fingerprints "" candidates - "the peer's fingerprints that came in a transport-info, before its description"}
@@ -150,6 +159,7 @@ tacky::type tacky_calls_record {
         {direct "nobody has answered the propose: a session is started directly"}
         {lost "the path is gone, and nobody was told yet"}
         {restart "an ICE restart runs, and waits for the path"}
+        {settle "the peer answers again, and the path has a moment to come back by itself"}
         {dead "the call is interrupted, and must show media of theirs before it is active again; at its end it is over"}
         {check "their packets are looked for"}
         {two "a leg waits to hear whether they take two videos"}

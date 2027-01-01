@@ -289,11 +289,12 @@ tacky::type tacky_calls_renegotiation {
         set reneg [dict get $call reneg]
         set theirs [expr {$reneg ne "" && [dict get $reneg by] eq "peer"}]
         if {![$calls peerconnection can ownsPc]
-                && ($theirs || [dict get $call restarting] && ![dict get $call initiator])} {
-            # The page or the app ends this offer as it is given the peer's:
-            # an answer would find none of its to answer. It offers again
-            # after the exchange, and an add held here is taken then.
-            $record set $sid local_sdp $prevSdp
+                && ($theirs || [dict get $call restarting])} {
+            # The page or the app ends this offer as it is given the peer's, or
+            # makes its own for the restart: an answer would find none of its to
+            # answer. It offers again after the exchange, and an add held here is
+            # taken then. One made after the restart's is what the pc has.
+            if {[dict get $call restarting] != 3} { $record set $sid local_sdp $prevSdp }
             $record set $sid share_name ""
             $self Renegotiated $sid -rejected 1 -reason [$self RenegBlocked $sid]
             return
@@ -949,6 +950,7 @@ tacky::type tacky_calls_renegotiation {
         }
         if {[$record get $sid restart_due]} {
             $record set $sid restart_due 0
+            $record untimer $sid restart
             $calls RestartIce $sid
             if {![$record has $sid] || [$self RenegBlocked $sid] ne ""} return
         }

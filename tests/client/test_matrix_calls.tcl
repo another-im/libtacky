@@ -695,6 +695,20 @@ test matrix-calls-negotiate \
         lappend out [::mxc::M jval $neg description type] [expr {[::mxc::M jval $neg description sdp] eq $::mxc::ANSWER}]
     } -result {{<Warning> -sid bobcall1 -reason {the peer restarted ICE; this media backend cannot follow}} 0 {<PeerState> -sid bobcall1 -held 1 -audio_muted 0 -video_muted 0} answer 1}
 
+test matrix-calls-the-ping-before-an-ice-restart \
+    {the ping before a restart of a Matrix call is answered inside the library: nothing on the stream and no event in the room, and the path has its moment} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        ::mxc::callIn $room bobcall1
+        ::mxc::takeIn bobcall1
+        set n [llength [c.conn get_written]]
+        c.calls ProbePeer bobcall1
+        after 20 {set ::mxc::pinged 1}; vwait ::mxc::pinged
+        ::mxg::pump
+        list [c.calls.record get bobcall1 probe] [llength [lrange [c.conn get_written] $n end]]
+    } -result {settling 0}
+
 test matrix-calls-list-and-the-seam \
     {calls list shows the Matrix call as any; the gateway's <sent/> for a call event makes no row; a Matrix call's Jingle never reaches the stream as an iq} \
     {*}$::mxc::env -body {

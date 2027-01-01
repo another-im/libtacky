@@ -163,12 +163,12 @@ tacky::type tacky_calls_holdmute {
         return $out
     }
 
-    method SendSessionInfo {sid payload} {
+    method SendSessionInfo {sid payload {cb ""}} {
         set jingle [j jingle -ns $::tacky_jingle::NS_JINGLE {
             foreach p $payload { j #as-is $p }
         }]
         set jingle [jingle_action $jingle session-info $sid]
-        $calls SendJingle $sid $jingle
+        $calls SendJingle $sid $jingle $cb
     }
 
     # An empty session-info is a ping (XEP-0166 §7.2.9) and is answered.

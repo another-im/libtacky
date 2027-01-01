@@ -4943,6 +4943,16 @@
           },
           "reply": "string"
         },
+        "media_received": {
+          "kind": "request",
+          "doc": "The peer's media comes in though the page's peer connection does not say `connected` (the remote media backend): getStats counted more packets than a second or two ago (inbound-rtp packetsReceived; the sender sends some also when muted). Said once a second while it is so, in a call that was up. Such a call is not ended for its connection's state, and <Active> says that it goes on. Optional: without it that state is all there is.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "sid": {"type": "string", "required": true, "doc": "The session id of the call."}
+          },
+          "reply": "string"
+        },
         "media_state": {
           "kind": "request",
           "doc": "The page's peer connection state (RTCPeerConnectionState).",
@@ -5344,7 +5354,7 @@
           }
         },
         "MediaRestartIce": {
-          "doc": "An SFU call's publisher, its session resumed after a loss of the network (the remote media backend): make a new offer under new ICE credentials (createOffer with iceRestart) and report it with calls local_description as ever. Told once a resume. A page that does not know it makes none, and the call joins the SFU anew when the pc is not connected again 10 s later.",
+          "doc": "Restart ICE on the pc of this sid (the remote media backend): make a new offer under new ICE credentials (createOffer with iceRestart) and report it with calls local_description as ever. For an SFU call's publisher, its session resumed after a loss of the network, told once a resume; a page that does not know it makes none, and the call joins the SFU anew when the pc is not connected again 10 s later. Since 1.5-rc10 for the pc of a one-to-one call we made too, of a page that named `iceRestart` in -media-sfu-caps: its media path broke, and the peer has restarted ICE itself in this call; the peer's new credentials come as the <MediaRemote> answer.",
           "since": "1.5.0",
           "dynamic": true,
           "args": {

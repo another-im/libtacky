@@ -14,7 +14,7 @@ set remote_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
     -owner ::tacky
-} -bound-jid user@test.example.com/res -backend-args {-media remote}]
+} -bound-jid user@test.example.com/res -backend-args {-media remote -media-sfu-caps iceRestart}]
 
 set REMOTE_PEER peer@example.com/phone
 
@@ -137,10 +137,15 @@ proc remote_caller {{services 0} {clear 1}} {
     set sid [c.calls start -to peer@example.com]
     c.conn feed [calls_jmi_in proceed $sid $::REMOTE_PEER]
     remote_answer_extdisco $services
+    remote_follows $sid $::remote_says
     c.conn clear
     if {$clear} { set ::_emitted {} }
     return $sid
 }
+# Whether the peer is known to follow restarts: 1, as if it had restarted in
+# this call already, or 0.
+set remote_says 1
+proc remote_follows {sid follows} { c.calls.record set $sid followed $follows }
 
 proc remote_callee {sid} {
     c.conn feed [calls_jmi_in propose $sid $::REMOTE_PEER]
@@ -172,6 +177,295 @@ proc remote_events {sid} {
     }
     return $out
 }
+
+# -- The page restarts ICE --
+
+# The path fails, the peer answers the ping and the path stays gone.
+proc remote_gone {sid} {
+    c.calls media_state -sid $sid -state failed
+    calls_probed $sid
+}
+# A call up, by the caller or the callee; $offer new ICE credentials for the
+# page's next description.
+proc remote_up {caller} {
+    if {$caller} {
+        set sid [remote_caller]
+        c.calls local_description -sid $sid -sdp $::CHROME_OFFER -type offer
+        c.conn feed [remote_session_accept $sid $::REMOTE_PEER]
+    } else {
+        set sid tk-restart[incr ::remote_calls]
+        remote_callee $sid
+        remote_answer_extdisco
+        remote_follows $sid $::remote_says
+        c.calls local_description -sid $sid -type answer \
+            -sdp [string map {a=setup:actpass a=setup:active a=mid:0 a=mid:audio "BUNDLE 0" "BUNDLE audio"} $::CHROME_OFFER]
+    }
+    c.calls media_state -sid $sid -state connected
+    c.conn clear
+    set ::_emitted {}
+    return $sid
+}
+proc remote_new_sdp {ufrag {caller 1}} {
+    set sdp [string map [list abcd $ufrag] $::CHROME_OFFER]
+    if {$caller} { return $sdp }
+    string map {a=setup:actpass a=setup:active a=mid:0 a=mid:audio "BUNDLE 0" "BUNDLE audio"} $sdp
+}
+proc remote_new_credentials {sid name ufrag} {
+    c.conn feed [j iq -type set -from $::REMOTE_PEER -to user@test.example.com -id ti-$ufrag {
+        j jingle -ns urn:xmpp:jingle:1 -action transport-info -sid $sid {
+            j content -creator initiator -name $name {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag $ufrag -pwd newnewnewnew
+            }
+        }
+    }]
+}
+proc remote_ufrag_noted {sid} { lindex [dict get [calls_state] $sid remote_ice] 1 0 }
+# The transport-infos sent, each its content and ufrag.
+proc remote_ufrags_sent {} {
+    set out {}
+    foreach w [c.conn get_written] {
+        set jg [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jg ne "" && [xsearch $jg -get @action] eq "transport-info"} {
+            lappend out [list [xsearch $jg content -get @name] [xsearch $jg content transport -get @ufrag]]
+        }
+    }
+    return $out
+}
+
+test remote-the-caller-restarts-ice {the caller's path fails: the page is asked for an offer under new credentials, once, they go to the peer, whose own come back to the page as the answer, and the call goes on, <Warning> and <Active> once each; ended, it is asked for none} \
+    {*}$remote_env -body {
+        set sid [remote_up 1]
+        c.calls media_state -sid $sid -state disconnected
+        remote_gone $sid
+        c.calls media_state -sid $sid -state failed
+        c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours2]
+        set out [list [remote_ufrags_sent]]
+        remote_new_credentials $sid 0 new2
+        c.calls media_state -sid $sid -state connected
+        lappend out [lmap e [remote_events $sid] { lrange $e 0 end-2 }]
+        set ::_emitted {}
+        c.calls hangup -sid $sid
+        c.calls media_state -sid $sid -state failed
+        lappend out [lsearch -index 0 [calls_events] <MediaRestartIce>]
+    } -result {{{0 ours2}} {{<Warning> -sid SID} <MediaRestartIce> {<MediaRemote> -sid SID -sdp ufrag=new2} {<Active> -sid SID}} -1}
+
+test remote-the-callee-follows-an-ice-restart {the caller's new credentials reach the callee's page as an offer, and those of its answer go back; no <MediaRestartIce>} \
+    {*}$remote_env -body {
+        set sid [remote_up 0]
+        remote_new_credentials $sid audio new2
+        c.calls media_state -sid $sid -state failed
+        c.calls local_description -sid $sid -type answer -sdp [remote_new_sdp ours2 0]
+        c.calls media_state -sid $sid -state connected
+        list [lmap e [remote_events $sid] { lindex $e 0 }] [remote_ufrags_sent] [dict get [calls_state] $sid restarting]
+    } -result {{<MediaRemote> <Warning> <Active>} {{audio ours2}} 0}
+
+test remote-the-callee-restarted-ice-first {the callee's new credentials reach the caller, who asks its page for an offer under new ones and answers it with the callee's} \
+    {*}$remote_env -body {
+        set sid [remote_up 1]
+        remote_new_credentials $sid 0 new2
+        set out [list [remote_events $sid]]
+        set ::_emitted {}
+        c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours2]
+        lappend out [remote_events $sid] [remote_ufrags_sent] [dict get [calls_state] $sid restarting]
+    } -result {{{<MediaRestartIce> -sid SID}} {{<MediaRemote> -sid SID -sdp ufrag=new2 -type answer}} {{0 ours2}} 0}
+
+test remote-a-callee-that-answers-our-answer {a callee whose late answer was taken for a restart answers ours again: the third exchange is a restart of the caller's, whose answer ends it} \
+    {*}$remote_env -body {
+        set sid [remote_up 1]
+        set out {}
+        foreach n {2 3 4} {
+            set ::_emitted {}
+            remote_new_credentials $sid 0 new$n
+            if {[lsearch -index 0 [calls_events] <MediaRestartIce>] >= 0} {
+                c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours$n]
+            }
+            lappend out [lmap e [calls_events] { lindex $e 0 }]
+        }
+        lappend out [dict get [calls_state] $sid restarting] [lsort -unique [remote_ufrags_sent]]
+    } -result {{<MediaRestartIce> <MediaRemote>} <MediaRestartIce> <MediaRemote> 0 {{0 ours2} {0 ours3}}}
+
+# A candidate under credentials told before, as one side trickles it.
+proc remote_candidate_under {sid name ufrag} {
+    c.conn feed [j iq -type set -from $::REMOTE_PEER -to user@test.example.com -id tc-$ufrag {
+        j jingle -ns urn:xmpp:jingle:1 -action transport-info -sid $sid {
+            j content -creator initiator -name $name {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag $ufrag -pwd newnewnewnew {
+                    j candidate -foundation 7 -component 1 -protocol udp \
+                        -priority 2122260223 -ip 192.0.2.7 -port 7777 -type host
+                }
+            }
+        }
+    }]
+}
+# A page and a callee that answer each other: every <MediaRestartIce> is met by
+# an offer, every offer's credentials by new ones of the peer's and a candidate
+# under them. The number of offers, at most 20.
+proc remote_go_round {sid n} {
+    set offers 0
+    while {$offers < 20 && [llength [lsearch -all -index 0 [calls_events] <MediaRestartIce>]] > $offers} {
+        incr offers
+        incr n
+        c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours$n]
+        remote_new_credentials $sid 0 new$n
+        remote_candidate_under $sid 0 new$n
+    }
+    return $offers
+}
+
+test remote-an-answer-nobody-asked-for-runs-out {credentials of the callee's that we did not ask for, a candidate under each, and a callee that answers every offer: followed once, then a restart of ours whose answer ends it} \
+    {*}$remote_env -body {
+        set sid [remote_up 1]
+        remote_new_credentials $sid 0 new1
+        remote_candidate_under $sid 0 new1
+        set offers [remote_go_round $sid 1]
+        set answers [lmap e [remote_events $sid] { if {[lindex $e 0] ne "<MediaRemote>"} continue; lindex $e 4 }]
+        list $offers $answers [dict get [calls_state] $sid restarting] [remote_ufrag_noted $sid]
+    } -result {2 {ufrag=new1 ufrag=new3} 0 new3}
+
+test remote-the-answer-to-our-restart-comes-late {the callee's network was gone, signalling too: our restart is given up, the path being back, and its answer comes then. It is the answer to the offer the page still has, one exchange and no more. After another offer of the page's it was not asked for} \
+    {*}$remote_env -body {
+        set was $::tacky_calls::RESTART_WAIT_MS
+        set ::tacky_calls::RESTART_WAIT_MS 30
+        set out {}
+        try {
+            foreach again {0 1} {
+                set sid [remote_up 1]
+                remote_gone $sid
+                c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours1]
+                c.calls media_state -sid $sid -state connected
+                after 70 {set ::remote_t 1}; vwait ::remote_t
+                if {$again} { c.calls local_description -sid $sid -type offer -sdp $::CHROME_OFFER }
+                set ::_emitted {}
+                remote_new_credentials $sid 0 new1
+                remote_candidate_under $sid 0 new1
+                lappend out [lmap e [remote_events $sid] { lindex $e 0 }] [remote_go_round $sid 1] [dict get [calls_state] $sid restarting]
+                c.calls hangup -sid $sid
+                c.conn clear
+                set ::_emitted {}
+            }
+        } finally { set ::tacky_calls::RESTART_WAIT_MS $was }
+        set out
+    } -result {{<MediaRemote> <MediaCandidate>} 0 0 {<MediaRestartIce> <MediaCandidate>} 2 0}
+
+test remote-new-credentials-have-a-limit {whatever the peer sends, on either side, we take new credentials six times in a minute; the call goes on} \
+    {*}$remote_env -body {
+        set out {}
+        foreach caller {1 0} {
+            set sid [remote_up $caller]
+            set name [expr {$caller ? "0" : "audio"}]
+            for {set n 1} {$n < 20} {incr n} {
+                remote_new_credentials $sid $name new$n
+                c.calls media_state -sid $sid -state connected
+                c.calls local_description -sid $sid -type [expr {$caller ? "offer" : "answer"}] -sdp [remote_new_sdp ours$n $caller]
+                after 1 {set ::remote_t 1}; vwait ::remote_t
+            }
+            lappend out [expr {[llength [lsort -unique [remote_ufrags_sent]]] <= 6}] [dict get [calls_state] $sid state]
+            c.calls hangup -sid $sid
+        }
+        set out
+    } -result {1 active 1 active}
+
+test remote-two-restarts-in-a-row {two restarts of the caller's that come together: the page answers the first and then the second, and both answers go back} \
+    {*}$remote_env -body {
+        set sid [remote_up 0]
+        remote_new_credentials $sid audio new2
+        remote_new_credentials $sid audio new3
+        set out [list [remote_events $sid]]
+        set ::_emitted {}
+        c.calls local_description -sid $sid -type answer -sdp [remote_new_sdp ours2 0]
+        after 20 {set ::remote_t 1}; vwait ::remote_t
+        lappend out [remote_events $sid]
+        c.calls local_description -sid $sid -type answer -sdp [remote_new_sdp ours3 0]
+        lappend out [remote_ufrags_sent]
+    } -result {{{<MediaRemote> -sid SID -sdp ufrag=new2 -type offer}} {{<MediaRemote> -sid SID -sdp ufrag=new3 -type offer}} {{audio ours2} {audio ours3}}}
+
+# The waits short: RESTART_WAIT_MS 60, MEDIA_DEAD_MS 400.
+proc remote_fast {body} {
+    set was [list $::tacky_calls::RESTART_WAIT_MS $::tacky_calls::MEDIA_DEAD_MS]
+    lassign {60 400} ::tacky_calls::RESTART_WAIT_MS ::tacky_calls::MEDIA_DEAD_MS
+    try { uplevel 1 $body } finally { lassign $was ::tacky_calls::RESTART_WAIT_MS ::tacky_calls::MEDIA_DEAD_MS }
+}
+proc remote_saying {what body} {
+    set was $::remote_says
+    set ::remote_says $what
+    try { uplevel 1 $body } finally { set ::remote_says $was }
+}
+proc remote_wait {ms} { after $ms {set ::remote_t 1}; vwait ::remote_t }
+proc remote_names {} { lmap e [calls_events] { if {[lindex $e 0] eq "<Security>"} continue; lindex $e 0 } }
+proc remote_ack_all {} {
+    foreach w [c.conn get_written] {
+        if {[xsearch $w jingle -ns urn:xmpp:jingle:1 -get node] eq ""} continue
+        c.conn feed [j iq -type result -from $::REMOTE_PEER -to user@test.example.com -id [xsearch $w -get @id]]
+    }
+}
+
+test remote-a-restart-that-did-not-reconnect-is-made-again {the peer answered and the path is still gone: another restart, until MEDIA_DEAD_MS, then the call fails} \
+    {*}$remote_env -body {
+        remote_fast {
+            set sid [remote_up 1]
+            remote_gone $sid
+            c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours2]
+            remote_ack_all
+            remote_new_credentials $sid 0 new2
+            remote_gone $sid
+            remote_wait 100
+            calls_probed $sid
+            set out [list [remote_names]]
+            c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours3]
+            remote_new_credentials $sid 0 new3
+            c.calls media_state -sid $sid -state connected
+            lappend out [dict exists [calls_state] $sid] [dict get [calls_state] $sid broken_at]
+            set ::_emitted {}
+            remote_gone $sid
+            for {set n 4} {$n < 14 && [dict exists [calls_state] $sid]} {incr n} {
+                if {[lindex [lsearch -all -inline -not -exact [remote_names] <Warning>] end] eq "<MediaRestartIce>"} {
+                    c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours$n]
+                    remote_ack_all
+                    remote_new_credentials $sid 0 new$n
+                }
+                remote_wait 50
+                calls_probed $sid
+            }
+            lappend out [llength [lsearch -all [remote_names] <MediaRestartIce>]] [lindex [remote_names] end] [dict exists [calls_state] $sid]
+        }
+    } -result {{<Warning> <MediaRestartIce> <MediaRemote> <MediaRestartIce>} 1 0 3 <Failed> 0}
+
+test remote-a-restart-nobody-acknowledged-waits {our restart did not even reach the peer, the network being gone: waited for, and not made twice; acknowledged with no credentials back, the peer knows none and the call fails as it did} \
+    {*}$remote_env -body {
+        remote_fast {
+            set sid [remote_up 1]
+            remote_gone $sid
+            c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours2]
+            remote_wait 150
+            set out [list [remote_names] [dict get [calls_state] $sid restarting]]
+            remote_ack_all
+            remote_wait 90
+            lappend out [expr {"<Failed>" in [remote_names]}] [dict exists [calls_state] $sid]
+        }
+    } -result {{<Warning> <MediaRestartIce>} 3 1 0}
+
+test remote-the-callee-waits-for-a-restart {the callee's path failed: a caller that restarted before in this call is waited for up to MEDIA_DEAD_MS, with one that did not the call ends at once} \
+    {*}$remote_env -body {
+        remote_fast {
+            remote_saying 0 { set sid [remote_up 0] }
+            remote_gone $sid
+            set out [dict exists [calls_state] $sid]
+            c.conn clear
+            set ::_emitted {}
+            remote_callee tk-again
+            remote_answer_extdisco
+            c.calls local_description -sid tk-again -type answer -sdp [remote_new_sdp abcd 0]
+            c.calls media_state -sid tk-again -state connected
+            remote_new_credentials tk-again audio new2
+            c.calls local_description -sid tk-again -type answer -sdp [remote_new_sdp ours2 0]
+            c.calls media_state -sid tk-again -state connected
+            remote_gone tk-again
+            remote_wait 200
+            lappend out [dict exists [calls_state] tk-again]
+            remote_wait 300
+            lappend out [dict exists [calls_state] tk-again]
+        }
+    } -result {0 1 0}
 
 # -- The engine is visible --
 
@@ -324,7 +618,7 @@ test remote-connected-emits-active {connectionState connected surfaces as <Activ
 test remote-failed-closes-and-forgets {a failed pc fails the call and closes the far side} \
     {*}$remote_env -body {
         set sid [remote_caller]
-        c.calls media_state -sid $sid -state failed
+        remote_gone $sid
         list [remote_events $sid] [dict exists [calls_state] $sid]
     } -result {{{<MediaClose> -sid SID} {<Failed> -sid SID -outcome failed -direction out -duration_ms 0 -video 0 -reason {media path failed (ICE/DTLS)}}} 0}
 
@@ -351,6 +645,17 @@ test remote-media-failed-terminates {no microphone ends a live session properly}
             [xsearch $jingle -get @action] [xsearch $jingle reason * -get tag] \
             [dict exists [calls_state] $sid]
     } -result {{{<MediaClose> -sid SID} {<Failed> -sid SID -outcome failed -direction out -duration_ms 0 -video 0 -reason {microphone unavailable}}} session-terminate general-error 0}
+
+test remote-a-page-that-lost-the-path-says-so {a page that gives its media path up, by its pc's word or for want of media after an ICE restart, ends the call as we would: the peer is told connectivity-error} \
+    {*}$remote_env -body {
+        lmap why {{media path failed (ICE/DTLS)} {the media did not come back after an ICE restart}} {
+            set sid [remote_up 1]
+            set ::_emitted {}
+            c.calls media_failed -sid $sid -reason $why
+            set jingle [remote_jingle_sent]
+            list [xsearch $jingle -get @action] [xsearch $jingle reason * -get tag] [dict exists [calls_state] $sid]
+        }
+    } -result {{session-terminate connectivity-error 0} {session-terminate connectivity-error 0}}
 
 test remote-hangup-closes-then-ends {hanging up closes the far side before saying so} \
     {*}$remote_env -body {
@@ -549,3 +854,176 @@ test remote-frame-state-reaches-the-pc {calls frame_state is the pc's frameCrypt
         ::tacky::media closePeer rtc-pc
         set ::rfs
     } -result {{pc rtc-pc type frameCryptorState track TR_1 participant bob state missingKey}}
+# -- a restart only with who follows one; media before the engine's word -------
+
+test remote-no-restart-with-a-peer-not-known-to-follow {a peer that has restarted nothing in this call is sent no restart, and its call ends at failed as ever; one that restarted by itself in this call is} \
+    {*}$remote_env -body {
+        set out {}
+        remote_saying 0 {
+            set sid [remote_up 1]
+            remote_gone $sid
+            lappend out [remote_names] [remote_ufrags_sent] [dict exists [calls_state] $sid]
+            set sid [remote_up 1]
+            remote_new_credentials $sid 0 theirs2
+            c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours2]
+            c.calls media_state -sid $sid -state connected
+            set ::_emitted {}
+            remote_gone $sid
+            lappend out [remote_names] [dict exists [calls_state] $sid]
+        }
+    } -result {{<MediaClose> <Failed>} {} 0 {<Warning> <MediaRestartIce>} 1}
+
+test remote-a-callee-waits-only-for-who-restarts {the callee's path fails: one that made no restart before is not waited for, one that did is} \
+    {*}$remote_env -body {
+        remote_saying 0 {
+            set sid [remote_up 0]
+            remote_gone $sid
+            set out [list [remote_names] [dict exists [calls_state] $sid]]
+        }
+        set sid [remote_up 0]
+        remote_gone $sid
+        lappend out [remote_names] [dict exists [calls_state] $sid]
+    } -result {{<MediaClose> <Failed>} 0 <Warning> 1}
+
+test remote-media-that-arrives-keeps-the-call {the pc never says connected again and the page hears the peer: no end at MEDIA_DEAD_MS, <Active> once, no second restart; silent then, the call ends MEDIA_DEAD_MS later} \
+    {*}$remote_env -body {
+        remote_fast {
+            set fresh $::tacky_calls::MEDIA_FRESH_MS
+            set look $::tacky_calls::PATH_LOOK_MS
+            lassign {80 20} ::tacky_calls::MEDIA_FRESH_MS ::tacky_calls::PATH_LOOK_MS
+            try {
+                set sid [remote_up 1]
+                remote_gone $sid
+                c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp ours2]
+                remote_ack_all
+                c.calls media_state -sid $sid -state connecting
+                for {set n 0} {$n < 30} {incr n} { c.calls media_received -sid $sid; remote_wait 25 }
+                set out [list [dict exists [calls_state] $sid] [remote_names]]
+                remote_gone $sid
+                for {set n 0} {$n < 10} {incr n} { c.calls media_received -sid $sid; remote_wait 25 }
+                lappend out [dict exists [calls_state] $sid]
+                remote_wait 700
+                lappend out [dict exists [calls_state] $sid]
+            } finally { lassign [list $fresh $look] ::tacky_calls::MEDIA_FRESH_MS ::tacky_calls::PATH_LOOK_MS }
+        }
+    } -result {1 {<Warning> <MediaRestartIce> <Active>} 1 0}
+
+test remote-stray-credentials-do-not-stop-the-clock {our restarts are used up and the callee's credentials come once more: the call ends in its time, it does not hang} \
+    {*}$remote_env -body {
+        remote_fast {
+            set sid [remote_up 1]
+            remote_new_credentials $sid 0 s1
+            c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp o1]
+            c.calls media_state -sid $sid -state connected
+            remote_gone $sid
+            foreach n {2 3 4} {
+                c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp o$n]
+                remote_ack_all
+                remote_new_credentials $sid 0 a$n
+                remote_gone $sid
+                if {$n < 4} { remote_wait 75; calls_probed $sid }
+            }
+            remote_new_credentials $sid 0 s5
+            set out [dict exists [calls_state] $sid]
+            remote_wait 900
+            lappend out [dict exists [calls_state] $sid] [lindex [remote_names] end]
+        }
+    } -result {1 0 <Failed>}
+
+test remote-a-page-that-does-not-answer-a-restart {the callee's page leaves the caller's restart unanswered: given up after its wait, and the next is brought to the page} \
+    {*}$remote_env -body {
+        remote_fast {
+            set sid [remote_up 0]
+            remote_new_credentials $sid audio s1
+            remote_wait 200
+            set out [dict get [calls_state] $sid restarting]
+            set ::_emitted {}
+            remote_new_credentials $sid audio s2
+            lappend out [remote_names] [dict size [dict get [calls_state] $sid restart_held]]
+        }
+    } -result {0 <MediaRemote> 0}
+
+test remote-both-restart-at-once {the callee's credentials come while the page makes our restart's offer: that one offer serves both, and its credentials reach the peer} \
+    {*}$remote_env -body {
+        set sid [remote_up 1]
+        remote_gone $sid
+        remote_new_credentials $sid 0 s1
+        c.calls local_description -sid $sid -type offer -sdp [remote_new_sdp o1]
+        list [remote_names] [remote_ufrags_sent] [dict get [calls_state] $sid restarting]
+    } -result {{<Warning> <MediaRestartIce> <MediaRemote>} {{0 o1}} 0}
+
+test remote-an-old-page-is-asked-for-nothing {a page that did not name iceRestart: asked for none, and it is told of the peer's as before} \
+    {*}$remote_env -body {
+        ::tacky::media open remote -sfu-caps {}
+        set says {}
+        set sid [remote_up 1]
+        remote_new_credentials $sid 0 s1
+        lappend says [remote_names]
+        remote_gone $sid
+        lappend says [remote_names]
+    } -result {<Warning> {<Warning> <MediaClose> <Failed>}}
+test remote-the-old-path-comes-back-by-itself {the path is gone and the signalling with it: the page is asked for nothing until the peer answers a ping, and for nothing after it where the path came back by then or within PATH_SETTLE_MS, or the peer is heard} \
+    {*}$remote_env -body {
+        set out {}
+        set was [list $::tacky_calls::PATH_SETTLE_MS $::tacky_calls::PATH_FAILED_SETTLE_MS]
+        lassign {30 30} ::tacky_calls::PATH_SETTLE_MS ::tacky_calls::PATH_FAILED_SETTLE_MS
+        try {
+            foreach how {before after heard gone} {
+                set sid [remote_up 1]
+                c.calls media_state -sid $sid -state failed
+                set asked [remote_ufrags_sent]
+                if {$how eq "before"} { c.calls media_state -sid $sid -state connected }
+                foreach w [c.conn get_written] {
+                    if {[xsearch $w jingle -ns urn:xmpp:jingle:1 -get @action] eq "session-info"} {
+                        c.conn feed [j iq -type result -from $::REMOTE_PEER -to user@test.example.com/res -id [xsearch $w -get @id]]
+                        lappend asked ping
+                    }
+                }
+                if {$how eq "after"} { c.calls media_state -sid $sid -state connected }
+                if {$how eq "heard"} { c.calls media_received -sid $sid }
+                remote_wait 120
+                lappend out $how $asked [expr {"<MediaRestartIce>" in [remote_names]}] [dict exists [calls_state] $sid]
+                c.calls hangup -sid $sid
+            }
+        } finally { lassign $was ::tacky_calls::PATH_SETTLE_MS ::tacky_calls::PATH_FAILED_SETTLE_MS }
+        set out
+    } -result {before ping 0 1 after ping 0 1 heard ping 0 1 gone ping 1 1}
+
+test remote-a-failed-path-has-longer-to-come-back {the peer answers the ping and our pc has said failed: the restart waits PATH_FAILED_SETTLE_MS more, a path back in that time needs none, and near MEDIA_DEAD_MS it does not wait} \
+    {*}$remote_env -body {
+        set out {}
+        set names {PATH_SETTLE_MS PATH_FAILED_SETTLE_MS RESTART_LEFT_MS}
+        set was [lmap n $names { set ::tacky_calls::$n }]
+        try {
+            foreach {how state left} {disconnected disconnected 5000 gone failed 5000 back failed 5000 late failed 30000} {
+                lassign [list 20 150 $left] {*}[lmap n $names { string cat ::tacky_calls:: $n }]
+                set sid [remote_up 1]
+                c.calls media_state -sid $sid -state $state
+                if {$state eq "disconnected"} { c.calls WarnInterrupted $sid }
+                foreach w [c.conn get_written] {
+                    if {[xsearch $w jingle -ns urn:xmpp:jingle:1 -get @action] ne "session-info"} continue
+                    c.conn feed [j iq -type result -from $::REMOTE_PEER -to user@test.example.com/res -id [xsearch $w -get @id]]
+                }
+                remote_wait 90
+                lappend out $how [expr {"<MediaRestartIce>" in [remote_names]}]
+                if {$how eq "back"} { c.calls media_state -sid $sid -state connected }
+                remote_wait 150
+                lappend out [expr {"<MediaRestartIce>" in [remote_names]}]
+                c.calls hangup -sid $sid
+            }
+        } finally { lassign $was {*}[lmap n $names { string cat ::tacky_calls:: $n }] }
+        set out
+    } -result {disconnected 1 1 gone 0 1 back 0 0 late 1 1}
+
+test remote-a-peer-that-does-not-answer-the-ping {nobody answers: no offer is made, and the call ends at MEDIA_DEAD_MS} \
+    {*}$remote_env -body {
+        remote_fast {
+            set sid [remote_up 1]
+            c.calls media_state -sid $sid -state failed
+            remote_wait 200
+            set out [list [remote_names] [dict exists [calls_state] $sid]]
+            remote_wait 400
+            lappend out [remote_names] [dict exists [calls_state] $sid]
+        }
+    } -result {<Warning> 1 {<Warning> <MediaClose> <Failed>} 0}
+

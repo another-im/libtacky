@@ -227,9 +227,16 @@ candidates follow with a later generation (XEP-0176 §5.9). The callee
 follows the restart and answers with its own credentials. On the webrtc
 backend the call is `<Active>` again only once the peer's packets arrive,
 not when ICE merely says connected. If it connects with nothing arriving,
-the caller tries another restart. A call whose media has not come back 30
-seconds after the break fails: the peer gets a session-terminate, the
-media is closed, and the host hears `<Failed>`. On webrtc a camera or a
+the caller tries another restart. A restart the peer answered that has not
+connected in 10 seconds is made again, three times at most; one the peer has
+not even acknowledged is on its way still, and is waited for. A callee whose
+own path fails waits for the caller's restart, where the caller made one before
+in this call. With a peer that restarted or answered a restart in this call, a
+call whose media has not come back 30 seconds after the break fails; with any
+other about 10 seconds after the restart was due: the peer gets a session-terminate, the
+media is closed, and the host hears `<Failed>`. A peer that acknowledges a
+restart and sends no credentials knows none: that call fails once the restart
+had its 10 seconds and the engine has given the old path up. On webrtc a camera or a
 screen turned on meanwhile is added when the path is back, unless it is
 turned off again first. A page or an app that holds the connection should
 do the same: a line libwebrtc is given while the connection state is
@@ -238,6 +245,27 @@ The peer's own camera is answered after three seconds at most, the path back
 or not. Ours then goes on a second video content of the call.
 Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
+
+A page (`remote`) restarts too, since 1.5-rc10, where it is opened with
+`-media-sfu-caps` naming `iceRestart`, and only with a peer that made one in
+this call. With any other peer the call
+ends as before: an offer that nobody answers can silence a call whose old path
+comes back. For the same reason the restart waits: Tacky first asks whether
+the peer is there with an empty session-info (XEP-0166's ping), which goes
+unanswered while the network is gone, and gives the path 2 seconds after the
+answer to come back by itself. As the caller the page then hears
+`<MediaRestartIce>`, makes an offer with `createOffer({iceRestart: true})`
+and reports it with `local_description`; the peer's new credentials come
+as the `<MediaRemote>` answer. An offer of its own made at that moment, for
+a camera or a screen, ends as `<Renegotiated> -rejected 1` ("an ICE restart
+is under way") and is made again after that answer. As the callee it gets the
+peer's restart as a `<MediaRemote>` offer and answers it as any other. A
+page counts no packets for Tacky: its `media_state connected` is what makes
+the call `<Active>` again. A browser may go on saying `disconnected` though
+sound and picture are back. So the page looks once a second, while its
+connection says anything but `connected`, whether `getStats` counts more
+incoming packets than a moment ago, and says so with `calls media_received`.
+A call whose media arrives is not ended, and is `<Active>` again.
 
 ### Call statistics
 

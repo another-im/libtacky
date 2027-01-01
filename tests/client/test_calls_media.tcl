@@ -1774,6 +1774,8 @@ test media-ice-restart-started-by-the-caller {on a backend with restartIce, a fa
         media_with_restart {
             mockrtc::fire $pc connectionState state connected
             mockrtc::fire $pc connectionState state failed
+            calls_probed $sid
+            c.conn clear
             set local [lindex [mockrtc::calls set-local-description] end]
             set restarted [mockrtc::calls restart-ice]
             set offer [string map {ice-ufrag:abc ice-ufrag:ours2 ice-pwd:xyzxyzxyzxyz ice-pwd:ourpw2ourpw2} $::MEDIA_OFFER_SDP]
@@ -1795,6 +1797,26 @@ test media-ice-restart-started-by-the-caller {on a backend with restartIce, a fa
             [lsearch -index 0 [calls_events] <Failed>] [lindex [calls_events] end 0]
     } -result {offer 0 1 {{set transport-info}} {ours2 ourpw2ourpw2} answer 1 0 0 -1 <Active>}
 
+test media-an-ice-restart-asks-the-peer-first {the engine's own pc: no offer until the peer answers an empty session-info, with a result or an error, and none where the path came back by itself} \
+    {*}$media_env -body {
+        set out {}
+        foreach how {result error back} {
+            set sid [media_live_caller]
+            set pc [media_pc $sid]
+            media_with_restart {
+                mockrtc::fire $pc connectionState state connected
+                set had [llength [mockrtc::calls restart-ice]]
+                mockrtc::fire $pc connectionState state failed
+                lappend out $how [lindex [media_written] end 1] [expr {[llength [mockrtc::calls restart-ice]] - $had}]
+                if {$how eq "back"} { mockrtc::fire $pc connectionState state connected }
+                calls_probed $sid [expr {$how eq "error" ? "error" : "result"}]
+                lappend out [expr {[llength [mockrtc::calls restart-ice]] - $had}] [dict exists [calls_state] $sid]
+            }
+            c.calls hangup -sid $sid
+        }
+        set out
+    } -result {result session-info 0 1 1 error session-info 0 1 1 back session-info 0 0 1}
+
 test media-ice-restart-that-does-not-reconnect-fails {a restart with no connect inside RESTART_WAIT_MS ends the call as a failed path does} \
     {*}$media_env -body {
         set sid [media_live_caller]
@@ -1803,6 +1825,7 @@ test media-ice-restart-that-does-not-reconnect-fails {a restart with no connect 
         try {
             media_with_restart {
                 mockrtc::fire [media_pc $sid] connectionState state failed
+                calls_probed $sid
                 set before [dict exists [calls_state] $sid]
                 after 60 {set ::media_restart_waited 1}
                 vwait ::media_restart_waited
@@ -1812,6 +1835,44 @@ test media-ice-restart-that-does-not-reconnect-fails {a restart with no connect 
             [lindex [calls_events] end 0] [lindex [calls_events] end end] \
             [xsearch [media_jingle_sent] reason connectivity-error -get tag]
     } -result {1 0 <Failed> {media path failed (ICE/DTLS)} connectivity-error}
+
+test media-ice-restart-answered-late {the engine's own pc: our restart is given up, the old path being back, and the answer comes then: it is that offer's answer, one exchange and no more} {*}$media_env -body {
+    set was $::tacky_calls::RESTART_WAIT_MS
+    set ::tacky_calls::RESTART_WAIT_MS 30
+    try {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        media_with_restart {
+            mockrtc::fire $pc connectionState state failed
+            calls_probed $sid
+            mockrtc::fire $pc localDescription sdp [string map {ice-ufrag:abc ice-ufrag:ours1} $::MEDIA_OFFER_SDP] sdpType offer
+            mockrtc::fire $pc connectionState state connected
+            after 80 {set ::pt 1}; vwait ::pt
+            set out [dict get [calls_state] $sid restarting]
+            set had [llength [mockrtc::calls set-local-description]]
+            c.conn feed [media_ti $sid $::MEDIA_PEER peer1 newpwnewpwnewpw $::MEDIA_RESTART_CAND]
+            lappend out [expr {[llength [mockrtc::calls set-local-description]] - $had}]
+            regexp {ice-ufrag:(\S+)} [media_opt [lindex [mockrtc::calls set-remote-description] end] -sdp] -> u
+            lappend out $u
+        }
+    } finally { set ::tacky_calls::RESTART_WAIT_MS $was }
+} -result {0 0 peer1}
+
+test media-every-outage-is-mended {the engine's own pc: seven outages in a minute, each mended by a restart, and the call is there} {*}$media_env -body {
+    set sid [media_live_caller]
+    set pc [media_pc $sid]
+    media_with_restart {
+        for {set n 1} {$n < 9 && [dict exists [calls_state] $sid]} {incr n} {
+            mockrtc::fire $pc connectionState state failed
+            if {![dict exists [calls_state] $sid]} break
+            calls_probed $sid
+            mockrtc::fire $pc localDescription sdp [string map [list ice-ufrag:abc ice-ufrag:ours$n] $::MEDIA_OFFER_SDP] sdpType offer
+            c.conn feed [media_ti $sid $::MEDIA_PEER peer$n newpwnewpwnewpw $::MEDIA_RESTART_CAND]
+            mockrtc::fire $pc connectionState state connected
+        }
+    }
+    list $n [dict exists [calls_state] $sid]
+} -result {9 1}
 
 test media-the-setup-watch-ends-with-the-setup {a call that connected and is on its way back from a broken path as SETUP_TIMEOUT_MS from its proceed runs out goes on: the watch was for the setup} \
     {*}$media_env -body {
@@ -1893,6 +1954,7 @@ test media-connected-and-silent-restarts-ice-then-fails {connected again after a
                 set ::tacky_calls::RESTART_WAIT_MS 30
                 mockrtc::fire $pc connectionState state disconnected
                 media_wait 30
+                calls_probed $sid
                 # The old path says connected by itself, with nothing
                 # arriving on it.
                 mockrtc::fire $pc connectionState state connected
@@ -1908,6 +1970,258 @@ test media-connected-and-silent-restarts-ice-then-fails {connected again after a
             [expr {[mockrtc::calls close-peer] eq [list [list $pc]]}] \
             [xsearch [media_jingle_sent] reason connectivity-error -get tag]
     } -result {1 1 0 -1 <Failed> {media did not come back after the path broke} 1 connectivity-error}
+
+test media-a-peer-that-does-not-answer-the-ping {the engine's own pc, a peer not known to follow restarts and answers no session-info: no restart is offered; the call goes on where its old path comes back within RESTART_WAIT_MS, and ends then where it does not} \
+    {*}$media_env -body {
+        set out {}
+        media_watch_fast {
+            set ::tacky_calls::RESTART_WAIT_MS 200
+            foreach how {back gone} {
+                set sid [media_live_caller]
+                set pc [media_pc $sid]
+                media_with_restart {
+                    mockrtc::fire $pc connectionState state connected
+                    set had [llength [mockrtc::calls restart-ice]]
+                    mockrtc::fire $pc connectionState state failed
+                    media_wait 100
+                    lappend out $how [dict exists [calls_state] $sid]
+                    if {$how eq "back"} { mockrtc::fire $pc connectionState state connected }
+                    media_wait 180
+                    lappend out [expr {[llength [mockrtc::calls restart-ice]] - $had}] [dict exists [calls_state] $sid]
+                }
+                if {[dict exists [calls_state] $sid]} { c.calls hangup -sid $sid }
+            }
+        }
+        set out
+    } -result {back 1 0 1 gone 1 0 0}
+
+# The answers to the pings written since $from, by TYPE: a result, or an
+# error with that condition. Returns how many pings there were.
+proc media_answer_pings {from type} {
+    set n 0
+    foreach w [lrange [c.conn get_written] $from end] {
+        set jingle [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jingle eq "" || [dict getdef $jingle attrs action ""] ne "session-info" || [llength [dict get $jingle children]]} continue
+        incr n
+        if {$type eq ""} continue
+        set at [list -from [xsearch $w -get @to] -to user@test.example.com/res -id [xsearch $w -get @id]]
+        if {$type eq "result"} { c.conn feed [j iq -type result {*}$at]; continue }
+        c.conn feed [j iq -type error {*}$at { j error -type cancel { j $type -ns urn:ietf:params:xml:ns:xmpp-stanzas } }]
+    }
+    return $n
+}
+proc media_settle_ms {ms script} {
+    set was $::tacky_calls::PATH_SETTLE_MS
+    set ::tacky_calls::PATH_SETTLE_MS $ms
+    try { uplevel 1 $script } finally { set ::tacky_calls::PATH_SETTLE_MS $was }
+}
+
+test media-a-ping-lost-with-the-stream-is-sent-again {the ping before an ICE restart, or its answer, went with a stream that was not resumed: the call goes on over the new one and the peer is asked again, once, and restarted with once it answers} \
+    {*}$media_env -body {
+        c.conn fire_ready 0
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        media_with_restart {
+            mockrtc::fire $pc connectionState state connected
+            set had [llength [mockrtc::calls restart-ice]]
+            mockrtc::fire $pc connectionState state failed
+            set at [llength [c.conn get_written]]
+            c.conn fire_ready 0
+            set out [media_answer_pings $at ""]
+            media_settle_ms 1 { media_answer_pings $at result; media_wait 20 }
+            lappend out [expr {[llength [mockrtc::calls restart-ice]] - $had}]
+            # Nothing is asked where nothing waits.
+            set at [llength [c.conn get_written]]
+            c.conn fire_ready 0
+            lappend out [media_answer_pings $at ""] [dict exists [calls_state] $sid]
+        }
+        set out
+    } -result {1 1 0 1}
+
+test media-a-server-s-answer-to-the-ping-is-not-the-peer-s {the peer is away and a server answers for it: no restart is offered to nobody; it is asked again until it answers itself} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        media_with_restart {
+            mockrtc::fire $pc connectionState state connected
+            set had [llength [mockrtc::calls restart-ice]]
+            set out {}
+            media_settle_ms 20 {
+                mockrtc::fire $pc connectionState state failed
+                foreach type {service-unavailable recipient-unavailable result} {
+                    lappend out [media_answer_pings 0 $type]
+                    c.conn clear
+                    media_wait 60
+                    lappend out [expr {[llength [mockrtc::calls restart-ice]] - $had}]
+                }
+            }
+        }
+        lappend out [dict exists [calls_state] $sid]
+    } -result {1 0 1 0 1 1 1}
+
+test media-a-ping-that-went-unheard-is-sent-again {the ping went with the peer's stream: a peer that follows restarts is asked again as the wait runs out, and not while our own stream is down} \
+    {*}$media_env -body {
+        c.conn fire_ready 0
+        set out {}
+        media_watch_fast {
+            lassign {60 5000} ::tacky_calls::RESTART_WAIT_MS ::tacky_calls::MEDIA_DEAD_MS
+            foreach live {1 0} {
+                set sid [media_live_caller]
+                set pc [media_pc $sid]
+                media_with_restart {
+                    mockrtc::fire $pc connectionState state connected
+                    c.calls.record set $sid followed 1
+                    mockrtc::fire $pc connectionState state failed
+                    set at [llength [c.conn get_written]]
+                    c.iq live $live
+                    media_wait 90
+                    lappend out [media_answer_pings $at ""] [dict exists [calls_state] $sid]
+                    c.iq live 1
+                }
+                c.calls hangup -sid $sid
+            }
+        }
+        set out
+    } -result {1 1 0 1}
+
+test media-a-path-that-only-brings-is-restarted {the peer's media comes and the engine calls the path broken, so ours does not get there: a peer not known to follow restarts, whose call would end at RESTART_WAIT_MS, is offered one; one that follows is left until its media stops} \
+    {*}$media_env -body {
+        set out {}
+        media_watch_fast {
+            foreach follows {0 1} {
+                set sid [media_live_caller]
+                set pc [media_pc $sid]
+                mockrtc::stats $pc {rtpPacketsReceived 500}
+                media_with_restart {
+                    mockrtc::fire $pc connectionState state connected
+                    if {$follows} { c.calls.record set $sid followed 1 }
+                    set had [llength [mockrtc::calls restart-ice]]
+                    mockrtc::fire $pc connectionState state disconnected
+                    media_wait 20
+                    mockrtc::stats $pc {rtpPacketsReceived 600}
+                    media_wait 30
+                    media_settle_ms 10 { media_answer_pings 0 result; media_wait 40 }
+                    lappend out [expr {[llength [mockrtc::calls restart-ice]] - $had}]
+                }
+                c.calls hangup -sid $sid
+            }
+        }
+        set out
+    } -result {1 0}
+
+test media-that-comes-gives-the-path-longer {a peer not known to follow restarts, whose media comes as the wait after its answer ends: the path has PATH_FAILED_SETTLE_MS more, and back by then no restart is offered} \
+    {*}$media_env -body {
+        media_watch_fast {
+            set sid [media_live_caller]
+            set pc [media_pc $sid]
+            mockrtc::stats $pc {rtpPacketsReceived 500}
+            media_with_restart {
+                mockrtc::fire $pc connectionState state connected
+                set had [llength [mockrtc::calls restart-ice]]
+                mockrtc::fire $pc connectionState state disconnected
+                media_wait 20
+                mockrtc::stats $pc {rtpPacketsReceived 600}
+                media_wait 30
+                set was [list $::tacky_calls::PATH_FAILED_SETTLE_MS $::tacky_calls::RESTART_LEFT_MS]
+                lassign {150 0} ::tacky_calls::PATH_FAILED_SETTLE_MS ::tacky_calls::RESTART_LEFT_MS
+                media_settle_ms 10 {
+                    media_answer_pings 0 result
+                    media_wait 40
+                    set out [expr {[llength [mockrtc::calls restart-ice]] - $had}]
+                    mockrtc::fire $pc connectionState state connected
+                    mockrtc::stats $pc {rtpPacketsReceived 700}
+                    media_wait 150
+                }
+                lassign $was ::tacky_calls::PATH_FAILED_SETTLE_MS ::tacky_calls::RESTART_LEFT_MS
+                lappend out [expr {[llength [mockrtc::calls restart-ice]] - $had}] [dict exists [calls_state] $sid]
+            }
+        }
+        set out
+    } -result {0 0 1}
+
+test media-active-once-where-media-comes-before-connected {the peer's media comes back first and the engine says connected after it: one <Active>} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        mockrtc::stats $pc {rtpPacketsReceived 500}
+        mockrtc::fire $pc connectionState state connected
+        set ::_emitted {}
+        media_watch_fast {
+            mockrtc::fire $pc connectionState state disconnected
+            media_wait 30
+            mockrtc::stats $pc {rtpPacketsReceived 600}
+            media_wait 30
+            mockrtc::fire $pc connectionState state connected
+            mockrtc::stats $pc {rtpPacketsReceived 700}
+            media_wait 40
+        }
+        list [lmap e [calls_events] { lindex $e 0 }] [dict get [calls_state] $sid state]
+    } -result {{<Warning> <Active>} active}
+
+test media-a-call-that-ends-while-the-peer-is-asked {hung up before the ping's answer, while the path has its moment, or while a server's answer is waited over: nothing is left running, no ping and no error after} \
+    {*}$media_env -body {
+        set out {}
+        media_with_restart {
+            foreach how {"" result service-unavailable} {
+                set sid [media_live_caller]
+                set pc [media_pc $sid]
+                mockrtc::fire $pc connectionState state connected
+                set had [llength [mockrtc::calls restart-ice]]
+                media_settle_ms 20 {
+                    mockrtc::fire $pc connectionState state failed
+                    if {$how ne ""} { media_answer_pings 0 $how }
+                    set at [llength [c.conn get_written]]
+                    c.calls hangup -sid $sid
+                    if {$how eq ""} { media_answer_pings 0 result }
+                    media_wait 50
+                }
+                lappend out [expr {[llength [mockrtc::calls restart-ice]] - $had}] [media_answer_pings $at ""] [calls_state]
+            }
+        }
+        set out
+    } -result {0 0 {} 0 0 {} 0 0 {}}
+
+test media-an-ice-restart-with-another-fingerprint-fails-closed {the peer's new ICE credentials come with a DTLS fingerprint other than the session's: the call fails, and the restart is given to no engine} \
+    {*}$media_env -body {
+        set sid [media_live_caller]
+        set pc [media_pc $sid]
+        media_with_restart {
+            mockrtc::fire $pc connectionState state connected
+            set had [llength [mockrtc::calls set-local-description]]
+            c.conn feed [media_ti $sid $::MEDIA_PEER newu newpwnewpwnewpw {
+                j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup active -body EE:FF
+            }]
+        }
+        list [expr {[llength [mockrtc::calls set-local-description]] - $had}] [calls_state] [lindex [calls_events] end 0]
+    } -result {0 {} <Failed>}
+
+test media-a-ping-answered-just-in-time {a peer not known to follow restarts answers the ping as RESTART_WAIT_MS runs out: the restart follows all the same, with its own wait, and with no answer to it the call ends then} \
+    {*}$media_env -body {
+        set was $::tacky_calls::PATH_SETTLE_MS
+        media_watch_fast {
+            lassign {150 100} ::tacky_calls::RESTART_WAIT_MS ::tacky_calls::PATH_SETTLE_MS
+            try {
+                set sid [media_live_caller]
+                set pc [media_pc $sid]
+                media_with_restart {
+                    mockrtc::fire $pc connectionState state connected
+                    set had [llength [mockrtc::calls restart-ice]]
+                    mockrtc::fire $pc connectionState state failed
+                    media_wait 100
+                    foreach w [c.conn get_written] {
+                        if {[xsearch $w jingle -get @action] ne "session-info"} continue
+                        c.conn feed [j iq -type result -from [xsearch $w -get @to] -to user@test.example.com/res -id [xsearch $w -get @id]]
+                    }
+                    set out {}
+                    foreach ms {75 60 200} {
+                        media_wait $ms
+                        lappend out [dict exists [calls_state] $sid] [expr {[llength [mockrtc::calls restart-ice]] - $had}]
+                    }
+                }
+            } finally { set ::tacky_calls::PATH_SETTLE_MS $was }
+        }
+        set out
+    } -result {1 0 1 1 0 1}
 
 test media-interruption-on-a-backend-counting-no-rtp-is-as-before {a backend that counts no RTP (-1) takes the pc's connected at its word: <Active> at once} \
     {*}$media_env -body {
@@ -2123,6 +2437,7 @@ test media-failed-twice-while-the-restart-runs {the old path's `failed` again wh
         media_with_restart {
             mockrtc::fire $pc connectionState state connected
             mockrtc::fire $pc connectionState state failed
+            calls_probed $sid
             mockrtc::fire $pc connectionState state failed
         }
         list [dict exists [calls_state] $sid] [llength [mockrtc::calls restart-ice]] [lsearch -index 0 [calls_events] <Failed>]

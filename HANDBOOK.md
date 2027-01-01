@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 718 methods, 272 events, 272 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 719 methods, 272 events, 272 types.
 
 ## Contents
 
@@ -2656,6 +2656,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
     calls local_candidate {acc: jid, candidate: string, mid: string, sid: string} -> string
     calls local_description {acc: jid, sdp: string, sid: string, type: string} -> string
     calls media_failed {acc: jid, reason: string, sid: string}  -> string
+    calls media_received {acc: jid, sid: string}                -> string
     calls media_state {acc: jid, sid: string, state: string}    -> string
     calls media_track {acc: jid, kind: string, sid: string, track: string, mid?: string} -> string
     calls reject {acc: jid, sid: string, reason?: string}       -> string
@@ -2710,6 +2711,7 @@ One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a
 - `local_candidate`: A local ICE candidate from the page's peer connection (the remote media backend).
 - `local_description`: The page's local SDP description (the remote media backend). Mid-call, once the session stands, a new offer is a renegotiation (since 1.2.0): an m-section the session lacks goes to the peer in a content-add, one it rejects (port 0) in a content-remove, and the answer comes back as MediaRemote (type answer), the new m-sections rejected when the peer did not take them; an answer after a MediaRemote offer becomes a content-accept or content-reject. \<Renegotiated\> reports each.
 - `media_failed`: The page could not set up the media for a call. Since 1.3.0, for an SFU publisher asked to add the camera (\<MediaAddVideo\>), the camera could not be added: the call goes on without it.
+- `media_received`: The peer's media comes in though the page's peer connection does not say `connected` (the remote media backend): getStats counted more packets than a second or two ago (inbound-rtp packetsReceived; the sender sends some also when muted). Said once a second while it is so, in a call that was up. Such a call is not ended for its connection's state, and \<Active\> says that it goes on. Optional: without it that state is all there is.
 - `media_state`: The page's peer connection state (RTCPeerConnectionState).
 - `media_track`: A track the page's peer connection receives (the remote media backend; since 1.3.0): an SFU subscriber's (\<MediaOpen\> -sfu subscriber), each one, reaches the pc's owner as its track event; a MatrixRTC call's participant then shows that track id as their stream. A one-to-one call's page need not report its peer's. A report for no pc is dropped.
 - `reject`: Decline an incoming call.
@@ -2825,7 +2827,7 @@ Events:
 - `<MediaPreviewOpen>`: The page should show the camera as a self-view under `preview`, with no peer connection (a group call's own tile, which outlives every leg), until \<MediaPreviewClose\> with that name (the remote media backend, tacky::media openPreview). It is the one camera every call's sender also uses (a clone of its track each), so a call ending does not stop it; the page picks the camera. Nothing is answered: the page renders the self-view and shows a camera that will not open itself. An open for a name already open is not sent again.
 - `<MediaRemote>`: The peer's SDP for the page to set (the remote media backend): for an offer the page makes the answer and reports it with `calls local_description`. In a call that is up an offer or answer is a renegotiation (since 1.2.0). Documented since 1.5.0 (it was always sent).
 - `<MediaRemoveScreen>`: Stop the screen \<MediaAddScreen\> shared and take its track off the pc (and its sound's, since 1.3.0-rc1), then report the new offer with local_description (the remote media backend; since 1.3.0). Since 1.5.0 on a call's pc too.
-- `<MediaRestartIce>`: An SFU call's publisher, its session resumed after a loss of the network (the remote media backend): make a new offer under new ICE credentials (createOffer with iceRestart) and report it with calls local_description as ever. Told once a resume. A page that does not know it makes none, and the call joins the SFU anew when the pc is not connected again 10 s later.
+- `<MediaRestartIce>`: Restart ICE on the pc of this sid (the remote media backend): make a new offer under new ICE credentials (createOffer with iceRestart) and report it with calls local_description as ever. For an SFU call's publisher, its session resumed after a loss of the network, told once a resume; a page that does not know it makes none, and the call joins the SFU anew when the pc is not connected again 10 s later. Since 1.5-rc10 for the pc of a one-to-one call we made too, of a page that named `iceRestart` in -media-sfu-caps: its media path broke, and the peer has restarted ICE itself in this call; the peer's new credentials come as the \<MediaRemote\> answer.
 - `<MediaSifTrailer>`: The SFU's trailer for frames it injects in the clear: such a frame is passed, never decrypted.
 - `<Outgoing>`: Our call is out.
 - `<PeerState>`: The peer put the call on hold or took it off, or muted or unmuted its audio or video (XEP-0167 session-info; \<active/\> clears all three). Carries the whole state after the change.
@@ -3069,9 +3071,16 @@ candidates follow with a later generation (XEP-0176 §5.9). The callee
 follows the restart and answers with its own credentials. On the webrtc
 backend the call is `<Active>` again only once the peer's packets arrive,
 not when ICE merely says connected. If it connects with nothing arriving,
-the caller tries another restart. A call whose media has not come back 30
-seconds after the break fails: the peer gets a session-terminate, the
-media is closed, and the host hears `<Failed>`. On webrtc a camera or a
+the caller tries another restart. A restart the peer answered that has not
+connected in 10 seconds is made again, three times at most; one the peer has
+not even acknowledged is on its way still, and is waited for. A callee whose
+own path fails waits for the caller's restart, where the caller made one before
+in this call. With a peer that restarted or answered a restart in this call, a
+call whose media has not come back 30 seconds after the break fails; with any
+other about 10 seconds after the restart was due: the peer gets a session-terminate, the
+media is closed, and the host hears `<Failed>`. A peer that acknowledges a
+restart and sends no credentials knows none: that call fails once the restart
+had its 10 seconds and the engine has given the old path up. On webrtc a camera or a
 screen turned on meanwhile is added when the path is back, unless it is
 turned off again first. A page or an app that holds the connection should
 do the same: a line libwebrtc is given while the connection state is
@@ -3080,6 +3089,27 @@ The peer's own camera is answered after three seconds at most, the path back
 or not. Ours then goes on a second video content of the call.
 Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
+
+A page (`remote`) restarts too, since 1.5-rc10, where it is opened with
+`-media-sfu-caps` naming `iceRestart`, and only with a peer that made one in
+this call. With any other peer the call
+ends as before: an offer that nobody answers can silence a call whose old path
+comes back. For the same reason the restart waits: Tacky first asks whether
+the peer is there with an empty session-info (XEP-0166's ping), which goes
+unanswered while the network is gone, and gives the path 2 seconds after the
+answer to come back by itself. As the caller the page then hears
+`<MediaRestartIce>`, makes an offer with `createOffer({iceRestart: true})`
+and reports it with `local_description`; the peer's new credentials come
+as the `<MediaRemote>` answer. An offer of its own made at that moment, for
+a camera or a screen, ends as `<Renegotiated> -rejected 1` ("an ICE restart
+is under way") and is made again after that answer. As the callee it gets the
+peer's restart as a `<MediaRemote>` offer and answers it as any other. A
+page counts no packets for Tacky: its `media_state connected` is what makes
+the call `<Active>` again. A browser may go on saying `disconnected` though
+sound and picture are back. So the page looks once a second, while its
+connection says anything but `connected`, whether `getStats` counts more
+incoming packets than a moment ago, and says so with `calls media_received`.
+A call whose media arrives is not ended, and is `<Active>` again.
 
 ### Call statistics
 
@@ -8494,15 +8524,28 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
        its mid <ScreenShare>'s -mid
 
   calls <MediaRestartIce> -sid $sid
-    -> (since 1.5.0) an SFU call's publisher, whose session was resumed
-       after a loss of the network: make a new offer under new ICE
-       credentials (createOffer iceRestart) and report it as ever. Told
-       once a resume; a page that does not know it makes none, and the
-       call joins the SFU anew when the pc does not come back by itself
+    -> (since 1.5.0) make a new offer under new ICE credentials
+       (createOffer iceRestart) and report it as ever. For an SFU call's
+       publisher, whose session was resumed after a loss of the network:
+       told once a resume; a page that does not know it makes none, and the
+       call joins the SFU anew when the pc does not come back by itself.
+       For a call's pc too (since 1.5-rc10), of a page opened with
+       -sfu-caps naming iceRestart, and only where the peer follows a
+       restart, for an offer nobody answers harms the call: the caller's, whose path broke
+       or whose peer restarted ICE; the peer's new credentials come as the
+       <MediaRemote> answer. An offer of the page's own that is on its way
+       then ends as rejected (<Renegotiated>), and the page makes it again
+       after the restart's answer. The callee's page is told nothing: the
+       peer's restart is a <MediaRemote> offer, answered as any other
 
   calls local_description -sid $sid -sdp $sdp -type offer|answer
   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
+  calls media_received   -sid $sid
+                         (since 1.5-rc10, optional) the peer's media came
+                         within the last second or two, said once a second
+                         while the pc is up in a call and does not say
+                         `connected`: such a call is not ended
   calls media_failed     -sid $sid -reason $text
   calls media_track      -sid $sid -track $id -kind audio|video -mid $mid
                          (since 1.3.0) a track the pc receives: an SFU

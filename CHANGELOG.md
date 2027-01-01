@@ -7,8 +7,10 @@ Changes since 1.5-rc9.
 For the host application
 - meetings: `<Invited>` says what the invitation came under (`encryption`, "" for the clear) (#200)
 - meetings: an invitation is a card in the history: `Message.meeting` has its id, type, link, description and what became of it (`pending`, `accepted`, `rejected`, `left`, `retracted`), after a restart and for one that came while the client was away. Our own invitations are messages of the chat too: pending while keys are fetched, failed when they cannot go. New event `<Withheld>`: an answer could not go encrypted (#201)
+- calls: a page (`-media remote`) that names `iceRestart` in `-media-sfu-caps` restarts ICE in a one-to-one call: `<MediaRestartIce>` comes for the call's `sid`, which only an SFU's publisher heard before. It may also say `calls media_received` while packets come and its connection does not say `connected`. Only with a peer that has restarted ICE itself in the call. Without the word nothing changes (docs/modules/calls.md) (#189)
 
 Fixes
+- calls: after a network gap of about 13 seconds a Firefox user heard nothing more from an app that had called. ICE is restarted only once the peer answers again and the old path has not come back by itself; with a peer that has followed a restart in the call already, it is held for up to 30 seconds (#189)
 - meetings: an invitation in the clear with the id of a sealed message was told as if it were that message's. It is not told now, and an invitation of ours that went sealed is answered by a sealed answer only (#200)
 - meetings: `providers` and `services` answered, and a background error came with it, when the server's items were known already (#202)
 - calls: a mute asked for before the call has begun is kept, and the call begins muted. `groupcall set_mute` was dropped without a word while a call's room was being entered, and the microphone went out live; the same for its camera. `calls set_mute` was refused while a call rings (#203)

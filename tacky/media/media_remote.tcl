@@ -56,15 +56,28 @@
 #        its mid <ScreenShare>'s -mid
 #
 #   calls <MediaRestartIce> -sid $sid
-#     -> (since 1.5.0) an SFU call's publisher, whose session was resumed
-#        after a loss of the network: make a new offer under new ICE
-#        credentials (createOffer iceRestart) and report it as ever. Told
-#        once a resume; a page that does not know it makes none, and the
-#        call joins the SFU anew when the pc does not come back by itself
+#     -> (since 1.5.0) make a new offer under new ICE credentials
+#        (createOffer iceRestart) and report it as ever. For an SFU call's
+#        publisher, whose session was resumed after a loss of the network:
+#        told once a resume; a page that does not know it makes none, and the
+#        call joins the SFU anew when the pc does not come back by itself.
+#        For a call's pc too (since 1.5-rc10), of a page opened with
+#        -sfu-caps naming iceRestart, and only where the peer follows a
+#        restart, for an offer nobody answers harms the call: the caller's, whose path broke
+#        or whose peer restarted ICE; the peer's new credentials come as the
+#        <MediaRemote> answer. An offer of the page's own that is on its way
+#        then ends as rejected (<Renegotiated>), and the page makes it again
+#        after the restart's answer. The callee's page is told nothing: the
+#        peer's restart is a <MediaRemote> offer, answered as any other
 #
 #   calls local_description -sid $sid -sdp $sdp -type offer|answer
 #   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
 #   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
+#   calls media_received   -sid $sid
+#                          (since 1.5-rc10, optional) the peer's media came
+#                          within the last second or two, said once a second
+#                          while the pc is up in a call and does not say
+#                          `connected`: such a call is not ended
 #   calls media_failed     -sid $sid -reason $text
 #   calls media_track      -sid $sid -track $id -kind audio|video -mid $mid
 #                          (since 1.3.0) a track the pc receives: an SFU
@@ -203,7 +216,10 @@ namespace eval ::tacky::media::remote {
     variable SfuCaps {}
     # twoVideos (since 1.5.0): a call's pc shares and shows a screen beside
     # the camera (calls.tcl, "Two videos").
-    variable SFU_CAPS {multiReceive recvonlyOffer sendonly twoVideos}
+    # iceRestart (since 1.5-rc10): a call's pc follows and makes ICE restarts
+    # (<MediaRestartIce>). A page that does not say it is asked for none in a
+    # call, and the peer is not told that it can (calls.tcl, RestartIce).
+    variable SFU_CAPS {multiReceive recvonlyOffer sendonly twoVideos iceRestart}
 }
 
 ::tacky::media register remote ::tacky::media::remote::Op
@@ -272,7 +288,9 @@ proc ::tacky::media::remote::Close {} {
 # second capture of the same device) to as many RTCPeerConnections as asked;
 # preview because the page shows that camera with no pc (<MediaPreviewOpen>);
 # renegotiate because the page adds or stops a call's video by a new offer
-# of its own and answers the peer's (calls.tcl, "Renegotiation").
+# of its own and answers the peer's (calls.tcl, "Renegotiation"); iceRestart and
+# restartIce where the page said that it makes those offers under new ICE
+# credentials too (<MediaRestartIce>).
 proc ::tacky::media::remote::Capabilities {} {
     variable FrameE2ee
     variable SfuCaps
@@ -284,6 +302,7 @@ proc ::tacky::media::remote::Capabilities {} {
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0 \
         autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1 \
         audioCalls 1 videoCalls 1 preview 1 renegotiate 1 \
+        iceRestart [expr {"iceRestart" in $SfuCaps}] restartIce [expr {"iceRestart" in $SfuCaps}] \
         frameTransform [expr {"transform" in $FrameE2ee}] \
         frameCryptor [expr {"cryptor" in $FrameE2ee}]]
 }
@@ -438,12 +457,15 @@ proc ::tacky::media::remote::RepublishTrack {h track} {
 # With no remote description this is the offer, and the page makes it: the
 # pc is opened in the offer role and the description comes back as a report.
 # An explicit answer is the page's already (autoAnswer), so nothing to do.
+# Another offer of a call's pc is asked for only where the peer restarted ICE
+# (FollowIceRestart), whose answer needs credentials of ours as new.
 proc ::tacky::media::remote::SetLocalDescription {h args} {
     variable Peer
     set opts [dict merge {-sdp "" -type "" -ice-restart 0} $args]
     if {![info exists Peer($h)]} return
     if {[dict get $opts -type] eq "answer"} return
-    if {[dict get $opts -ice-restart] && [dict get $Peer($h) opened]} {
+    if {[dict get $Peer($h) opened] && ([dict get $opts -ice-restart]
+            || ([dict get $opts -type] eq "offer" && [dict get $Peer($h) sfu] eq "" && ![dict get $Peer($h) data]))} {
         Event $h <MediaRestartIce>
         return
     }

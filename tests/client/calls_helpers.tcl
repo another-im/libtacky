@@ -178,3 +178,20 @@ proc calls_forget_domains {} {
     set [lsearch -inline [c.calls.emoji info vars] *::GatewayDomain] {}
     if {[c has disco]} { set [lsearch -inline [c.disco info vars] *::Answers] {} }
 }
+
+# The peer answers the ping before a restart (ProbePeer), and the path
+# has its PATH_SETTLE_MS and PATH_FAILED_SETTLE_MS, here 1: the restart follows where it is due.
+proc calls_probed {sid {type result}} {
+    set was [list $::tacky_calls::PATH_SETTLE_MS $::tacky_calls::PATH_FAILED_SETTLE_MS]
+    lassign {1 1} ::tacky_calls::PATH_SETTLE_MS ::tacky_calls::PATH_FAILED_SETTLE_MS
+    try {
+        foreach w [c.conn get_written] {
+            set jingle [xsearch $w jingle -ns urn:xmpp:jingle:1 -get node]
+            if {$jingle eq "" || [dict getdef $jingle attrs action ""] ne "session-info" || [llength [dict get $jingle children]]} continue
+            c.conn feed [j iq -type $type -from [xsearch $w -get @to] -to user@test.example.com/res -id [xsearch $w -get @id]]
+        }
+        while {[c.calls.record has $sid] && [c.calls.record timed $sid settle]} {
+            after 2 {set ::calls_probed_t 1}; vwait ::calls_probed_t
+        }
+    } finally { lassign $was ::tacky_calls::PATH_SETTLE_MS ::tacky_calls::PATH_FAILED_SETTLE_MS }
+}
