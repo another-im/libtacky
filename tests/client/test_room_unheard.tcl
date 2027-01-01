@@ -1331,6 +1331,92 @@ test room-unheard-a-failed-line-of-an-earlier-version-is-read-by-its-words \
         }
     } -result {omemo {}}
 
+# The wait's stamp (`first`) as the store has it; the lobby's reading of it anew,
+# as the next start's; a line of ours under OMEMO that no note is of, failed or
+# PENDING, and what it is under after a retry or the room's word.
+proc ::t::first {args} {
+    foreach v $args { [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] message_wait_stamps first $v]] }
+    [c store] module_get_text [c account_id] message_wait_stamps first
+}
+proc ::t::anew {} {
+    set [c message lobby info vars Stamps] -
+    set [c message lobby info vars StampsUp] 0
+    catch {set [c message lobby info vars StampsOwed] 0}
+    c message lobby StampsRead
+}
+proc ::t::line {oid {status failed}} {
+    set ts [tacky::clock microseconds]
+    c message lobby written $::t::ROOM?join $oid omemo
+    c message messagestore store [list [dict create timestamp $ts chat_jid $::t::ROOM?join \
+        from_jid $::t::JBARE from_resource balcony body "XYZZY-$oid" server_id "" own_id $oid origin_id $oid \
+        encryption omemo server_status $status {*}[if {$status eq "failed"} {
+            list fail_reason room_unknown fail_text "the room did not say"}]]]
+}
+proc ::t::under {oid} { dict get [c message messagestore rowByOwnId $::t::ROOM?join $oid] encryption }
+proc ::t::again {oid} {
+    c message retry -chat $::t::ROOM?join -id [dict get [c message messagestore rowByOwnId $::t::ROOM?join $oid] id]
+    ::t::settle
+    ::t::under $oid
+}
+proc ::t::at {hours} { tacky::clock freeze [expr {$::t::noon + $hours * 3600000000}] }
+set ::t::clocked [dict merge $::t::common [list -body {
+    ::t::people; ::t::bookmarked; ::t::up; ::t::joinOut; ::t::plainSays $::t::PUBLIC; ::t::joinIn
+    set ::t::noon [clock microseconds]
+    try { eval $::t::steps } finally { tacky::clock thaw -drop }
+}]]
+foreach {name what steps result} {
+    read-at-a-start {found later than now at a start: it is 0 from then on, in the store too, hours on and after another start} {
+        ::t::at 0; ::t::first [expr {$::t::noon + 5 * 3600000000}]; ::t::anew
+        set out [::t::first]
+        ::t::line n1
+        ::t::at 6; ::t::anew
+        lappend out [::t::again n1] [::t::first]
+    } {0 omemo 0}
+    clock-set-as-it-runs {the clock set back while the program runs, a line written, and nothing asked until hours later} {
+        ::t::at 5; ::t::first [expr {$::t::noon + 5 * 3600000000}]; ::t::anew
+        ::t::at 0; ::t::line n1
+        ::t::at 6
+        set out [::t::again n1]
+        ::t::anew
+        lappend out [::t::again n1] [::t::first]
+    } {omemo omemo 0}
+    lines-that-wait {lines that wait for the room's word stay as they were written when it comes} {
+        ::t::at 5; ::t::first [expr {$::t::noon + 5 * 3600000000}]; ::t::anew
+        ::t::at 0; ::t::line n1 pending
+        ::t::at 6
+        c message lobby mark $::t::ROOM?join [expr {$::t::noon - 1000000}]
+        c message lobby rejudge $::t::ROOM?join
+        ::t::settle
+        list [::t::under n1] [::t::first]
+    } {omemo 0}
+    store-that-refuses {the store refuses it at first: it holds in memory, and is stored with the next line} {
+        ::t::at 0; ::t::first [expr {$::t::noon + 5 * 3600000000}]
+        oo::objdefine [c store] method commit {ops} { error "disk I/O error" }
+        ::t::anew
+        oo::objdefine [c store] deletemethod commit
+        set out [expr {[::t::first] > $::t::noon}]
+        ::t::line n1
+        lappend out [::t::first]
+        ::t::at 6
+        lappend out [::t::again n1]
+    } {1 0 omemo}
+    not-later {one that is not later stays, and a failed line of an earlier version goes as the open room's lines do, hours on and after another start as well} {
+        ::t::at -1; ::t::line old1; ::t::line old2; ::t::line old3
+        [c store] commit [list [::tacky::core::storage::op_module_delete [c account_id] message_wait_stamps first]]
+        ::t::at 0; ::t::anew
+        set out [::t::again old1]
+        lappend out [::t::again old1]
+        ::t::line n1
+        ::t::at 6
+        lappend out [::t::again old2]
+        ::t::anew
+        lappend out [::t::again old3] [::t::again n1] [expr {[::t::first] == $::t::noon}]
+    } {{} {} {} omemo 1}
+} {
+    test room-unheard-the-wait-s-stamp-is-never-later-than-now-$name $what {*}[dict replace $::t::clocked \
+        -body [string map [list {$::t::steps} [list $steps]] [dict get $::t::clocked -body]]] -result $result
+}
+
 test room-unheard-chat-state-and-room-status-say-the-same-of-a-pending-room {a room whose features are kept (members-only, addresses shown) on a service known as MUX, its lobby's mode not said yet (a restored store, an update): pending. chat_state says mode_pending with peer_supports unknown and room_status has the reason unknown and is not eligible, both, by the bare address and by the chat's; a line waits. When the room has said, both say what it is} \
     {*}$::t::common -body {
         ::t::people; ::t::bookmarked

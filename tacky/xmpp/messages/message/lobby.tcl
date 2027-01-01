@@ -93,8 +93,11 @@ tacky::type tacky_message_lobby {
     # microseconds: a row older than that is an earlier version's, read as
     # that version read it, by the words it failed with. Any other that is
     # not noted is held to OMEMO; so is each while the store cannot be read.
+    # `first` is never later than now: 0, before every row, where it was
+    # (StampsRead). StampsOwed: that the store has yet to take it.
     variable Stamps -
     variable StampsUp 0
+    variable StampsOwed 0
     typevariable STAMPS message_wait_stamps
 
     constructor {args} {
@@ -187,6 +190,7 @@ tacky::type tacky_message_lobby {
     # The row $oid is about to be stored, written under $encMode as the chat
     # is at this moment. An error asking the rule is no note.
     method written {chatJid oid encMode} {
+        $self StampsRead
         if {$encMode ne "omemo" || ![$self pending $chatJid]
                 || [catch {$client omemo RoomRule [string range $chatJid 0 end-5]} rule] || $rule} return
         if {![$self StampsRead]} return
@@ -210,7 +214,7 @@ tacky::type tacky_message_lobby {
 
     # 0 when they could not be read: logged, and read again at the next call.
     method StampsRead {} {
-        if {$Stamps ne "-"} { return 1 }
+        if {$Stamps ne "-"} { $self StampsNow; return 1 }
         # Not the time of a later read: rows of ours may stand between.
         if {!$StampsUp} { set StampsUp [tacky::clock microseconds] }
         if {[catch {
@@ -228,7 +232,24 @@ tacky::type tacky_message_lobby {
             return 0
         }
         set Stamps $found
+        $self StampsNow
         return 1
+    }
+
+    # `first` held to now, at each look and at each row written.
+    method StampsNow {} {
+        set first [dict get $Stamps first]
+        if {[string is entier -strict $first] && $first > [tacky::clock microseconds]} {
+            dict set Stamps first 0
+            set StampsOwed 1
+        }
+        if {!$StampsOwed} return
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] $STAMPS first 0]]} err]} {
+            jlog error "message: the time of the wait's stamp was not stored: $err"
+            return
+        }
+        set StampsOwed 0
     }
 
     # A row of ours that failed because its room did not say what it is
