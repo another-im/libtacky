@@ -232,6 +232,63 @@ test senders-trust-refused-where-nothing-tells-people-apart \
         lappend out [$::_client file trusted_senders]
     } -result {1 1 1 1 1 1 {}}
 
+test senders-a-room-speaking-itself-is-trusted-by-its-occupant-id \
+    {the occupant a room itself speaks through (a gateway's broadcast channel, the author of its posts; its real JID the room's own) is kept by its occupant id, never as the room's JID: its posts come by themselves, before and after the room left it; no member's do} \
+    {*}$senv -body {
+        s_policy contacts
+        s_join $::SHOWS
+        s_presence News 0 occ-news $::ROOM
+        s_presence anon 0 occ-m member@elsewhere.example/x
+        set out [list before=[s_allowed $::ROOM/News occ-news]]
+        lappend out [$::_client file trust_sender -room $::ROOM -occupant_id occ-news -nick News]
+        lappend out post=[s_allowed $::ROOM/News occ-news] renamed=[s_allowed $::ROOM/Nine occ-news] \
+            refusal=[$::_client file AutofetchRefusal $::UP $::ROOM/News occ-news] \
+            member=[s_allowed $::ROOM/anon occ-m] asNews=[s_allowed $::ROOM/News occ-m] \
+            noId=[s_allowed $::ROOM/anon] room=[s_allowed $::ROOM] \
+            byJid=[catch {$::_client file trust_sender -jid $::ROOM}]
+        s_presence News 0 occ-news $::ROOM unavailable
+        lappend out gone=[s_allowed $::ROOM/News occ-news]
+        lappend out [$::_client file untrust_sender -room $::ROOM -occupant_id occ-news] \
+            after=[s_allowed $::ROOM/News occ-news]
+    } -result {before=0 {{jid {} room room@muc.example.com occupant_id occ-news nick News}} post=1 renamed=1 refusal= member=0 asNews=0 noId=0 room=0 byJid=1 gone=1 {} after=0}
+
+test senders-a-room-trusted-to-speak-and-left-admits-no-member \
+    {the room we trusted to speak for itself is left and known no more: a message of a member that still comes from it (an archive's) is no trusted sender's} \
+    {*}$senv -body {
+        s_policy contacts
+        s_join $::SHOWS
+        s_presence News 0 occ-news $::ROOM
+        $::_client file trust_sender -room $::ROOM -occupant_id occ-news -nick News
+        $::_client muc leave -jid $::ROOM
+        s_presence me 1 occ-me "" unavailable
+        list known=[$::_client file IsRoom $::ROOM] member=[s_allowed $::ROOM/anon occ-m]
+    } -result {known=0 member=0}
+
+test senders-a-channel-speaking-in-another-room-is-trusted-there \
+    {an occupant whose real JID is another room we know (a channel's posts copied into its discussion group) is kept by the occupant id in the room it was met in} \
+    {*}$senv -body {
+        s_policy contacts
+        $::_client muc join -jid channel@muc.example.com -nick me
+        s_join $::SHOWS
+        s_presence News 0 occ-news channel@muc.example.com
+        list [$::_client file trust_sender -room $::ROOM -occupant_id occ-news -nick News] \
+            here=[s_allowed $::ROOM/News occ-news] there=[s_allowed channel@muc.example.com/x occ-x]
+    } -result {{{jid {} room room@muc.example.com occupant_id occ-news nick News}} here=1 there=0}
+
+test senders-a-room-s-jid-on-the-list-can-be-taken-off \
+    {a room's own JID on the list (1.5-rc9 and before kept a channel so) is taken off by that JID, and by the occupant the room speaks through} \
+    {*}$senv -body {
+        s_policy contacts
+        s_join $::SHOWS
+        s_presence News 0 occ-news $::ROOM
+        set out {}
+        foreach args [list [list -jid $::ROOM] [list -room $::ROOM -occupant_id occ-news]] {
+            $::_client file SetSenders [list [dict create jid $::ROOM] [dict create jid a@example.org]] 5
+            lappend out [lmap e [$::_client file untrust_sender {*}$args] { dict get $e jid }]
+        }
+        lappend out [catch {$::_client file untrust_sender -jid $::ROOM/News}]
+    } -result {a@example.org a@example.org 1}
+
 test senders-change-is-stamped-told-and-kept \
     {a change stamps the list past the clock and the stamp it had, tells file <TrustedSenders>, and one that changes nothing tells nothing} \
     {*}$senv -body {

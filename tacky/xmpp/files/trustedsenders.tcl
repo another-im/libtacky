@@ -20,6 +20,13 @@
 # nick). A message judged by an entry of the second kind must carry
 # the occupant id (file download / http download -occupant_id).
 #
+# An occupant whose real JID is a room's is that room speaking: a
+# gateway's broadcast channel, the author of its own posts, in its room
+# and in its discussion group. It is kept by the occupant id as well,
+# never as {jid ROOM}: that would name every member wherever the room is
+# not known as one. So a room's JID is refused by -jid, and only taken off
+# by it (1.5-rc9 and before kept {jid ROOM} for a channel).
+#
 # Kept in the account's settings (autofetch_senders, the entries;
 # autofetch_senders_ts, the stamp of the last change here) and, since
 # 1.4.0, synced to the account's other devices as one entry per
@@ -109,8 +116,9 @@ tacky::type tacky_file_trustedsenders {
     }
 
     # The entry -jid, or -room with -occupant_id (and -nick), names: the
-    # real JID's entry where the room shows one for that id. An error for
-    # arguments that name nobody, a room's own JID, or an occupant of a
+    # real JID's entry where the room shows one for that id and it is a
+    # person's, not a room's. An error for arguments that name nobody, an
+    # occupant by JID, and to trust a room's own JID or an occupant of a
     # room that vouches for no occupant ids.
     method SenderEntry {verb opts} {
         set jid [dict getdef $opts -jid ""]
@@ -127,7 +135,10 @@ tacky::type tacky_file_trustedsenders {
             set real ""
             catch {set real [$client muc SenderRealJid $room "" $occ]}
             if {$real ne "" && [jid valid $real]} {
-                return [dict create jid [jid norm [jid bare $real]]]
+                set real [jid norm [jid bare $real]]
+                if {$verb ne "trust_sender" || ($real ne $room && ![$facade IsRoom $real])} {
+                    return [dict create jid $real]
+                }
             }
             if {$verb eq "trust_sender"
                     && ([catch {$client muc TrustsOccupantId $room} ok] || !$ok)} {
@@ -141,7 +152,7 @@ tacky::type tacky_file_trustedsenders {
         if {[$facade IsRoom $bare] && [jid resource $jid] ne ""} {
             error "file $verb: $jid is a room's occupant; name them by -room and -occupant_id"
         }
-        if {[$facade IsRoom $bare]} { error "file $verb: $bare is a room" }
+        if {$verb eq "trust_sender" && [$facade IsRoom $bare]} { error "file $verb: $bare is a room" }
         return [dict create jid $bare]
     }
 

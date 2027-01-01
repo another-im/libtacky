@@ -13,7 +13,10 @@
 #         features (since 1.3.6): the optional APIs this library has,
 #         for a host built against several releases to offer only what is
 #         there: conversations_backup (account inspect_ and
-#         import_conversations_backup, conversations-import.tcl).
+#         import_conversations_backup, conversations-import.tcl),
+#         trust_room_voice (file trust_sender keeps a room that speaks
+#         itself, a gateway's channel, by its occupant id, and
+#         untrust_sender takes a room's JID).
 
 tacky::type tacky_library {
 
@@ -22,6 +25,6 @@ tacky::type tacky_library {
             version [tacky_disco::SoftwareVersion] \
             protocols [::tacky::core::build::protocols] \
             known [::tacky::core::build::known] \
-            features [list conversations_backup]
+            features [list conversations_backup trust_room_voice]
     }
 }

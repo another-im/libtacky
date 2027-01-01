@@ -53,8 +53,9 @@ test build-library-version-names-the-release \
         list [expr {[dict get $v version] eq $::tacky::LibraryVersion}] \
             [expr {[dict get $v protocols] eq [::tacky::core::build::protocols]}] \
             [expr {[lsort [dict keys $v]] eq {features known protocols version}}] \
-            [expr {"conversations_backup" in [dict get $v features]}]
-    } -result {1 1 1 1}
+            [expr {"conversations_backup" in [dict get $v features]}] \
+            [expr {"trust_room_voice" in [dict get $v features]}]
+    } -result {1 1 1 1 1}
 
 test build-matrixrtc-only-with-olm \
     {MatrixRTC is known and never built without Olm (its call keys go over Olm's to-device messages)} \
