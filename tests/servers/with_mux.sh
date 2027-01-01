@@ -8,7 +8,7 @@
 # Leading run.tcl options (-v, -skips, -slowest N, -j N, -match P) are passed
 # on before -integration; the rest are suite patterns.
 #
-#   MUX_IMAGE  the image (default dev.another.im/another-im/mux:0.4-rc4; the
+#   MUX_IMAGE  the image (default dev.another.im/another-im/mux:0.4-rc9; the
 #              suites follow the released service, so an older image fails
 #              cases on what it lacks, e.g. 0.2.0-rc2 admits an anonymous
 #              login to an OMEMO channel, test_mux_omemo's mux-omemo-6b)
@@ -31,7 +31,7 @@
 #   MUX_LOG    where the component's log is copied at the end
 set -euo pipefail
 name="mw-mux-$$"
-img="${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc4}"
+img="${MUX_IMAGE:-dev.another.im/another-im/mux:0.4-rc9}"
 voice="${MUX_VOICE:-builtin}"
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 engine=$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)
