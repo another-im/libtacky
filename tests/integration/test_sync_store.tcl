@@ -66,12 +66,14 @@ namespace eval ::test::sync_store_int {
         settle 2000
     }
 
-    proc setup {} {
+    # ARGS go to the backend: a profile on disk, for a case that starts it
+    # again on its store.
+    proc setup {args} {
         variable HOST
         variable ME
         variable PEER
         variable TIMEOUT
-        server_tacky
+        server_tacky {*}$args
         # A bucket sealed by a device of an earlier case (gone, never to seal
         # it again for A) holds A's changes back this long only.
         set ::tacky_sync::UNREAD_GRACE_MS 3000
@@ -163,6 +165,113 @@ test shared-int-contact-reads-item-and-bytes {an item A shares with its contacts
         list [dict get [$p shared get -jid $ME -key cover] value] [dict get [$p shared get -jid $ME -key cover] audience] \
             [expr {[$p shared blob -hash $h] eq $bytes}]
     } -result [list "{\"image\":\"[binary encode hex [::tacky::crypto::digest sha-256 [string repeat \x89PNG 200]]]\"}" presence 1]
+
+# The server refuses what it does not know: as such a request goes every
+# retraction from the `open` node while ::ssi_refuse is 1. (Not one without
+# the item's id: Prosody answers that item-not-found, which is "gone".)
+test shared-int-an-old-copy-left-is-taken-at-the-next-start {an item moved from everyone to the contacts whose retraction the server refuses: the publish answers an error and a reader still has the old item, a retract answers one too, and the program started again takes it away} \
+    -constraints withServer -setup {
+        set dir [file join [temporaryDirectory] shared-old-copy]
+        set profile [list -transient 0 -config-dir $dir/cfg -data-dir $dir/data -cache-dir $dir/cache]
+        file delete -force $dir
+        ::test::sync_store_int::setup {*}$profile
+        set ::ssi_refuse 0
+        mock_rename ::iq request request.real
+        mock_proc ::iq request {args} {
+            set p [dict getdef $args -payload ""]
+            if {$::ssi_refuse && $p ne "" && [xsearch $p retract -get @node] eq "https://ns.another.im/shared/0/open"} {
+                dict set args -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j no-such-request -node https://ns.another.im/shared/0/open
+                }]
+            }
+            $self request.real {*}$args
+        }
+    } -cleanup {
+        mock_rename ::iq request {}
+        mock_rename ::iq request.real request
+        unset -nocomplain ::ssi_r
+        ::test::sync_store_int::cleanup
+        file delete -force $dir
+    } -body {
+        variable ME
+        variable PEER
+        set do {{what args} {
+            set ::ssi_r ""
+            [::test::sync_store_int::A] shared $what -key moved {*}$args -command {apply {{r} { set ::ssi_r ok }}} \
+                -onerror {apply {{m} { set ::ssi_r [list error $m] }}}
+            ::test::sync_store_int::waitUntil {$::ssi_r ne ""}
+            lindex $::ssi_r 0
+        }}
+        set read {{aud} {
+            set ::ssi_r none
+            [tacky client $::test::sync_store_int::PEER] iq request -type get -to $::test::sync_store_int::ME \
+                -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node https://ns.another.im/shared/0/$aud
+                }] -command {apply {{st} {
+                    set ::ssi_r {}
+                    xsearch $st pubsub items item -script i {
+                        if {[xsearch $i -get @id] eq "moved"} { lappend ::ssi_r [xsearch $i shared value -get body] }
+                    }
+                }}}
+            ::test::sync_store_int::waitUntil {$::ssi_r ne "none"}
+            return $::ssi_r
+        }}
+        set out [list [apply $do publish -value ONE -audience open] [apply $read open]]
+        set ::ssi_refuse 1
+        lappend out [apply $do publish -value TWO -audience presence] [apply $read open] [apply $read presence]
+        lappend out [apply $do retract] [apply $read open] [apply $read presence]
+        set ::ssi_refuse 0
+        variable B
+        $B destroy
+        set B ""
+        tacky destroy
+        server_tacky {*}$profile
+        tacky account enable -acc $ME
+        tacky account enable -acc $PEER
+        waitUntil {[[A] conn isReady] && [[tacky client $PEER] conn isReady]}
+        waitUntil {[apply $read open] eq ""}
+        lappend out [apply $read open] [apply $do retract]
+    } -result {ok ONE error ONE TWO error ONE {} {} ok}
+
+test shared-int-a-move-over-a-resumed-stream {an item published before the stream broke is moved after it was resumed (XEP-0198): the old one goes, answered ok, and no node known to hold none is asked} \
+    -constraints withServer -setup {
+        ::test::sync_store_int::setup
+        set ::ssi_asked {}
+        set ::ssi_resumed 0
+        mock_rename ::iq request request.real
+        mock_proc ::iq request {args} {
+            set p [dict getdef $args -payload ""]
+            if {$p ne "" && [xsearch $p retract item -get @id] eq "resumed"} {
+                lappend ::ssi_asked [lindex [split [xsearch $p retract -get @node] /] end]
+            }
+            $self request.real {*}$args
+        }
+    } -cleanup {
+        mock_rename ::iq request {}
+        mock_rename ::iq request.real request
+        unset -nocomplain ::ssi_r ::ssi_asked ::ssi_resumed
+        ::test::sync_store_int::cleanup
+    } -body {
+        set do {{what args} {
+            set ::ssi_r ""
+            [::test::sync_store_int::A] shared $what -key resumed {*}$args -command {apply {{r} { set ::ssi_r ok }}} \
+                -onerror {apply {{m} { set ::ssi_r [list error $m] }}}
+            ::test::sync_store_int::waitUntil {$::ssi_r ne ""}
+            return $::ssi_r
+        }}
+        set out [list [apply $do publish -value ONE -audience open]]
+        [A] bus subscribe ::ssi_probe <Resumed> {apply {{args} { incr ::ssi_resumed }}}
+        [A] conn suspend
+        waitUntil {[[A] conn state] eq "suspended"}
+        after 1000 { set ::ssi_r waited }
+        vwait ::ssi_r
+        [A] conn resume
+        waitUntil {[[A] conn state] eq "connected" && [[A] conn isReady] && $::ssi_resumed}
+        set ::ssi_asked {}
+        lappend out [apply $do publish -value TWO -audience presence] $::ssi_asked
+        set ::ssi_asked {}
+        lappend out [apply $do retract] $::ssi_asked
+    } -result {ok ok open ok presence}
 
 # Not on Openfire (`notOpenfire`): 5.1.2 answers the member affiliation
 # with a result and keeps refusing the member (closed-node), its member

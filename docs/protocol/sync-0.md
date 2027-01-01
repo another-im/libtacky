@@ -393,7 +393,40 @@ Rules:
   server's quota of the account's PEP) fails with words starting `storage
   full` (`shared put_blob`, `shared publish`), any other refusal naming its
   condition.
-- A key found in two audiences of one JID: the higher `ts` wins.
+- A key found in two audiences of one JID: the higher `ts` wins. A publisher
+  gives an item a `ts` above that of every item of the key it knows of,
+  whatever its clock says.
+- A key moved to another audience: the new item is published first, then the
+  old one retracted from the old audience's node. Until the server took it
+  away the old one can still be read, so a device remembers the old audience
+  (over a restart) and retracts again at the key's next publish or
+  retraction and at the next start, there only when the node, read whole,
+  still holds that very item (its `ts`). A node the device could not read,
+  or a publish there whose answer never came, counts as one that may hold
+  an item: it is asked too, and remembered with the `ts` of what may be
+  there. Where nothing of it is known, any item there counts as old that is
+  no newer than the request, by the server's clock (XEP-0202) where that is
+  earlier than the device's. With a server that does not tell its time, or a
+  device over 12 hours ahead, an item another device published in between
+  can be taken for an old one. A node that answers `forbidden`, with nothing
+  known of an item there, holds none. Publishes and retractions of one key go one after another.
+- `TACKY SHARED OLD_COPY` means that what was asked is done and an older item
+  may still be read in the audience the error names: from `shared publish`
+  the new item is out, from `shared retract` the item is gone. Any other
+  error of `shared retract` is a plain refusal (`Could not retract KEY from
+  NODE: …`): the item itself is still there and still held. An error of
+  `shared publish` with no answer from the server (a timeout, the stream
+  gone) leaves open whether the item is out; the next publish, retraction or
+  start sets it right.
+- Old copies left by a device before 1.5 are not noted anywhere. A device
+  that finds a key in two audiences shows the newer and takes neither away
+  by itself; `shared publish` or `shared retract` of the key, once, leaves
+  no other.
+- The bytes an item named are retracted once it is moved, replaced or
+  retracted and no other item of ours in that audience names them; the device
+  asks again until the server has done it. Bytes another device put go at a
+  start an hour or more later: it may have just put them again for its next
+  item. None go from an audience whose items are not known.
 - A retraction, purge or delete removes the key.
 
 ## 6. Security

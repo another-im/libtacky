@@ -544,6 +544,692 @@ test shared-a-short-page-is-no-whole-read {a read of our item node answered with
         list [llength [shared_retracted]] [expr {[$::_client shared Item $acc saved.4444444444444444.0] ne ""}]
     } -result {0 1}
 
+# -- an old copy the server will not take away -----------------------------
+
+# What a stranger reads under $key in the node of $aud, "" for nothing.
+proc shared_read {aud key} {
+    set p [::drafts_srv item $::acc $::BASE/$aud $key]
+    if {$p eq ""} { return "" }
+    return [xsearch $p value -get body]
+}
+
+# `shared $what` with $args, settled: ok, or the error's code and words.
+proc shared_do {what args} {
+    set ::shared_r none
+    $::_client shared $what {*}$args -command {apply {{r} { set ::shared_r ok }}} \
+        -onerror {apply {{m} {
+            set ::shared_r [list [lindex [dict getdef [::tacky::xmpp::refusal::current] code {}] end] $m]
+        }}}
+    shared_settle
+    return $::shared_r
+}
+
+# The key moved from open to presence while the server refuses to take the
+# old item away: what the publish answered.
+proc shared_left_open {} {
+    shared_up
+    shared_do publish -key cover -value ONE -audience open
+    ::drafts_srv refuse $::BASE/open resource-constraint
+    return [shared_do publish -key cover -value TWO -audience presence]
+}
+
+# The module as the next start makes it, over the same store, signed in.
+proc shared_restart {} {
+    tacky_shared create ::shared_again -client $::_client
+    ::shared_again OnReady
+    shared_settle
+    ::shared_again destroy
+}
+
+test shared-an-old-copy-left-is-an-error {a move to a smaller audience whose old item the server will not take away answers an error that says so, with <Failed>; the new item is published and held} \
+    {*}$shared_env -body {
+        tacky listen shared <Failed> {apply {{ev} { lappend ::shared_events [list failed [dict get $ev -op] [dict get $ev -key]] }}}
+        set r [shared_left_open]
+        list [lindex $r 0] [string match "*old item may still be read in open*" [lindex $r 1]] \
+            [shared_read open cover] [shared_read presence cover] \
+            [dict get [$::_client shared get -jid $acc -key cover] value] [lsearch -all -inline $::shared_events failed*]
+    } -result {OLD_COPY 1 ONE TWO TWO {{failed retract_old cover}}}
+
+test shared-an-old-copy-left-goes-at-the-next-publish {the next publish of the key has the old item taken away, and answers an error until it is} \
+    {*}$shared_env -body {
+        shared_left_open
+        set out [list [lindex [shared_do publish -key cover -value THREE -audience presence] 0] [shared_read open cover]]
+        ::drafts_srv accept $BASE/open
+        lappend out [shared_do publish -key cover -value FOUR -audience presence] [shared_read open cover] [shared_read presence cover]
+    } -result {OLD_COPY ONE ok {} FOUR}
+
+test shared-retract-succeeds-only-with-no-copy-left {retract takes every copy away: an error while the server keeps one, and success once none is left} \
+    {*}$shared_env -body {
+        shared_left_open
+        set r [shared_do retract -key cover]
+        set out [list [lindex $r 0] [string match "*may still be read in open: *" [lindex $r 1]] \
+            [shared_read open cover] [shared_read presence cover] \
+            [dict get [$::_client shared get -jid $acc -key cover] exists]]
+        ::drafts_srv accept $BASE/open
+        lappend out [shared_do retract -key cover] [shared_read open cover] [$::_client shared Meta old]
+    } -result {OLD_COPY 1 ONE {} 0 ok {} {}}
+
+test shared-an-old-copy-left-goes-at-the-next-start {the old audience is remembered over a restart: the next start takes the old item away, and never shows it as ours; a start at which the server refuses again leaves it for the one after} \
+    {*}$shared_env -body {
+        shared_left_open
+        shared_restart
+        set out [list [shared_read open cover] [dict get [$::_client shared get -jid $acc -key cover] value]]
+        ::drafts_srv accept $BASE/open
+        shared_restart
+        lappend out [shared_read open cover] [shared_read presence cover] \
+            [dict get [$::_client shared get -jid $acc -key cover] value] [$::_client shared Meta old]
+    } -result {ONE TWO {} TWO TWO {}}
+
+test shared-a-half-done-retract-is-finished-at-the-next-start {a retract that left the old copy is finished at the next start, and the old item does not come back as ours} \
+    {*}$shared_env -body {
+        shared_left_open
+        shared_do retract -key cover
+        shared_restart
+        set out [list [shared_read open cover] [dict get [$::_client shared get -jid $acc -key cover] exists]]
+        ::drafts_srv accept $BASE/open
+        shared_restart
+        lappend out [shared_read open cover] [dict get [$::_client shared get -jid $acc -key cover] exists]
+    } -result {ONE 0 {} 0}
+
+test shared-a-move-cut-off-before-its-answer {the stream goes, or the program ends, before a move is answered: where the server had taken the new item the next start takes the old one away; where it had not, the item stays as it was} \
+    {*}$shared_env -body {
+        shared_up
+        shared_do publish -key there -value ONE -audience open
+        shared_do publish -key not -value ONE -audience open
+        ::drafts_srv hold $BASE/presence
+        $::_client shared publish -key there -value TWO -audience presence -command {apply {{r} {}}} -onerror {apply {{m} {}}}
+        $::_client shared publish -key not -value TWO -audience presence -command {apply {{r} {}}} -onerror {apply {{m} {}}}
+        ::drafts_srv put $acc $BASE/presence there [shared_payload TWO {} [expr {[tacky::clock microseconds] + 1}]]
+        ::drafts_srv swallow ::drafts_probe_c
+        ::drafts_srv unhold $BASE/presence
+        shared_restart
+        list [shared_read open there] [shared_read presence there] \
+            [shared_read open not] [dict get [$::_client shared get -jid $acc -key not] audience] [$::_client shared Meta old]
+    } -result {{} TWO ONE open {}}
+
+test shared-a-refused-move-leaves-the-item {a move the server refuses takes nothing away, then or at the next start} \
+    {*}$shared_env -body {
+        shared_up
+        shared_do publish -key cover -value ONE -audience open
+        ::drafts_srv refuse $BASE/presence forbidden
+        set out [list [string match "*refused it*" [lindex [shared_do publish -key cover -value TWO -audience presence] 1]] [$::_client shared Meta old]]
+        shared_restart
+        lappend out [shared_read open cover] [dict get [$::_client shared get -jid $acc -key cover] audience]
+    } -result {1 {} ONE open}
+
+test shared-what-another-device-published-since-is-no-old-copy {an item another device of ours published to the old audience since is not taken away at the next start} \
+    {*}$shared_env -body {
+        shared_left_open
+        ::drafts_srv accept $BASE/open
+        ::drafts_srv put $acc $BASE/open cover [shared_payload NEW {} [expr {[tacky::clock microseconds] + 1000000}]]
+        shared_restart
+        list [shared_read open cover] [dict get [$::_client shared get -jid $acc -key cover] value] [$::_client shared Meta old]
+    } -result {NEW NEW {}}
+
+test shared-an-old-copy-is-not-taken-from-a-node-not-read {a start at which the old audience's node could not be read takes nothing from it and remembers it} \
+    {*}$shared_env -body {
+        shared_left_open
+        ::drafts_srv accept $BASE/open
+        ::drafts_srv refuse_read $BASE/open internal-server-error
+        shared_restart
+        set out [list [shared_read open cover]]
+        ::drafts_srv accept $BASE/open
+        shared_restart
+        lappend out [shared_read open cover]
+    } -result {ONE {}}
+
+test shared-retract-takes-a-copy-another-device-left {a copy this device did not leave, found as the nodes are read, goes with the key's retraction} \
+    {*}$shared_env -body {
+        shared_up
+        ::drafts_srv put $acc $BASE/open cover [shared_payload OLD {} 5]
+        ::drafts_srv put $acc $BASE/presence cover [shared_payload NEW {} 6]
+        $::_client shared OnReady
+        shared_settle
+        list [dict get [$::_client shared get -jid $acc -key cover] value] [shared_do retract -key cover] \
+            [shared_read open cover] [shared_read presence cover]
+    } -result {NEW ok {} {}}
+
+test shared-a-move-is-newer-whatever-the-clock {the clock set back between two publishes: the second still has the higher ts, by which every reader takes it for the newer} \
+    {*}$shared_env -body {
+        shared_up
+        tacky::clock freeze 2000000000000000
+        shared_do publish -key cover -value ONE -audience open
+        set one [dict get [$::_client shared get -jid $acc -key cover] ts]
+        tacky::clock freeze 1900000000000000
+        shared_do publish -key cover -value TWO -audience presence
+        expr {[dict get [$::_client shared get -jid $acc -key cover] ts] > $one}
+    } -result 1
+
+test shared-bytes-the-server-keeps-are-asked-away-again {bytes no item names whose retraction the server refused are retracted after the next publish} \
+    {*}$shared_env -body {
+        shared_up
+        set h [lindex [shared_put old-picture open] 1]
+        shared_do publish -key cover -value ONE -audience open -blobs [list $h]
+        ::drafts_srv refuse "$BASE/open#data" resource-constraint
+        shared_do publish -key cover -value TWO -audience presence
+        set left [expr {[::drafts_srv item $acc "$BASE/open#data" $h] ne ""}]
+        ::drafts_srv accept "$BASE/open#data"
+        shared_do publish -key cover -value THREE -audience presence
+        list $left [::drafts_srv item $acc "$BASE/open#data" $h]
+    } -result {1 {}}
+
+# -- the review of #204: answers that never come, and one after another ------
+
+# The audiences whose node a retraction of `cover` went to.
+proc shared_gone_from {} {
+    set out {}
+    foreach st [$::_client conn get_written] {
+        set node [xsearch $st pubsub retract -get @node]
+        if {$node ne "" && [xsearch $st pubsub retract item -get @id] eq "cover"} { lappend out [lindex [split $node /] end] }
+    }
+    return $out
+}
+proc shared_note {} { $::_client shared Meta old }
+# `shared $what` asked and not waited for; its answer goes to ::shared_bg.
+proc shared_ask {what args} {
+    $::_client shared $what {*}$args -command {apply {{r} { lappend ::shared_bg ok }}} \
+        -onerror {apply {{m} { lappend ::shared_bg error }}}
+}
+# A move from open to presence that the server took, its answer lost: the iq
+# layer's own timeout.
+proc shared_timed_out {} {
+    set ::shared_bg {}
+    shared_up
+    shared_do publish -key cover -value ONE -audience open
+    ::drafts_srv hold $::BASE/presence
+    $::_client iq configure -default-timeout 100
+    shared_ask publish -key cover -value TWO -audience presence
+    shared_settle
+    ::drafts_srv put $::acc $::BASE/presence cover [shared_payload TWO {} [expr {[tacky::clock microseconds] + 1}]]
+    ::drafts_srv swallow ::drafts_probe_c
+    after 300 { set ::shared_waited 1 }
+    vwait ::shared_waited
+    ::drafts_srv unhold $::BASE/presence
+    $::_client iq configure -default-timeout 60000
+}
+
+test shared-a-retract-refused-is-a-plain-error {a retract of the item itself refused: an error with no OLD_COPY, and the item stays} \
+    {*}$shared_env -body {
+        shared_up
+        shared_do publish -key cover -value ONE -audience open
+        ::drafts_srv refuse $BASE/open resource-constraint
+        set r [shared_do retract -key cover]
+        list [expr {"OLD_COPY" in [lindex $r 0]}] [string match "Could not retract cover from $BASE/open: *" [lindex $r 1]] \
+            [dict get [$::_client shared get -jid $acc -key cover] value]
+    } -result {0 1 ONE}
+
+test shared-a-move-timed-out-keeps-its-note {a move whose answer never came may have been done: the old audience stays noted, and the next start takes the old item away} \
+    {*}$shared_env -body {
+        shared_timed_out
+        set out [list $::shared_bg [dict keys [dict getdef [shared_note] cover {}]]]
+        shared_restart
+        lappend out [shared_read open cover] [shared_read presence cover] [shared_note]
+    } -result {error open {} TWO {}}
+
+test shared-a-retract-after-a-move-timed-out {a retract after a move whose answer never came takes the new copy too} \
+    {*}$shared_env -body {
+        shared_timed_out
+        list [shared_do retract -key cover] [shared_read open cover] [shared_read presence cover]
+    } -result {ok {} {}}
+
+test shared-a-refusal-leaves-the-next-moves-note {two moves at once, the first refused, the second done and its answer lost: the next start takes the old item away} \
+    {*}$shared_env -body {
+        shared_up
+        set ::shared_bg {}
+        shared_do publish -key cover -value ONE -audience open
+        ::drafts_srv refuse $BASE/presence resource-constraint
+        ::drafts_probe_c clear
+        shared_ask publish -key cover -value TWO -audience presence
+        shared_ask publish -key cover -value THREE -audience presence
+        set first [lindex [::drafts_probe_c written] 0]
+        $::_client conn feed [::drafts_srv Reply $first $acc]
+        update
+        set out [list $::shared_bg]
+        ::drafts_srv put $acc $BASE/presence cover [shared_payload THREE {} [expr {[tacky::clock microseconds] + 1}]]
+        ::drafts_srv swallow ::drafts_probe_c
+        ::drafts_srv accept $BASE/presence
+        shared_restart
+        lappend out [shared_read open cover] [shared_read presence cover]
+    } -result {error {} THREE}
+
+test shared-a-start-does-not-take-what-is-being-published {an item published to the noted audience while the start still reads the nodes is not taken away as the old one} \
+    {*}$shared_env -body {
+        shared_left_open
+        ::drafts_srv accept $BASE/open
+        $::_client shared OnReady
+        set ::shared_bg {}
+        shared_ask publish -key cover -value BACK -audience open
+        shared_settle
+        list $::shared_bg [shared_read open cover] [shared_read presence cover] \
+            [dict get [$::_client shared get -jid $acc -key cover] value] [shared_note]
+    } -result {ok BACK {} BACK {}}
+
+test shared-there-and-back-refused {a move and the way back at once, the way back refused: the first is done whole, no copy of the old item is left} \
+    {*}$shared_env -body {
+        shared_up
+        shared_do publish -key cover -value ONE -audience open
+        set ::shared_bg {}
+        ::drafts_srv refuse $BASE/open resource-constraint cover
+        shared_ask publish -key cover -value TWO -audience presence
+        shared_ask publish -key cover -value THREE -audience open
+        shared_settle
+        list $::shared_bg [shared_read open cover] [shared_read presence cover] \
+            [dict get [$::_client shared get -jid $acc -key cover] value] [shared_note]
+    } -result {{ok error} {} TWO TWO {}}
+
+test shared-publish-asks-nodes-not-read-too {an item in a node that could not be read at the start, which this device knows nothing of, goes with the next publish of the key; refused, it is noted and goes at a later start} \
+    {*}$shared_env -body {
+        ::drafts_h::up $::_client $acc laptop
+        set out {}
+        foreach {key cond} {cover "" photo resource-constraint} {
+            ::drafts_srv put $acc $BASE/open $key [shared_payload PUBLIC {} 5]
+            ::drafts_srv fail_read $BASE/open internal-server-error
+            $::_client shared OnReady
+            shared_settle
+            if {$cond ne ""} { ::drafts_srv refuse $BASE/open $cond }
+            lappend out [lindex [shared_do publish -key $key -value PRIVATE -audience presence] 0] [shared_read open $key]
+            ::drafts_srv accept $BASE/open
+            ::drafts_srv mend_read $BASE/open
+            shared_restart
+            lappend out [shared_read open $key] [shared_read presence $key] [shared_note]
+        }
+        set out
+    } -result {ok {} {} PRIVATE {} OLD_COPY PUBLIC {} PRIVATE {}}
+
+test shared-a-half-retract-of-a-node-not-read {a retract refused by a node that could not be read is finished at the next start, and the item does not come back} \
+    {*}$shared_env -body {
+        shared_up
+        shared_do publish -key cover -value TWO -audience presence
+        ::drafts_srv put $acc $BASE/open cover [shared_payload ONE {} 5]
+        ::drafts_srv fail_read $BASE/open internal-server-error
+        $::_client shared OnReady
+        shared_settle
+        ::drafts_srv refuse $BASE/open resource-constraint
+        set out [list [lindex [shared_do retract -key cover] 0]]
+        ::drafts_srv mend_read $BASE/open
+        ::drafts_srv accept $BASE/open
+        shared_restart
+        lappend out [shared_read open cover] [dict get [$::_client shared get -jid $acc -key cover] exists] [shared_note]
+    } -result {OLD_COPY {} 0 {}}
+
+test shared-bytes-are-ours-to-take-until-they-are-gone {the program ends after the retraction of bytes went out and before its answer: a start an hour or more after they were put asks again} \
+    {*}$shared_env -body {
+        shared_up
+        set h [lindex [shared_put old-picture open] 1]
+        shared_do publish -key cover -value ONE -audience open -blobs [list $h]
+        ::drafts_probe_c clear
+        set ::shared_bg {}
+        shared_ask publish -key cover -value TWO -audience presence
+        $::_client conn feed [::drafts_srv Reply [lindex [::drafts_probe_c written] 0] $acc]
+        update
+        ::drafts_srv swallow ::drafts_probe_c
+        set out [list [expr {[::drafts_srv item $acc "$BASE/open#data" $h] ne ""}]]
+        $::_client shared PutMeta puts [list $h 1]
+        shared_restart
+        lappend out [::drafts_srv item $acc "$BASE/open#data" $h] [$::_client shared Meta blobs]
+    } -result {1 {} {open {}}}
+
+test shared-bytes-another-device-put-go-with-their-item {the bytes of an item another device of ours put go once the item is moved away, at a start an hour or more after, unless another item there names them; not at once, as that device may have just put them for its next item} \
+    {*}$shared_env -body {
+        shared_up
+        foreach b {one two} {
+            set $b [shared_hex $b]
+            ::drafts_srv put $acc "$BASE/open#data" [set $b] [j data -ns $BASE#data -body [binary encode base64 $b]]
+        }
+        ::drafts_srv put $acc $BASE/open cover [shared_payload ONE [list $one 3 $two 3]]
+        ::drafts_srv put $acc $BASE/open other [shared_payload ONE [list $two 3]]
+        $::_client shared OnReady
+        shared_settle
+        set there {lmap h [list $one $two] { expr {[::drafts_srv item $acc "$BASE/open#data" $h] ne ""} }}
+        set out [list [shared_do publish -key cover -value TWO -audience presence] [eval $there]]
+        shared_restart
+        lappend out [eval $there]
+        $::_client shared PutMeta puts [list $one 1 $two 1]
+        shared_restart
+        lappend out [eval $there]
+    } -result {ok {1 1} {1 1} {0 1}}
+
+test shared-bytes-of-a-publish-unanswered-stay {the bytes of a publish whose answer never came are not swept after the next publish of another key: the item may name them} \
+    {*}$shared_env -body {
+        shared_up
+        set h [lindex [shared_put picture presence] 1]
+        $::_client iq configure -default-timeout 100
+        ::drafts_srv hold $BASE/presence
+        ::drafts_probe_c clear
+        set ::shared_bg {}
+        shared_ask publish -key cover -value ONE -audience presence -blobs [list $h]
+        ::drafts_srv Reply [lindex [::drafts_probe_c written] 0] $acc
+        ::drafts_srv swallow ::drafts_probe_c
+        after 300 { set ::shared_waited 1 }
+        vwait ::shared_waited
+        $::_client iq configure -default-timeout 60000
+        ::drafts_srv unhold $BASE/presence
+        set out [list $::shared_bg [shared_do publish -key other -value x -audience open] [shared_read presence cover] \
+            [expr {[::drafts_srv item $acc "$BASE/presence#data" $h] ne ""}]]
+        shared_restart
+        lappend out [expr {[::drafts_srv item $acc "$BASE/presence#data" $h] ne ""}]
+    } -result {error ok ONE 1 1}
+
+test shared-a-newer-item-is-not-taken-with-our-clock-ahead {our clock ten minutes ahead, a node not read and its retraction refused: an item another device published there since stays at the next start} \
+    {*}$shared_env -body {
+        shared_up
+        set now [tacky::clock microseconds]
+        mock_rename ::tacky_serverclock verdictOffset verdictOffset.real
+        mock_proc ::tacky_serverclock verdictOffset {} { return -600000000 }
+        try {
+            shared_do publish -key cover -value TWO -audience presence
+            ::drafts_srv fail_read $BASE/open internal-server-error
+            $::_client shared OnReady
+            shared_settle
+            tacky::clock freeze [expr {$now + 600000000}]
+            ::drafts_srv refuse $BASE/open resource-constraint
+            set out [list [lindex [shared_do retract -key cover] 0]]
+            ::drafts_srv accept $BASE/open
+            ::drafts_srv mend_read $BASE/open
+            ::drafts_srv put $acc $BASE/open cover [shared_payload THEIRS {} [expr {$now + 300000000}]]
+            shared_restart
+            lappend out [shared_read open cover] [dict get [$::_client shared get -jid $acc -key cover] value]
+        } finally {
+            mock_rename ::tacky_serverclock verdictOffset {}
+            mock_rename ::tacky_serverclock verdictOffset.real verdictOffset
+        }
+    } -result {OLD_COPY THEIRS THEIRS}
+
+test shared-a-resumed-stream-knows-its-nodes {after an interruption the nodes read stay known: a publish retracts nothing it knows to be absent, and a move the one old item; after the session's end it asks the rest again} \
+    {*}$shared_env -body {
+        shared_up
+        $::_client shared OnReady
+        shared_settle
+        shared_do publish -key cover -value ONE -audience open
+        $::_client bus publish <Interrupted>
+        set out {}
+        foreach aud {open presence} {
+            $::_client conn clear
+            lappend out [shared_do publish -key cover -value TWO -audience $aud] [shared_gone_from]
+        }
+        $::_client shared OnDisconnect
+        $::_client conn clear
+        lappend out [shared_do publish -key cover -value THREE -audience presence] [shared_gone_from]
+    } -result {ok {} ok open ok {open roster whitelist}}
+
+test shared-a-node-forbidden-holds-no-copy {a node this account may neither read nor write, where nothing of ours was ever published, is no old copy; one where it was is} \
+    {*}$shared_env -body {
+        shared_up
+        ::drafts_srv refuse $BASE/whitelist forbidden
+        ::drafts_srv refuse_read $BASE/whitelist forbidden
+        $::_client shared OnReady
+        shared_settle
+        set out [list [shared_do publish -key cover -value ONE -audience open] [shared_do retract -key cover] [shared_note]]
+        ::drafts_srv accept $BASE/whitelist
+        shared_do publish -key cover -value ONE -audience whitelist
+        ::drafts_srv refuse $BASE/whitelist forbidden
+        lappend out [lindex [shared_do publish -key cover -value TWO -audience presence] 0]
+    } -result {ok ok {} OLD_COPY}
+
+test shared-an-error-in-an-answer-does-not-block-the-key {an error thrown as an answer is handled ends that publish with an error, and the ones after it go on} \
+    {*}$shared_env -body {
+        shared_up
+        set ::shared_bg {}
+        mock_rename ::tacky_shared AudienceAfterPublish AudienceAfterPublish.real
+        mock_proc ::tacky_shared AudienceAfterPublish {aud node} { error "send refused" }
+        try {
+            shared_ask publish -key cover -value ONE -audience roster
+            shared_ask publish -key cover -value TWO -audience presence
+            shared_ask retract -key cover
+            shared_settle
+        } finally {
+            mock_rename ::tacky_shared AudienceAfterPublish {}
+            mock_rename ::tacky_shared AudienceAfterPublish.real AudienceAfterPublish
+        }
+        list [lsort $::shared_bg] [shared_read roster cover] [shared_read presence cover]
+    } -result {{error ok ok} {} {}}
+
+test shared-bytes-of-a-publish-waiting-stay {bytes named by a publish that waits for another of its key are not swept after the first} \
+    {*}$shared_env -body {
+        shared_up
+        set h [lindex [shared_put picture presence] 1]
+        set ::shared_bg {}
+        shared_ask publish -key cover -value ONE -audience presence
+        shared_ask publish -key cover -value TWO -audience presence -blobs [list $h]
+        shared_settle
+        list $::shared_bg [shared_read presence cover] [expr {[::drafts_srv item $acc "$BASE/presence#data" $h] ne ""}] \
+            [expr {[$::_client shared blob -hash $h] ne ""}]
+    } -result {{ok ok} TWO 1 1}
+
+test shared-newer-than-every-copy {the clock set back: the new item is above an old copy the server keeps, and not above the held item alone} \
+    {*}$shared_env -body {
+        shared_up
+        tacky::clock freeze 2000000000000000
+        shared_do publish -key cover -value ONE -audience open
+        ::drafts_srv refuse $BASE/open resource-constraint
+        shared_do publish -key cover -value TWO -audience presence
+        shared_do retract -key cover
+        tacky::clock freeze 1900000000000000
+        shared_do publish -key cover -value THREE -audience presence
+        foreach aud {open presence} { lappend ts [xsearch [::drafts_srv item $acc $BASE/$aud cover] -get @ts] }
+        expr {[lindex $ts 1] > [lindex $ts 0]}
+    } -result 1
+
+test shared-a-retract-right-after-a-publish {a publish to the roster, which first asks for the node, and a retract at once: both are done, in that order} \
+    {*}$shared_env -body {
+        shared_up
+        set ::shared_bg {}
+        shared_ask publish -key cover -value ONE -audience roster
+        shared_ask retract -key cover
+        shared_settle
+        list $::shared_bg [shared_read roster cover] [dict get [$::_client shared get -jid $acc -key cover] exists]
+    } -result {{ok ok} {} 0}
+
+test shared-a-waiting-publish-that-raises-is-answered {a publish that waited and raises as its turn comes answers its -onerror, and the one after it goes on} \
+    {*}$shared_env -body {
+        shared_up
+        set ::shared_bg {}
+        mock_rename ::tacky_shared Probe Probe.real
+        mock_proc ::tacky_shared Probe {aud node cmd} {
+            if {$aud eq "open"} { error "cannot" }
+            $self Probe.real $aud $node $cmd
+        }
+        try {
+            foreach {v aud} {ONE presence TWO open THREE presence} { shared_ask publish -key cover -value $v -audience $aud }
+            shared_settle
+        } finally {
+            mock_rename ::tacky_shared Probe {}
+            mock_rename ::tacky_shared Probe.real Probe
+        }
+        list [lsort $::shared_bg] [shared_read presence cover] [shared_note]
+    } -result {{error ok ok} THREE {}}
+
+# Every order of two requests (SHARED_MODEL=3: of three, minutes) after a key stands in `open`, against a server
+# that takes, refuses, or takes or loses without an answer each publish and
+# each retraction, or after which the program ends; asked one after the
+# other or at once; with the server's events and without. What must hold:
+#   told ok: after a publish the item asked for is the only copy, after a
+#     retract there is none (judged at once, for the last asked);
+#   refused: nothing of it is ever seen;
+#   after the next start, with the server well again: one copy at most, the
+#     one held here, no note left; none only if a retract was asked; and the
+#     next publish is right.
+namespace eval ::shared_model {
+    variable Did {}
+    variable Seen {}
+    variable Now ""
+    variable WELL {V0 {ok ok} V1 {ok ok} V2 {ok ok} V3 {ok ok} V4 {ok ok} R1 {ok ok} R2 {ok ok} R3 {ok ok}}
+    proc copies {} {
+        set out {}
+        foreach aud {open presence roster whitelist} {
+            set p [::drafts_srv item $::acc $::BASE/$aud m]
+            if {$p ne ""} { lappend out $aud [xsearch $p value -get body] }
+        }
+        return $out
+    }
+    proc failure {id cond} {
+        j iq -type error -id $id -from $::acc { j error -type wait { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+    }
+    # What the client wrote answered by PLAN: request -> {publish take},
+    # what comes of the publish of it and of the retractions after that;
+    # each ok, refused, took (and no answer), lost, or end-took, end-lost:
+    # the program ends there. 1 when it did.
+    proc serve {plan events} {
+        variable Seen
+        variable Now
+        while {1} {
+            set new {}
+            foreach s [$::_client conn get_written] {
+                if {[dict get $s tag] ne "iq" || [xsearch $s -get @type] ni {get set}} continue
+                set id [xsearch $s -get @id]
+                if {[dict exists $Seen $id]} continue
+                dict set Seen $id 1
+                lappend new $s
+            }
+            if {![llength $new]} { return 0 }
+            foreach s $new {
+                set id [xsearch $s -get @id]
+                set what ""
+                if {[xsearch $s pubsub publish item -get @id] eq "m"} {
+                    set Now [xsearch $s pubsub publish item shared value -get body]
+                    set what [lindex [dict get $plan $Now] 0]
+                } elseif {[xsearch $s pubsub retract item -get @id] eq "m"} {
+                    set what [lindex [dict get $plan [Under]] 1]
+                }
+                if {$what eq "refused"} { $::_client conn feed [failure $id resource-constraint]; continue }
+                set reply [expr {$what in {lost end-lost} ? "" : [::drafts_srv Reply $s $::acc]}]
+                if {$what in {end-took end-lost}} { return 1 }
+                if {$events && $what ne "" && $reply ne "" && [xsearch $reply -get @type] eq "result"} { tell $s }
+                if {$what in {took lost}} { set reply [failure $id remote-server-timeout] }
+                if {$reply ne ""} { $::_client conn feed $reply }
+            }
+        }
+    }
+    # The request whose retraction is out: the retract under way, or the
+    # publish answered last.
+    proc Under {} {
+        variable Now
+        set op [lindex [dict getdef [set [$::_client shared info vars Ops]] m {}] 0]
+        set n [expr {[lindex $op 2] eq "" ? [lindex [lindex $op 1] 2 end] : ""}]
+        if {[string is integer -strict $n] } { return R$n }
+        return $Now
+    }
+    proc tell {s} {
+        set pub [lindex [xsearch $s pubsub publish] 0]
+        set node [xsearch $s pubsub [expr {$pub ne "" ? "publish" : "retract"}] -get @node]
+        $::_client conn feed [j message -from $::acc -type headline {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node $node {
+                    if {$pub ne ""} { foreach it [xsearch $pub item] { j #as-is $it } } else { j retract -id m }
+                }
+            }
+        }]
+    }
+    proc told {n how args} { variable Did; dict set Did $n $how }
+    proc ask {n what} {
+        set args [expr {$what eq "retract" ? [list retract] : [list publish -value V$n -audience $what]}]
+        $::_client shared {*}$args -key m -command [list ::shared_model::told $n ok] \
+            -onerror [list ::shared_model::told $n error]
+    }
+    # The program started again: what the module keeps in memory gone.
+    proc again {} {
+        variable Seen
+        variable WELL
+        foreach v {Copies Ops OwnReads LastTs PutsInFlight BlobsLeaving ReadNodes Lost Adopted} {
+            set [$::_client shared info vars $v] {}
+        }
+        foreach s [$::_client conn get_written] { dict set Seen [xsearch $s -get @id] 1 }
+        $::_client shared OnReady
+        serve $WELL 1
+    }
+    # One run: "" or what was wrong.
+    proc run {ops together events} {
+        variable Did
+        variable Now
+        variable WELL
+        foreach aud {open presence roster whitelist} { ::drafts_srv drop $::acc $::BASE/$aud }
+        $::_client shared PutItem $::acc m ""
+        $::_client shared PutMeta old {}
+        again
+        $::_client conn clear
+        set Did {}
+        set Now V0
+        ask 0 open
+        serve $WELL $events
+        set plan $WELL
+        set ended 0
+        set n 0
+        foreach op $ops {
+            incr n
+            lassign $op what p t
+            dict set plan [expr {$what eq "retract" ? "R" : "V"}]$n [list $p $t]
+            if {$together && $n < [llength $ops]} continue
+            for {set i [expr {$together ? 1 : $n}]} {$i <= $n} {incr i} { ask $i [lindex $ops $i-1 0] }
+            set ended [serve $plan $events]
+            if {$ended} break
+        }
+        set have [copies]
+        set last [llength $ops]
+        set what [lindex $ops end 0]
+        set want [expr {$what eq "retract" ? {} : [list $what V$last]}]
+        if {!$ended} {
+            if {[dict size $Did] != $last + 1} { return "not answered: $Did" }
+            if {[dict get $Did $last] eq "ok" && $have ne $want} { return "told ok, and there is $have" }
+        }
+        again
+        set have [copies]
+        set held [$::_client shared get -jid $::acc -key m]
+        set mine [expr {[dict get $held exists] ? [list [dict get $held audience] [dict get $held value]] : {}}]
+        if {[llength $have] > 2} { return "after a start: $have" }
+        if {$mine ne $have} { return "after a start: here $mine, there $have" }
+        if {[$::_client shared Meta old] ne ""} { return "after a start: noted [$::_client shared Meta old]" }
+        if {![llength $have] && "retract" ni [lmap op $ops {lindex $op 0}]} { return "lost" }
+        if {[dict getdef $Did $last ""] eq "ok" && $have ne $want} { return "told ok, after a start $have" }
+        set n 0
+        foreach op $ops {
+            incr n
+            if {[lindex $op 1] eq "refused" && [lindex $have 1] eq "V$n"} { return "refused, and there is $have" }
+        }
+        ask 4 presence
+        serve $WELL $events
+        if {[dict getdef $Did 4 ""] ne "ok" || [copies] ne {presence V4}} {
+            return "then a publish: [dict getdef $Did 4 {}] [copies]"
+        }
+        return ""
+    }
+    proc all {} {
+        set long [expr {[info exists ::env(SHARED_MODEL)] && $::env(SHARED_MODEL) == 3}]
+        set ends [expr {$long ? {ok refused took lost} : {ok refused took lost end-took end-lost}}]
+        set ops {}
+        foreach aud {open presence} {
+            foreach p $ends {
+                # (what comes of the retractions tells only of one published)
+                foreach t [expr {$p eq "ok" ? $ends : "ok"}] { lappend ops [list $aud $p $t] }
+            }
+        }
+        foreach t $ends { lappend ops [list retract "" $t] }
+        set orders {}
+        foreach one $ops { foreach two $ops { lappend orders [list $one $two] } }
+        if {$long} { set orders [concat {*}[lmap o $orders { lmap three $ops { list {*}$o $three } }]] }
+        set bad {}
+        set n 0
+        foreach order $orders {
+            foreach together {0 1} {
+                foreach events {0 1} {
+                    incr n
+                    set r [run $order $together $events]
+                    if {$r ne ""} { lappend bad "[join $order { | }], together $together events $events: $r" }
+                }
+            }
+        }
+        return [list $n $bad]
+    }
+}
+
+test shared-every-order-of-two {every order of two requests, and of what becomes of them: what is told is so, one copy at most is left after the next start, and nothing is lost} \
+    {*}$shared_env -body {
+        shared_up
+        shared_settle
+        lassign [::shared_model::all] n bad
+        if {[llength $bad]} { return "[llength $bad] of $n:\n[join [lrange $bad 0 40] \n]" }
+        expr {$n >= 3136}
+    } -result 1
+
 test shared-bytes-with-wrong-hash-dropped {bytes whose SHA-256 is not the one named are not kept} \
     {*}$shared_env -body {
         shared_up

@@ -66,7 +66,7 @@ tacky::type tacky_shared {
     # mod_pubsub's max_items_node; this stays conservative.
     typevariable DATA_NODE_MAX 900
     # A blob put here that no item names is retracted after the next
-    # publish or retraction of ours (Sweep), or, when none comes, at the
+    # publish or retraction of ours (DropBlobs), or, when none comes, at the
     # first sign-in at least STALE_PUT_S after it went up (SweepStale): an
     # item no host ever published does not hold its place for good.
     typevariable STALE_PUT_S 3600
@@ -99,9 +99,30 @@ tacky::type tacky_shared {
     # Audience -> how this session's read of our own item node of it went
     # (OnNodeRead): ok (a complete result), absent (item-not-found: no
     # node) or failed (any other error, a timeout, the stream's end, a
-    # page short of the count the server gave). Emptied at <Ready> and
-    # whenever the stream goes; SweepStale runs on it alone.
+    # page short of the count the server gave). Emptied at <Ready> and at
+    # the session's end, not by an interruption; SweepStale runs on it alone.
     variable OwnReads {}
+    # Our own items the server is known to hold: key -> audience -> ts. By
+    # its events and its answers, and read whole at every <Ready>; a key
+    # has more than one only while an old copy is left.
+    variable Copies {}
+    # key -> the publishes and retractions of it asked and not answered yet,
+    # the first under way, as {command onerror audience hashes}: one at a
+    # time (Enqueue), so each is judged by what the one before it came to.
+    variable Ops {}
+    # key -> the highest ts a publish of ours went out with.
+    variable LastTs {}
+    # 1 while an operation is being started, within the call that may raise.
+    variable Starting 0
+    # key -> audience -> the ts of our publishes there whose answer never
+    # came: the items that may be there.
+    variable Lost {}
+    # {audience hash} -> 1 for the bytes whose retraction is on its way.
+    variable BlobsLeaving {}
+    # {audience hash} -> 1 for bytes of an item of ours that this device did
+    # not put (AdoptBlobs): another of our devices may have just put them
+    # again for its next item, so only SweepStale takes them.
+    variable Adopted {}
 
     constructor args {
         $self configurelist $args
@@ -177,10 +198,261 @@ tacky::type tacky_shared {
         set ReadNodes {}
         set Asked {}
         set OwnReads {}
+        set Copies {}
         if {![catch {$client anonymous} anon] && $anon} return
-        # Our own items, as every device of ours keeps them; then the blobs
-        # put here long ago that none of them names.
-        $self Refresh [$self Own] [mymethod SweepStale]
+        # Our own items, as every device of ours keeps them; then the old
+        # copies still to be taken away, and the blobs put here long ago
+        # that none of them names.
+        $self Refresh [$self Own] [mymethod OwnRead]
+    }
+
+    method OwnRead {args} {
+        $self TakeOldAgain
+        $self SweepStale
+    }
+
+    # -- old copies --------------------------------------------------------
+
+    # A key moved to another audience leaves its old item in the old
+    # audience's node until the server took it away, and the server may
+    # refuse, or the stream go. So every audience that may hold another item
+    # of the key is noted (Meta old: key -> audience -> ts) before the new
+    # one goes out, and kept until the item is gone: retracted when the
+    # publish is answered, at the key's next publish or retraction, and at
+    # the next <Ready>. Of each audience the ts of every item known to have
+    # been there, or published there without an answer; where nothing is known
+    # of a node not read, -TS: any item there of TS or before.
+
+    # One publish or retraction of a key at a time. The first runs at once,
+    # within the call, and may raise; one that waited answers its -onerror.
+    # OP is {command onerror audience hashes} (Ops), a serial put after it.
+    method Enqueue {key op} {
+        lappend op [incr ::tacky_shared::Serial]
+        dict lappend Ops $key $op
+        if {[llength [dict get $Ops $key]] > 1} return
+        $self Start $key $op
+    }
+
+    method Start {key op} {
+        set was $Starting
+        set Starting 1
+        try {
+            {*}[lindex $op 0]
+        } on error {err opts} {
+            if {[$self UnderWay $key] eq $op} { $self OpDone $key }
+            return -options $opts $err
+        } finally {
+            set Starting $was
+        }
+    }
+
+    method UnderWay {key} { lindex [dict getdef $Ops $key {}] 0 }
+
+    # The one under way is over: the next. Before its answer is told, so
+    # that what the host asks from there comes after those waiting.
+    method OpDone {key} {
+        set ops [lrange [dict getdef $Ops $key {}] 1 end]
+        if {![llength $ops]} { dict unset Ops $key; return }
+        dict set Ops $key $ops
+        set op [lindex $ops 0]
+        if {[catch {$self Start $key $op} err opts]} { $self RaiseLater [lindex $op 1] $err $opts }
+    }
+
+    # An answer's handler, $self {*}ARGS: an error in it, with the operation
+    # still under way, would leave every later one of the key waiting. It is
+    # over then, and -onerror has the error.
+    method Answered {key args} {
+        set op [$self UnderWay $key]
+        if {[catch {$self {*}$args} err opts]} {
+            if {$Starting || $op eq "" || [$self UnderWay $key] ne $op} { return -options $opts $err }
+            jlog error "shared: $key: $err"
+            $self OpDone $key
+            $self RaiseLater [lindex $op 1] $err $opts
+        }
+    }
+
+    method RaiseLater {onerror err opts} {
+        tacky::clock after idle [mymethod OpRaised $onerror $err [dict getdef $opts -errorcode NONE]]
+    }
+
+    method OpRaised {onerror err code} {
+        if {$onerror eq ""} { jlog warn "shared: $err"; return }
+        ::tacky::xmpp::refusal::coded $code {*}$onerror $err
+    }
+
+    # Whether what our node of $aud holds is known.
+    method Known {aud} { expr {[dict getdef $OwnReads $aud ""] in {ok absent}} }
+
+    # Every audience but $aud noted that may hold an item of $key
+    # (NoteCopy). Answers what was noted of each before, "" for nothing
+    # (Unnote).
+    method NoteOthers {key aud ts} {
+        set was {}
+        foreach a $AUDIENCES {
+            if {$a eq $aud} continue
+            set old [dict getdef [$self OldOf $key] $a ""]
+            if {[$self NoteCopy $key $a $ts]} { dict set was $a $old }
+        }
+        return $was
+    }
+
+    # What may be in the node of $aud under $key noted; 1 when that was not
+    # all noted before. Of a node not known, with nothing known to have been
+    # there, as of $ts or the server's now, the earlier: with our clock ahead
+    # an item another device published since is never taken for an old one.
+    method NoteCopy {key aud ts} {
+        set old [dict getdef [$self OldOf $key] $aud ""]
+        set new $old
+        set cur [$self Item [$self Own] $key]
+        foreach t [concat [dict getdef [dict getdef $Copies $key {}] $aud {}] \
+                [dict getdef [dict getdef $Lost $key {}] $aud {}] \
+                [expr {[dict getdef $cur audience ""] eq $aud ? [dict get $cur ts] : {}}]] {
+            if {$t ni $new} { lappend new $t }
+        }
+        if {![llength $new] && ![$self Known $aud]} {
+            set off ""
+            catch {set off [$client message serverclock verdictOffset]}
+            if {[string is wide -strict $off]} { set ts [expr {min($ts, [tacky::clock microseconds] + $off)}] }
+            set new -$ts
+        }
+        if {$new eq $old} { return 0 }
+        $self NoteOld $key $aud $new
+        return 1
+    }
+
+    # What NoteOthers noted taken back: the publish was refused.
+    method Unnote {key was} {
+        dict for {a old} $was {
+            if {$old eq ""} { $self DropOld $key $a } else { $self NoteOld $key $a $old }
+        }
+    }
+
+    method OldOf {key} { dict getdef [$self Meta old] $key {} }
+
+    method NoteOld {key aud ts} {
+        set m [$self Meta old]
+        dict set m $key $aud $ts
+        $self PutMeta old $m
+    }
+
+    # The old copy's note dropped, the item there being none to take away.
+    method DropOld {key aud} {
+        set m [$self Meta old]
+        if {![dict exists $m $key $aud]} return
+        dict unset m $key $aud
+        if {![dict size [dict get $m $key]]} { dict unset m $key }
+        $self PutMeta old $m
+    }
+
+    # Our item under $key is not in the node of $aud (any more).
+    method Gone {key aud} {
+        if {[dict exists $Copies $key $aud]} { dict unset Copies $key $aud }
+        if {[dict exists $Lost $key $aud]} { dict unset Lost $key $aud }
+        $self DropOld $key $aud
+    }
+
+    method GoneAll {aud} {
+        foreach key [lsort -unique [concat [dict keys $Copies] [dict keys [$self Meta old]]]] {
+            $self Gone $key $aud
+        }
+    }
+
+    # Our item of $ts under $key is in the node of $aud. 0 when it is an
+    # old copy still to be taken away, never the item to show. One of
+    # another ts was published there since, by another device: no old copy.
+    method Seen {key aud ts} {
+        dict set Copies $key $aud $ts
+        set old [dict getdef [$self OldOf $key] $aud ""]
+        if {$old eq ""} { return 1 }
+        foreach t $old { if {$t == $ts || ($t < 0 && $ts <= -$t)} { return 0 } }
+        $self DropOld $key $aud
+        return 1
+    }
+
+    # Our item under $key retracted from the node of each of $auds; then
+    # {*}$done FAILED, audience -> why for those where it is left. Already
+    # gone from the server counts as done. The condition is read from the
+    # stanza: a server's <text/> (ejabberd writes one) is no condition.
+    method TakeAway {key auds done} {
+        if {![llength $auds]} { {*}$done {}; return }
+        set token [incr ::tacky_shared::Serial]
+        set ::tacky_shared::Pending($token) [dict create left [llength $auds] failed {}]
+        foreach aud $auds {
+            if {[catch {
+                $client iq request -type set -to [$self Own] -payload [j pubsub -ns $NS_PUBSUB {
+                    j retract -node [Node $aud] -notify true { j item -id $key }
+                }] -command [mymethod OnTakenAway $token $key $aud $done]
+            } err]} {
+                $self TakenAway $token $key $aud $done $err
+            }
+        }
+    }
+
+    method OnTakenAway {token key aud done stanza} {
+        if {[xsearch $stanza -get @type] eq "result"
+                || [dict get [stanza_error $stanza] condition] eq "item-not-found"} {
+            $self TakenAway $token $key $aud $done ""
+        } elseif {[dict get [stanza_error $stanza] condition] eq "forbidden" && [$self NothingKnown $key $aud]} {
+            # A node never ours to write is none that keeps a copy of ours.
+            $self TakenAway $token $key $aud $done ""
+        } else {
+            $self TakenAway $token $key $aud $done [stanza_error_text $stanza]
+        }
+    }
+
+    # Whether nothing says that an item of $key was ever in our node of $aud.
+    method NothingKnown {key aud} {
+        foreach t [dict getdef [$self OldOf $key] $aud {}] { if {$t >= 0} { return 0 } }
+        expr {![dict exists [$self Meta published] $aud] && ![dict exists $Copies $key $aud]
+            && ![dict exists $Lost $key $aud]
+            && [dict getdef [$self Item [$self Own] $key] audience ""] ne $aud}
+    }
+
+    # $why "" when the item is gone.
+    method TakenAway {token key aud done why} {
+        upvar #0 ::tacky_shared::Pending($token) p
+        if {$why eq ""} { $self Gone $key $aud } else { dict set p failed $aud $why }
+        if {[dict incr p left -1; dict get $p left] > 0} return
+        set failed [dict get $p failed]
+        unset p
+        {*}$done $failed
+    }
+
+    method TellLeft {key failed} {
+        dict for {aud why} $failed {
+            $client emit shared <Failed> -op retract_old -key $key -condition $why
+        }
+    }
+
+    # Our nodes are read (<Ready>): the old copies noted are retracted again.
+    # Only from a node read whole this session that still has the very item
+    # noted (Seen, OnNodeRead), so none another device published there since
+    # is taken; and with every node read, an item still held in the noted
+    # audience is one whose move never reached the server: it stays.
+    method TakeOldAgain {} {
+        foreach key [dict keys [$self Meta old]] {
+            $self Enqueue $key [list [mymethod TakeKeyAgain $key] "" "" {}]
+        }
+    }
+
+    method TakeKeyAgain {key} {
+        set whole 1
+        foreach aud $AUDIENCES { if {![$self Known $aud]} { set whole 0 } }
+        set held [dict getdef [$self Item [$self Own] $key] audience ""]
+        set again {}
+        foreach aud [dict keys [$self OldOf $key]] {
+            if {$held eq $aud} {
+                if {$whole} { $self DropOld $key $aud }
+            } elseif {[dict getdef $OwnReads $aud ""] eq "ok" && [dict exists $Copies $key $aud]} {
+                lappend again $aud
+            }
+        }
+        $self TakeAway $key $again [mymethod Answered $key OnKeyTakenAgain $key]
+    }
+
+    method OnKeyTakenAgain {key failed} {
+        $self OpDone $key
+        $self TellLeft $key $failed
     }
 
     # The blobs put here at least STALE_PUT_S ago (or at a time not
@@ -196,11 +468,12 @@ tacky::type tacky_shared {
     # published items there before (Meta published, audience -> 1) the absence is taken
     # for a failed read and nothing is swept anywhere.
     #
-    # Only hashes this device put (Meta blobs) are ever retracted, so a
-    # blob another device of ours put and named is never touched. The
-    # window left: this device put H over STALE_PUT_S ago and never named
-    # it, and another device is putting the same bytes H right now and has
-    # not published its item yet; its item would then name bytes gone.
+    # Only hashes this device put, or those an item of ours named that it
+    # replaced or took away (AdoptBlobs; another device may have put them),
+    # are ever retracted. The window left: none of our items has named H for
+    # over STALE_PUT_S, and another device is putting the same bytes H right
+    # now and has not published its item yet; its item would then name bytes
+    # gone.
     # Saved items' parts and pictures are sealed under a fresh key each,
     # so two devices never put the same hash for them; only a plain blob
     # (a profile style's or a cover's image) can meet it.
@@ -214,34 +487,84 @@ tacky::type tacky_shared {
             jlog inform "shared: no sweep of unnamed blobs this session: our $aud node was not read whole ($st)"
             return
         }
+        set before [expr {[tacky::clock seconds] - $STALE_PUT_S}]
+        $self DropBlobs $skip $before
+    }
+
+    # {audience hash} -> 1 for the bytes our items name, held or about to be
+    # published.
+    method Named {} {
         set named {}
         dict for {key item} [$self Items [$self Own]] {
             foreach b [dict get $item blobs] { dict set named [list [dict get $item audience] [dict get $b hash]] 1 }
         }
-        set puts [$self Meta puts]
-        set before [expr {[tacky::clock seconds] - $STALE_PUT_S}]
-        set m [$self Meta blobs]
-        set dropped {}
-        dict for {aud hashes} $m {
-            set keep {}
-            foreach h $hashes {
-                if {$aud in $skip || [dict exists $named [list $aud $h]]
-                        || [dict getdef $puts $h 0] > $before} {
-                    lappend keep $h
-                    continue
-                }
-                lappend dropped $h
-                $client pubsub retract -node [DataNode $aud] -id $h -command [list apply {{r} {}}] \
-                    -onerror [mymethod BlobRetractFailed $h]
+        dict for {key ops} $Ops {
+            foreach op $ops {
+                foreach h [lindex $op 3] { dict set named [list [lindex $op 2] $h] 1 }
             }
-            dict set m $aud $keep
         }
-        if {[llength $dropped]} {
+        return $named
+    }
+
+    # Our bytes (Meta blobs) no item of ours names in their audience are
+    # retracted, but for the audiences $skip, those whose items we do not
+    # know (one whose publish was never answered may name them), and those
+    # put after $before ("" for all but the Adopted). Each stays in Meta blobs until the server took it away, over
+    # a restart too: the next sweep asks again.
+    method DropBlobs {skip before} {
+        set named [$self Named]
+        set puts [$self Meta puts]
+        set dropped {}
+        dict for {aud hashes} [$self Meta blobs] {
+            if {$aud in $skip || ![$self Known $aud]} continue
+            foreach h $hashes {
+                set k [list $aud $h]
+                if {[dict exists $named $k] || [dict exists $BlobsLeaving $k] || [dict exists $PutsInFlight $aud $h]
+                        || ($before eq "" ? [dict exists $Adopted $k] : [dict getdef $puts $h 0] > $before)} continue
+                dict set BlobsLeaving $k 1
+                lappend dropped $h
+                if {[catch {$client pubsub retract -node [DataNode $aud] -id $h \
+                        -command [mymethod BlobRetracted $aud $h] -onerror [mymethod BlobRetractFailed $aud $h]} err]} {
+                    dict unset BlobsLeaving $k
+                    jlog inform "shared: bytes not asked away: $err"
+                }
+            }
+        }
+        $self ReleaseBytes $dropped
+    }
+
+    method BlobRetracted {aud h args} {
+        dict unset BlobsLeaving [list $aud $h]
+        dict unset Adopted [list $aud $h]
+        set m [$self Meta blobs]
+        set hashes [dict getdef $m $aud {}]
+        if {$h in $hashes} {
+            dict set m $aud [lsearch -all -inline -not -exact $hashes $h]
             $self PutMeta blobs $m
-            foreach h $dropped { dict unset puts $h }
-            $self PutMeta puts $puts
-            $self ReleaseBytes $dropped
         }
+        foreach left [dict values $m] { if {$h in $left} return }
+        set puts [$self Meta puts]
+        if {[dict exists $puts $h]} { dict unset puts $h; $self PutMeta puts $puts }
+    }
+
+    # The bytes the item $cur named, which another device of ours may have
+    # put, are ours to take away with it: by SweepStale, STALE_PUT_S from
+    # now. Only of a node read whole: another item may name them else.
+    method AdoptBlobs {cur} {
+        if {$cur eq "" || ![$self Known [dict get $cur audience]]} return
+        set aud [dict get $cur audience]
+        set m [$self Meta blobs]
+        set puts [$self Meta puts]
+        foreach b [dict get $cur blobs] {
+            set h [dict get $b hash]
+            if {$h in [dict getdef $m $aud {}]} continue
+            dict set m $aud [concat [dict getdef $m $aud {}] $h]
+            dict set puts $h [tacky::clock seconds]
+            dict set Adopted [list $aud $h] 1
+        }
+        if {$m eq [$self Meta blobs]} return
+        $self PutMeta puts $puts
+        $self PutMeta blobs $m
     }
 
     # The session's end: its requests are over, so what was on its way
@@ -249,19 +572,22 @@ tacky::type tacky_shared {
     # them).
     method OnDisconnect {args} {
         set PutsInFlight {}
+        set BlobsLeaving {}
+        # What changes from here on is not told: our nodes are known no more.
+        set OwnReads {}
         # Every fetch still waiting is answered (the iq layer's failAll
         # does so first, as a rule): what it has not got is missing.
         foreach h [dict keys $Lazy] { $self Settle $h 0 }
         $self OnDown {*}$args
     }
 
+    # The stream went, and may be resumed: the server then tells what came
+    # meanwhile, and our nodes read whole stay known (OwnReads; a read still
+    # on its way is in there only once answered). A stream not resumed ends
+    # in <Ready>, which reads them again.
     method OnDown {args} {
         set ReadNodes {}
         set Asked {}
-        # A read on its way when the stream went is no read: no sweep this
-        # session (SweepStale).
-        set OwnReads {}
-
         # A fetch on its way when the stream went is answered by the iq's
         # own refusal (OnFetched, missing); nothing more here.
     }
@@ -322,6 +648,9 @@ tacky::type tacky_shared {
             set t [encoding convertfrom utf-8 $v]
             if {[catch {dict size $t}]} continue
             foreach b [dict getdef $t blobs {}] { dict set named [dict get $b hash] 1 }
+        }
+        dict for {key waiting} $Ops {
+            foreach op $waiting { foreach h [lindex $op 3] { dict set named $h 1 } }
         }
         set ops {}
         foreach h [lsort -unique $hashes] {
@@ -406,6 +735,7 @@ tacky::type tacky_shared {
         if {$ev eq ""} return
         set node [lindex [xsearch $ev items -get @node] 0]
         if {[llength [xsearch $ev purge]] || [llength [xsearch $ev delete]]} {
+            if {$from eq [$self Own]} { $self GoneAll $aud }
             $self DropAudience $from $aud
             return
         }
@@ -414,6 +744,7 @@ tacky::type tacky_shared {
         }
         xsearch $ev items retract -script rn {
             set key [xsearch $rn -get @id]
+            if {$from eq [$self Own]} { $self Gone $key $aud }
             set cur [$self Item $from $key]
             if {$cur ne "" && [dict get $cur audience] eq $aud} {
                 $self PutItem $from $key ""
@@ -435,6 +766,10 @@ tacky::type tacky_shared {
         set item [Parse [lindex [dict getdef $itemNode children {}] 0] $aud]
         if {$item eq ""} return
         set cur [$self Item $jid $key]
+        # An old copy, but for the one where the key still stands: what was to
+        # replace it may never have come.
+        if {$jid eq [$self Own] && ![$self Seen $key $aud [dict get $item ts]]
+                && ($cur eq "" || [dict get $cur audience] ne $aud)} return
         if {$cur ne ""} {
             # The same key in two audiences: the newer wins.
             if {[dict get $cur audience] ne $aud && [dict get $cur ts] > [dict get $item ts]} return
@@ -483,7 +818,10 @@ tacky::type tacky_shared {
             if {$cond in {item-not-found forbidden not-authorized not-allowed}} {
                 $self DropAudience $jid $aud
             }
-            if {$cond eq "item-not-found"} { set status absent }
+            if {$cond eq "item-not-found"} {
+                set status absent
+                if {$jid eq [$self Own]} { $self GoneAll $aud }
+            }
         } else {
             set seen {}
             xsearch $stanza pubsub items item -script itemNode {
@@ -497,6 +835,14 @@ tacky::type tacky_shared {
                 set status failed
             } else {
                 set status ok
+                if {$jid eq [$self Own]} {
+                    foreach key [dict keys [$self Meta old]] {
+                        if {$key ni $seen} { $self Gone $key $aud }
+                    }
+                    foreach key [dict keys $Copies] {
+                        if {$key ni $seen} { $self Gone $key $aud }
+                    }
+                }
                 dict for {key item} [$self Items $jid] {
                     if {[dict get $item audience] eq $aud && $key ni $seen} {
                         $self PutItem $jid $key ""
@@ -746,6 +1092,13 @@ tacky::type tacky_shared {
         return -code error -errorcode $code $text
     }
 
+    # Whether an error with $cond leaves open what the server did: none came
+    # in time (the iq layer's own), the stream went (failAll), or the server
+    # broke down over it.
+    proc Unproven {cond} {
+        expr {$cond in {"" undefined-condition remote-server-timeout internal-server-error}}
+    }
+
     proc Condition {stanza} { ::xmpp::client::pte_seal::errorCondition $stanza }
 
     # A refused publish's words: the server's quota of what the account
@@ -782,14 +1135,13 @@ tacky::type tacky_shared {
         }
         set h [Hex $data]
         set held [$self DataHashes $aud]
-        if {$h ni $held} {
-            if {[llength $held] >= $DATA_NODE_MAX} {
-                return -code error -errorcode {TACKY SHARED NODE_FULL} \
-                    "shared put_blob: storage full: the $aud data node holds its item limit of $DATA_NODE_MAX (resource-constraint)"
-            }
-            # Its place taken now, before anything goes out.
-            dict set PutsInFlight $aud $h 1
+        if {$h ni $held && [llength $held] >= $DATA_NODE_MAX} {
+            return -code error -errorcode {TACKY SHARED NODE_FULL} \
+                "shared put_blob: storage full: the $aud data node holds its item limit of $DATA_NODE_MAX (resource-constraint)"
         }
+        # Its place taken now, before anything goes out, and no sweep's to
+        # take away meanwhile.
+        dict set PutsInFlight $aud $h 1
         set item [j item -id $h { j data -ns $NS_DATA -body [binary encode base64 $data] }]
         if {[catch {
             $self Probe $aud [DataNode $aud] [mymethod PublishProbed [DataNode $aud] $item [Fields $aud] \
@@ -907,10 +1259,25 @@ tacky::type tacky_shared {
             }
             lappend blobs [dict create hash $h bytes [string length $bytes] type [$self BlobType $h]]
         }
-        set ts [tacky::clock microseconds]
-        set item [dict create value $value type $type ts $ts audience $aud blobs $blobs]
+        $self Enqueue $key [list [mymethod PublishNow $key $value $type $aud $blobs $command $onerror] \
+            $onerror $aud [lmap b $blobs {dict get $b hash}]]
+        return
+    }
+
+    method PublishNow {key value type aud blobs command onerror} {
         set cur [$self Item [$self Own] $key]
-        set was [dict getdef $cur audience ""]
+        # Of a key in two audiences the higher ts wins at every reader, so
+        # ours is above that of every item of the key we know of, whatever
+        # the clock says.
+        set ts [tacky::clock microseconds]
+        foreach t [list [dict getdef $cur ts 0] [dict getdef $LastTs $key 0] \
+                {*}[concat {*}[dict values [$self OldOf $key]]] {*}[dict values [dict getdef $Copies $key {}]]] {
+            set ts [expr {max($ts, abs($t) + 1)}]
+        }
+        dict set LastTs $key $ts
+        set item [dict create value $value type $type ts $ts audience $aud blobs $blobs]
+        # Noted before the new item goes out: the answer may never come.
+        set noted [$self NoteOthers $key $aud [expr {$ts - 1}]]
         set xml [j item -id $key {
             j shared -ns $BASE -ts $ts -type $type {
                 j value -body $value
@@ -919,22 +1286,38 @@ tacky::type tacky_shared {
                 }
             }
         }]
-        $self Probe $aud [Node $aud] [mymethod PublishProbed [Node $aud] $xml [Fields $aud] \
-            [mymethod OnPublished $key $item $was $command $onerror]]
-        return
+        if {[catch {
+            $self Probe $aud [Node $aud] [mymethod Answered $key PublishProbed [Node $aud] $xml [Fields $aud] \
+                [mymethod Answered $key OnPublished $key $item $cur $noted $command $onerror]]
+        } err opts]} {
+            $self Unnote $key $noted
+            return -options $opts $err
+        }
     }
 
     method BlobType {h} {
         dict getdef [$self Meta types] $h application/octet-stream
     }
 
-    # WAS: the audience the key had when this publish went out. The server's
-    # event for the new item may come before its answer, and the item held
-    # then names the new audience already.
-    method OnPublished {key item was command onerror made stanza} {
+    # CUR: the item held when this publish went out; NOTED: what it noted as
+    # old (NoteOthers). Answers once no old copy is left. With one left the new
+    # item is published and kept all the same, but the answer is an error:
+    # who read the old audience reads the old item still.
+    method OnPublished {key item cur noted command onerror made stanza} {
         set own [$self Own]
+        set aud [dict get $item audience]
         if {[xsearch $stanza -get @type] eq "error"} {
             set cond [Condition $stanza]
+            if {[Unproven $cond]} {
+                # It may be there all the same: the notes stay, and our node
+                # of $aud is known no more.
+                dict unset OwnReads $aud
+                dict set Lost $key $aud [concat [dict getdef [dict getdef $Lost $key {}] $aud {}] [dict get $item ts]]
+            } else {
+                # Refused, so the key did not move.
+                $self Unnote $key $noted
+            }
+            $self OpDone $key
             set why [if {[$self Unsupported $cond]} {string cat UNSUPPORTED} else {string cat $cond}]
             if {$onerror ne ""} {
                 if {$cond eq "resource-constraint"} {
@@ -945,55 +1328,43 @@ tacky::type tacky_shared {
             }
             return
         }
-        set aud [dict get $item audience]
-        if {$made} { $self AudienceAfterPublish $aud [Node $aud] }
         # Our item node of $aud holds items now: one found absent later is
         # a server's loss, not a node never used (SweepStale).
         set published [$self Meta published]
         if {![dict exists $published $aud]} { dict set published $aud 1; $self PutMeta published $published }
-        set cur [$self Item $own $key]
         $self PutItem $own $key $item
         $self Tell $own $key $item
-        if {$cur ne ""} { lappend was [dict get $cur audience] }
-        foreach old [lsort -unique $was] {
-            if {$old eq $aud} continue
-            $client pubsub retract -node [Node $old] -id $key \
-                -command [list apply {{r} {}}] -onerror [mymethod OnStaleFailed $key]
-        }
-        $self Sweep
-        if {$command ne ""} { {*}$command [$self View $own $key $item] }
+        $self Gone $key $aud
+        dict set Copies $key $aud [dict get $item ts]
+        # One that came to another audience before the server took ours is
+        # replaced by it as well.
+        $self NoteOthers $key $aud [dict get $item ts]
+        if {$made} { $self AudienceAfterPublish $aud [Node $aud] }
+        $self AdoptBlobs $cur
+        $self DropBlobs {} ""
+        $self TakeAway $key [dict keys [$self OldOf $key]] [mymethod Answered $key OnOldTaken $key $item $command $onerror]
     }
 
-    method OnStaleFailed {key msg} {
-        $client emit shared <Failed> -op retract_old -key $key -condition $msg
+    method OnOldTaken {key item command onerror failed} {
+        $self OpDone $key
+        if {![dict size $failed]} {
+            if {$command ne ""} { {*}$command [$self View [$self Own] $key $item] }
+            return
+        }
+        $self TellLeft $key $failed
+        if {$onerror eq ""} return
+        $self Failed $onerror {TACKY SHARED OLD_COPY} "shared publish: published to\
+            [dict get $item audience], but an old item may still be read in\
+            [join [dict keys $failed] {, }]: [join [lsort -unique [dict values $failed]] {; }]"
     }
 
-    # Our bytes no item of ours names in their audience are retracted.
-    method Sweep {} {
-        set own [$self Own]
-        set named {}
-        dict for {key item} [$self Items $own] {
-            foreach b [dict get $item blobs] { dict set named [list [dict get $item audience] [dict get $b hash]] 1 }
+    # Still there, so still ours to take away: at the next sweep (DropBlobs),
+    # or the next sign-in's (SweepStale).
+    method BlobRetractFailed {aud h msg} {
+        if {[dict getdef [::tacky::xmpp::refusal::current] condition ""] eq "item-not-found"} {
+            return [$self BlobRetracted $aud $h]
         }
-        set m [$self Meta blobs]
-        set dropped {}
-        dict for {aud hashes} $m {
-            set keep {}
-            foreach h $hashes {
-                if {[dict exists $named [list $aud $h]]} { lappend keep $h; continue }
-                lappend dropped $h
-                $client pubsub retract -node [DataNode $aud] -id $h -command [list apply {{r} {}}] \
-                    -onerror [mymethod BlobRetractFailed $h]
-            }
-            dict set m $aud $keep
-        }
-        if {[llength $dropped]} {
-            $self PutMeta blobs $m
-            $self ReleaseBytes $dropped
-        }
-    }
-
-    method BlobRetractFailed {h msg} {
+        dict unset BlobsLeaving [list $aud $h]
         $client emit shared <Failed> -op retract_blob -key $h -condition $msg
     }
 
@@ -1005,38 +1376,56 @@ tacky::type tacky_shared {
         if {![ValidKey $key]} {
             return -code error -errorcode {TACKY SHARED BAD_KEY} "shared retract: -key is no key"
         }
-        set own [$self Own]
-        set cur [$self Item $own $key]
-        set aud [if {$cur eq ""} {string cat presence} else {dict get $cur audience}]
-        set node [Node $aud]
-        $client iq request -type set -to $own -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-            j retract -node $node -notify true { j item -id $key }
-        }] -command [mymethod OnRetractAnswer $key $cur $node $command $onerror]
+        $self Enqueue $key [list [mymethod RetractNow $key $command $onerror] $onerror "" {}]
         return
     }
 
-    # Already gone from the server counts as done. The condition is read
-    # from the stanza: a server's <text/> (ejabberd writes one) is no
-    # condition.
-    method OnRetractAnswer {key cur node command onerror stanza} {
-        if {[xsearch $stanza -get @type] eq "result"
-                || [dict get [stanza_error $stanza] condition] eq "item-not-found"} {
-            $self OnRetracted $key $cur $command ""
-            return
-        }
-        if {$onerror ne ""} {
-            {*}$onerror "Could not retract $key from $node: [stanza_error_text $stanza]"
-        }
+    method RetractNow {key command onerror} {
+        set cur [$self Item [$self Own] $key]
+        # Everywhere a copy may be: known, noted, or in a node this session
+        # has not read whole.
+        set auds [concat [dict keys [$self OldOf $key]] [dict keys [dict getdef $Copies $key {}]]]
+        if {$cur ne ""} { lappend auds [dict get $cur audience] }
+        foreach aud $AUDIENCES { if {![$self Known $aud]} { lappend auds $aud } }
+        if {![llength $auds]} { lappend auds presence }
+        set ts [expr {max([tacky::clock microseconds], [dict getdef $cur ts 0], [dict getdef $LastTs $key 0])}]
+        $self TakeAway $key [lsort -unique $auds] [mymethod Answered $key OnRetracted $key $cur $ts $command $onerror]
     }
 
-    method OnRetracted {key cur command args} {
+    # Answers success only when no copy is left. The item held goes once the
+    # server took it; a copy left elsewhere is then noted as old, and the
+    # answer is OLD_COPY, as a publish's. With the item held refused nothing
+    # is over: a plain refusal. TS: none that was there as we asked is later.
+    method OnRetracted {key cur ts command onerror failed} {
         set own [$self Own]
-        $self PutItem $own $key ""
-        if {$cur ne ""} {
-            $self ReleaseBytes [lmap b [dict get $cur blobs] {dict get $b hash}]
-            $self Tell $own $key ""
+        set held [dict getdef $cur audience ""]
+        dict for {aud why} $failed {
+            if {$aud eq $held} continue
+            if {![$self NoteCopy $key $aud $ts] && ![dict exists [$self OldOf $key] $aud]} {
+                $self NoteOld $key $aud -$ts
+            }
         }
-        $self Sweep
+        if {$held eq "" || ![dict exists $failed $held]} {
+            $self PutItem $own $key ""
+            if {$cur ne ""} {
+                $self ReleaseBytes [lmap b [dict get $cur blobs] {dict get $b hash}]
+                $self Tell $own $key ""
+            }
+            $self AdoptBlobs $cur
+            $self DropBlobs {} ""
+        }
+        $self OpDone $key
+        if {[dict size $failed]} {
+            if {$onerror eq ""} return
+            set why [join [lsort -unique [dict values $failed]] {; }]
+            if {$held ne "" && [dict exists $failed $held]} {
+                {*}$onerror "Could not retract $key from [join [lmap aud [dict keys $failed] {Node $aud}] {, }]: $why"
+            } else {
+                $self Failed $onerror {TACKY SHARED OLD_COPY} "shared retract: the item is gone, but an old one\
+                    may still be read in [join [dict keys $failed] {, }]: $why"
+            }
+            return
+        }
         if {$command ne ""} { {*}$command "" }
     }
 
