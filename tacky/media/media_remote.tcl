@@ -61,7 +61,7 @@
 #        publisher, whose session was resumed after a loss of the network:
 #        told once a resume; a page that does not know it makes none, and the
 #        call joins the SFU anew when the pc does not come back by itself.
-#        For a call's pc too (since 1.5-rc10), of a page opened with
+#        For a call's pc too (since 1.5), of a page opened with
 #        -sfu-caps naming iceRestart, and only where the peer follows a
 #        restart, for an offer nobody answers harms the call: the caller's, whose path broke
 #        or whose peer restarted ICE; the peer's new credentials come as the
@@ -74,7 +74,7 @@
 #   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
 #   calls media_state      -sid $sid -state $s   ;# RTCPeerConnectionState
 #   calls media_received   -sid $sid
-#                          (since 1.5-rc10, optional) the peer's media came
+#                          (since 1.5, optional) the peer's media came
 #                          within the last second or two, said once a second
 #                          while the pc is up in a call and does not say
 #                          `connected`: such a call is not ended
@@ -216,7 +216,7 @@ namespace eval ::tacky::media::remote {
     variable SfuCaps {}
     # twoVideos (since 1.5.0): a call's pc shares and shows a screen beside
     # the camera (calls.tcl, "Two videos").
-    # iceRestart (since 1.5-rc10): a call's pc follows and makes ICE restarts
+    # iceRestart (since 1.5): a call's pc follows and makes ICE restarts
     # (<MediaRestartIce>). A page that does not say it is asked for none in a
     # call, and the peer is not told that it can (calls.tcl, RestartIce).
     variable SFU_CAPS {multiReceive recvonlyOffer sendonly twoVideos iceRestart}

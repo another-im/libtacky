@@ -49,7 +49,7 @@ if 0 {
     its id first. <Invited> says what it came under (-encryption), as a row
     does.
 
-    An invitation is a row of its chat, ours too (since 1.5-rc10): the
+    An invitation is a row of its chat, ours too (since 1.5): the
     message's `meeting` is {id type url desc state}, its id what the
     methods below take, its state `pending` until it was `accepted`,
     `rejected`, `left` or `retracted` (RowInvite, Move). Ours goes as any

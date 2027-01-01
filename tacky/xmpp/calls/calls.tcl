@@ -245,7 +245,7 @@
 # tacky calls local_description -acc $jid -sid $sid -sdp $sdp -type offer|answer
 # tacky calls local_candidate  -acc $jid -sid $sid -candidate "candidate:..." -mid $mid
 # tacky calls media_state      -acc $jid -sid $sid -state $s  ;# RTCPeerConnectionState
-# tacky calls media_received   -acc $jid -sid $sid ;# since 1.5-rc10, optional: the peer's media comes, pc connected or not
+# tacky calls media_received   -acc $jid -sid $sid ;# since 1.5, optional: the peer's media comes, pc connected or not
 # tacky calls media_failed     -acc $jid -sid $sid -reason $text
 # tacky calls media_track      -acc $jid -sid $sid -track $id -kind audio|video -mid $mid
 #                                  ;# since 1.3.0: a track an SFU subscriber pc receives

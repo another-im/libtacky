@@ -16,7 +16,7 @@ if 0 {
     own tracks. The peer's
     own hold and mute arrive as <PeerState> and are in `list`.
     A mute may come before there is a session, while the call is proposed,
-    rings or is being answered (since 1.5-rc10): the media starts silent, and
+    rings or is being answered (since 1.5): the media starts silent, and
     the peer is told once the call is taken (mute_due, TellDue).
 }
 

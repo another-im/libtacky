@@ -55,7 +55,7 @@ tacky::type tacky_calls_pagereports {
     }
 
     # The peer's media arrives, though the page's pc does not say connected
-    # (since 1.5-rc10): its getStats counted more packets than a moment ago.
+    # (since 1.5): its getStats counted more packets than a moment ago.
     method media_received {args} {
         array set opts {-sid ""}
         array set opts $args

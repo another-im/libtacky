@@ -1,6 +1,6 @@
 # Changes
 
-## 1.5-rc10 — not released
+## 1.5 — not released
 
 Changes since 1.5-rc9.
 

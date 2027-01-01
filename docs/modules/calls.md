@@ -246,7 +246,7 @@ or not. Ours then goes on a second video content of the call.
 Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
 
-A page (`remote`) restarts too, since 1.5-rc10, where it is opened with
+A page (`remote`) restarts too, since 1.5, where it is opened with
 `-media-sfu-caps` naming `iceRestart`, and only with a peer that made one in
 this call. With any other peer the call
 ends as before: an offer that nobody answers can silence a call whose old path

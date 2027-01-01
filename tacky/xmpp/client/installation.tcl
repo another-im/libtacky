@@ -428,7 +428,7 @@ tacky::type tacky_type {
     # `twoVideos` (since 1.5.0): the host shows a peer's shared screen beside
     # its camera in a call (calls.tcl, "Two videos"). Unsaid, that is neither
     # announced nor done. On the remote backend also `iceRestart` (since
-    # 1.5-rc10): the page follows <MediaRestartIce> for a call's pc and answers
+    # 1.5): the page follows <MediaRestartIce> for a call's pc and answers
     # a peer's restart. Unsaid, none is asked of it in a call.
     option -media-sfu-caps -readonly yes -default {}
     # The browser client's older spelling of the same thing: `-media remote`
