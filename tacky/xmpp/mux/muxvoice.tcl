@@ -610,6 +610,7 @@ tacky::type tacky_muxvoice {
         $client bus subscribe $self matrix:<KeyChanged> [mymethod OnDevicesChanged]
         $client bus subscribe $self matrix:<NewDevice> [mymethod OnDevicesChanged]
         $client bus subscribe $self matrix:<DeviceTrust> [mymethod OnDevicesChanged]
+        $client bus subscribe $self matrix:<Members> [mymethod OnMembers]
         # Our calls' media keys come sealed in Olm (megolm-0 §9).
         if {[$client has matrix]} { catch {$client matrix CallKeys muxvoice [mymethod OnCallKey]} }
     }
@@ -1157,8 +1158,9 @@ tacky::type tacky_muxvoice {
     # to the user's published device (megolm-0 §1.2's strong rule: a full
     # JID whose device id is not that device's gets no key), and the key
     # policy (livekit.tcl PolicyMembers) is told the participants whose
-    # device is known and not blocked, as "occupant|mxid|device", so a
-    # participant's new device is a leave and a join to it (a new key).
+    # device is known and may have our key (matrix CallKeyGoes), as
+    # "occupant|mxid|device", so a participant's new device is a leave and a
+    # join to it (a new key).
     # Its sends go through `matrix SendCallKey` (Olm, to-device), the keys
     # of the others come from `matrix` as OnCallKey, taken only from the
     # device the occupancy names for their sender.
@@ -1193,7 +1195,8 @@ tacky::type tacky_muxvoice {
         dict unset Syncing $jid
         set who {}
         dict for {k d} [dict getdef $Devs $jid {}] {
-            if {[dict get $d state] ne "ok" || [dict get $d dev trust] eq "blocked"} continue
+            if {[dict get $d state] ne "ok" || [dict get $d dev trust] eq "blocked"
+                    || ![$client matrix CallKeyGoes [dict get $d dev mxid] [dict get $d dev device]]} continue
             lappend who "$k|[dict get $d dev mxid]|[dict get $d dev device]"
         }
         $self PolicyMembers $jid $who
@@ -1278,6 +1281,10 @@ tacky::type tacky_muxvoice {
             if {$again} { $self MegolmSync $jid }
         }
     }
+
+    # Who the channel's people are to us changed (matrix <Members>): whose
+    # device may have our key is asked again.
+    method OnMembers {args} { $self MegolmSync [dict getdef $args -jid ""] }
 
     # The key policy's send: our key INDEX to the participant TO
     # (occupant|mxid|device) over Olm, io.element.call.encryption_keys

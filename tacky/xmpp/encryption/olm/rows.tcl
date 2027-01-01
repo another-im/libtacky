@@ -62,7 +62,12 @@ if 0 {
                             (olmsessions)
       megolm_out/<room>     our outbound session {pickle sid created count
                             members_changed shared}, shared {mxid/device
-                            1|withheld|unverified ...} (roomsession)
+                            1|maybe|withheld|unverified ...}, maybe one the key
+                            went to, or was about to, that is to be given it
+                            again (roomsession)
+      megolm_sas/<room>     the same for the events of one verification, `for`
+                            its txn, with a user whose identity changed
+                            (roomsession)
       megolm_in/<room>/<sid>  an inbound session {pickle sender_key ed25519
                             mxid device forwarded backup first_index seen
                             seen_floor alts}: seen {index event ...}, alts the
@@ -80,13 +85,22 @@ if 0 {
                             refusing a message in the clear or by an encrypted
                             event nothing here opened (chatrooms ChatEncrypts)
       user/<mxid>           {verified master master_json self self_json
-                            stream_id fetched_at fresh} (users)
+                            stream_id fetched_at fresh} (users), and of one
+                            whose master key is not the one verified: told,
+                            the one <KeyChanged> was said of; accepted, the one
+                            the user took as it is; was, the verified one where
+                            no xsign_verified/ has it; under, the one a device
+                            of his was verified under that is gone since, or
+                            that he had before this one (Identity)
       device/<mxid>/<dev>   {keys curve25519 ed25519 signed_by_ssk trust
                             verified_by first_seen last_used name} (users;
-                            trust and verified_by, devicetrust)
+                            trust and verified_by, devicetrust); under, where it
+                            was verified by itself, the user's master key then,
+                            "" for none, - for no key it would count under
+                            (devicetrust)
       devgone/<mxid>/<dev>  a device its user's node lists no more {ed25519
-                            curve25519 trust verified_by first_seen last_used}
-                            (users)
+                            curve25519 trust verified_by first_seen last_used
+                            under} (users)
       devx/<mxid>/<dev>     what else its item says {fallback {id key} omemo
                             {device sig ed_sig}} (users)
       jid/<mxid>            the bare JID the user was met at (users)
@@ -229,8 +243,16 @@ tacky::type tacky_matrix_rows {
             $self IndexKey $key 1
         }
         if {[string match device/* $key]} {
-            if {[dict getdef [$self Get $key] trust ""] ne [dict getdef $value trust ""]} { incr TrustSerial }
+            foreach f {trust under} {
+                if {[dict getdef [$self Get $key] $f -] ne [dict getdef $value $f -]} { incr TrustSerial; break }
+            }
             $self NoteVerified $key $value
+        } elseif {[string match user/* $key]} {
+            foreach f {verified master accepted was under} {
+                if {[dict getdef [$self Get $key] $f -] ne [dict getdef $value $f -]} { incr TrustSerial; break }
+            }
+        } elseif {[string match xsign_verified/* $key]} {
+            incr TrustSerial
         }
         dict set St $key $value
         $self IndexDevice $key $value 1
@@ -238,7 +260,7 @@ tacky::type tacky_matrix_rows {
     }
     method DelOp {key} {
         if {[dict exists $St $key]} {
-            if {[string match device/* $key]} { incr TrustSerial }
+            if {[string match device/* $key] || [string match xsign_verified/* $key]} { incr TrustSerial }
             $self IndexDevice $key [dict get $St $key] 0
             $self IndexKey $key 0
         }

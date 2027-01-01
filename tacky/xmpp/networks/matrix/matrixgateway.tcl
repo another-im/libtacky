@@ -996,10 +996,11 @@ tacky::type tacky_matrixgateway {
     }
 
     # A room event of the driver's (an m.call.* event): queued to the chat,
-    # Megolm-encrypted when the room is, the plain <event/> otherwise.
-    method SendEvent {chat etype content} {
+    # Megolm-encrypted when the room is, the plain <event/> otherwise. SHUT
+    # hears why, when it does not go for the peer's changed identity.
+    method SendEvent {chat etype content {shut ""}} {
         $matrix Enqueue [Bare $chat] [dict create kind event oid [tacky::clock microseconds] \
-            type $etype content $content]
+            type $etype content $content shut $shut]
     }
 
     # An event the gateway sent in the clear, F its facts: the message it is

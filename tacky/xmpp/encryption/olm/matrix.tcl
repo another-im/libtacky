@@ -77,6 +77,7 @@
 #   members -jid          -> list of MatrixMember
 #   devices -mxid         -> list of MatrixDevice
 #   trust -mxid -device -trust verified|unverified|blocked   (notify)
+#   accept_identity -mxid -master_key   a changed identity taken as it is
 #   verify_user -mxid ?-device?  -> MatrixSas (to-device, or in the DM)
 #   sas_accept|sas_match|sas_mismatch|sas_cancel -txn
 #   own_keys              -> MatrixOwnKeys
@@ -112,7 +113,9 @@
 #      blocked ones (withheld m.blacklisted) and, once the user verified a
 #      member (a master key, or any device of theirs), that member's devices
 #      not verified (withheld m.unverified, told <KeyWithheld>), as OMEMO
-#      trusts nobody blind after a verification. A forwarded key is taken only
+#      trusts nobody blind after a verification. A member whose master key is
+#      no more the one verified has none verified, but what was since; a line
+#      that only such a one could read fails (fail_reason identity_changed). A forwarded key is taken only
 #      from an own verified device, and a key request answered only to one.
 #   5. A to-device message is stored in the inbox before it is processed, and
 #      what it brings is stored with the ratchet that opened it (rows.tcl, the
@@ -206,6 +209,8 @@ namespace eval ::tacky::xmpp::client::matrix {
     # Device lists older than this are asked again before a send.
     variable QUERY_MAX_AGE_MS 3600000
     variable QUERY_PAGE 50
+    # How long a line waits for the devices of those nothing was verified of.
+    variable READ_WAIT_MS 5000
     variable MEGOLM m.megolm.v1.aes-sha2
     variable FALLBACK_BODY "Encrypted message"
     variable PLACEHOLDER "Waiting for the key to this message."
@@ -382,6 +387,7 @@ tacky::type tacky_matrix {
     delegate method BindingsOf to devicetrust
     delegate method ChatTrust to devicetrust
     delegate method DeviceVerified to devicetrust
+    delegate method CallKeyGoes to devicetrust
     delegate method MayBind to devicetrust
     delegate method MemberView to devicetrust
     delegate method OnOmemoTrust to devicetrust
@@ -389,6 +395,7 @@ tacky::type tacky_matrix {
     # A notify: no reply (the schema's kind notify).
     method trust {args} { $devicetrust trust {*}$args }
     tackymethod devices {args} { $devicetrust devices {*}$args }
+    tackymethod accept_identity {args} { $devicetrust accept_identity {*}$args }
 
     # Our Megolm session of a room (roomsession.tcl).
     component roomsession
@@ -942,13 +949,7 @@ tacky::type tacky_matrix {
     # Rooms
     # =====================================================================
 
-    method SessionEnd {room} {
-        set o [$olmrows Get megolm_out/$room]
-        if {$o ne "" && ![dict getdef $o members_changed 0]} {
-            dict set o members_changed 1
-            $olmrows Put megolm_out/$room $o
-        }
-    }
+    method SessionEnd {room} { $roomsession Ends $room }
     # Whether JID is of DOMAIN.
     proc IsAt {jid domain} { expr {$jid ne "" && ![catch {jid norm [jid domain $jid]} d] && $d eq $domain} }
 
@@ -1075,10 +1076,23 @@ tacky::type tacky_matrix {
     # A call's key content Olm-encrypted to DEVS, a flat list {mxid device
     # mxid device ...}; CMD hears two lists, SendOlm's: UNREACHED (the
     # devices with no Olm session to reach them by) and FAILED (those whose
-    # <to-device/> was refused), each a flat {mxid device ...}.
+    # <to-device/> was refused, or that are to have none, CallKeyGoes), each a
+    # flat {mxid device ...}. The one way out of such a key: nobody else seals it.
     method SendCallKey {devs room content cmd} {
-        $olmsessions SendOlm $devs io.element.call.encryption_keys $content $cmd
+        set to {}
+        set not {}
+        foreach {m d} $devs {
+            if {[$devicetrust CallKeyGoes $m $d]} {
+                lappend to $m $d
+            } else {
+                jlog inform "matrix: no call key to $d of $m: blocked, or the user's identity changed"
+                lappend not $m $d
+            }
+        }
+        if {![llength $to]} { {*}$cmd {} $not; return }
+        $olmsessions SendOlm $to io.element.call.encryption_keys $content [list $self CallKeySent $cmd $not]
     }
+    method CallKeySent {cmd not unreached {failed {}}} { {*}$cmd $unreached [concat $not $failed] }
 
     # =====================================================================
     # Wire methods
@@ -1112,12 +1126,18 @@ tacky::type tacky_matrix {
                     lappend stale $m
                 }
             }
+            foreach m [concat {*}[$olmusers StaleOf [Members $r] 1]] { if {$m ni $stale} { lappend stale $m } }
             if {$Live && [llength $stale]} { $olmusers Query $stale [mymethod OnStateQueried [Bare $jid]] }
             if {$reason eq ""} {
                 foreach m [Members $r] {
                     if {$m ne [$olmrows OwnMxid] && ![llength [$olmusers DevicesOf $m]]} { set reason no_devices }
                 }
             }
+        }
+        if {$gw && $r ne "" && $Live && [$self Enabled]} {
+            # A gateway's: who changed while we were away is found here too.
+            set stale [concat {*}[$olmusers StaleOf [Members $r] 1]]
+            if {[llength $stale]} { $olmusers Query $stale [mymethod OnStateQueried [Bare $jid]] }
         }
         if {$r ne ""} { foreach m [Members $r] { lappend members [$devicetrust MemberView $m] } }
         set own [$olmrows Get device/[$olmrows OwnMxid]/[$olmrows OwnDevice]]

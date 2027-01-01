@@ -157,7 +157,7 @@ tacky::type tacky_matrix_verification {
         set chat [dict get $e chat]
         set oid [tacky::clock microseconds]
         $sendqueue Enqueue $chat [dict create kind event oid $oid type $etype content $content \
-            sas [dict get $e key]]
+            sas [dict get $e key] with [dict get $e mxid]]
     }
 
     # FAILED the {mxid dev} our to-device verification event did not go to.
@@ -329,16 +329,18 @@ tacky::type tacky_matrix_verification {
                 }
                 if {$d ne ""} {
                     if {[dict get $d trust] ne "verified"} { lappend told $dev }
+                    set d [$devicetrust Vouched $mxid $d]
                     dict set d trust verified
                     dict set d verified_by sas
                     dict set d attention 0
-                    lappend ops [$olmrows PutOp device/$mxid/$dev $d]
+                    lappend ops [$olmrows PutOp device/$mxid/$dev $d] {*}[$devicetrust VouchedOps $mxid]
                 }
             } elseif {$id eq [dict getdef $user master ""] && [dict getdef $macd $kid ""] eq $id} {
                 set masterOk 1
             }
         }
         if {$masterOk} {
+            set user [dict remove $user accepted was told under]
             dict set user verified 1
             lappend ops [$olmrows PutOp user/$mxid $user]
             foreach {d rec} [$olmusers DevicesOf $mxid] {

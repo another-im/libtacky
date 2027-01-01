@@ -228,8 +228,10 @@ tacky::type tacky_matrix_crosssign {
         foreach k [$olmrows Keys xsign_verified/*] {
             set v [$olmrows Get $k]
             set mxid [string range $k 15 end]
-            set mj [dict getdef [$olmrows Get user/$mxid] master_json ""]
-            if {$mj ne ""} {
+            set user [$olmrows Get user/$mxid]
+            set mj [dict getdef $user master_json ""]
+            # (Not one that took the verified one's place.)
+            if {$mj ne "" && [dict getdef $user master ""] eq [dict getdef $v master ""]} {
                 catch {dict set v signed [::tacky::xmpp::matrix::jtext [::tacky::xmpp::matrix::sign_master \
                     $xs [$olmrows OwnMxid] [::tacky::xmpp::matrix::jparse $mj]]]}
             }

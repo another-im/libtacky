@@ -3,8 +3,7 @@ if 0 {
     out and in: the part `todevice`.
 
     Out, a stanza to the account's bare JID, no larger than TODEVICE_MAX; one
-    that comes back as an error takes the room key it carried off the list
-    of what its devices have.
+    that comes back as an error has the room key it carried go again.
 
     In, a message is taken first and worked through after: filed in the inbox
     with its mark, so that a second copy (a carbon, the archive's) is known, then
@@ -209,9 +208,10 @@ tacky::type tacky_matrix_todevice {
 
     # Our <to-device/> came back as an error (the peer's server or the
     # gateway could not deliver it): the devices it named, or every device
-    # of that account when it names none, did not get what it carried, so
-    # no outbound session counts them as having its key and the next send
-    # shares it again.
+    # of that account when it names none, may not have got what it carried:
+    # the next send shares it again. They stay on the session's list all the
+    # same (`maybe`): an error is anybody's word between us, and a device that
+    # did get the key is one the session must end for (roomsession Outbound).
     method OnToDeviceBounced {stanza} {
         set from [xsearch $stanza -get @from]
         if {$from eq "" || [catch {jid norm [jid bare $from]} fb]} return
@@ -223,7 +223,7 @@ tacky::type tacky_matrix_todevice {
         set td [xsearch $stanza to-device -ns $::tacky::xmpp::client::matrix::NSM -get node]
         set named [if {$td ne ""} {xsearch $td device -gather @id}]
         set n 0
-        foreach k [$olmrows Keys megolm_out/*] {
+        foreach k [concat [$olmrows Keys megolm_out/*] [$olmrows Keys megolm_sas/*]] {
             set o [$olmrows Get $k]
             set shared [dict getdef $o shared {}]
             set changed 0
@@ -232,7 +232,7 @@ tacky::type tacky_matrix_todevice {
                 set i [string last / $who]
                 if {[string range $who 0 $i-1] ne $m} continue
                 if {[llength $named] && [string range $who $i+1 end] ni $named} continue
-                dict unset shared $who
+                dict set shared $who maybe
                 set changed 1
             }
             if {$changed} {

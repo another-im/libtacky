@@ -19,7 +19,8 @@ if 0 {
       Pump CHAT, Settled     go on: one chat; all, the gateway being known
       Queued CHAT ID, Unqueue CHAT TARGET KEY   whether it is there; a reaction out
       FillFile, FailFile     the file of a job is up, or will not be
-      Done CHAT JOB ?WHY?    it went, or did not, and WHY
+      Done CHAT JOB ?WHY? ?REASON?   it went, or did not, and WHY; REASON the
+                             row's fail_reason (`matrix`, `identity_changed`)
       OnSent STANZA          the gateway's word that an event of ours went
 
     What it holds to: nothing goes in the clear between XMPP accounts, nor in
@@ -168,7 +169,7 @@ tacky::type tacky_matrix_sendqueue {
     }
 
     # The job done (or failed): the next.
-    method Done {chat job {why ""}} {
+    method Done {chat job {why ""} {reason matrix}} {
         set q [dict getdef $SendQ $chat {}]
         # (By its id: what the plan adds to a job is not in the queue's.)
         set i [lsearch -exact [lmap j $q { dict get $j oid }] [dict get $job oid]]
@@ -176,18 +177,24 @@ tacky::type tacky_matrix_sendqueue {
         if {[$olmrows Has job/[dict get $job oid]]} { $olmrows Del job/[dict get $job oid] }
         # (A reaction that did not go needs no taking back.)
         if {$why ne "" && [dict getdef $job react ""] ne ""} { $ownevents unwanted {*}[dict get $job react] 0 }
-        if {$why ne ""} { $ownevents ChangeRefused $chat $job $why }
+        set cond $reason
+        # (`unread`: nobody could have read it, and it never left, PlanSession.)
+        set unread [dict getdef $job unread 0]
+        if {$reason eq "matrix" && !$unread} { set cond delivery }
+        if {$why ne ""} { $ownevents ChangeRefused $chat $job $why $cond }
         # (A file that failed behind the head leaves the head at its work.)
         if {$i == 0} { dict set SendBusy $chat 0 }
         if {$why ne "" && [dict get $job kind] in {message file location}} {
             jlog inform "matrix: a message to $chat failed: $why"
-            $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
+            $client message MarkOutgoingFailed $chat [dict get $job oid] $reason 0 $why
         }
+        # (A call's event: whoever made it ends the call.)
+        if {$unread && [dict getdef $job shut ""] ne ""} { {*}[dict get $job shut] $why }
         if {[dict getdef $job retracts ""] ne ""} {
             if {$why eq ""} {
                 $ownevents OnRedacted $chat [dict get $job retracts] ok ""
             } else {
-                $ownevents RetractRefused $chat [dict get $job retracts] $why
+                $ownevents RetractRefused $chat [dict get $job retracts] $why $cond
             }
         }
         # A verification's event that did not go: the verification ends
@@ -373,16 +380,9 @@ tacky::type tacky_matrix_sendqueue {
         set members [Members $r]
         set me [$olmrows OwnMxid]
         if {$me ni $members} { lappend members $me }
-        set stale {}
-        set now [tacky::clock milliseconds]
-        foreach m $members {
-            set u [$olmrows Get user/$m]
-            if {$u eq "" || $now - [dict getdef $u fetched_at 0] > $::tacky::xmpp::client::matrix::QUERY_MAX_AGE_MS} {
-                lappend stale $m
-            }
-        }
-        if {[llength $stale]} {
-            $olmusers Query $stale [list $matrix ViaTo [list $roomsession PlanSession $chat] [$matrix Hold $job] $room]
+        lassign [$olmusers StaleOf $members] must rest
+        if {[llength $must] || [llength $rest]} {
+            $olmusers QueryFor $must $rest [list $matrix ViaTo [list $roomsession PlanSession $chat] [$matrix Hold $job] $room]
             return
         }
         $roomsession PlanSession $chat $job $room 1
@@ -390,7 +390,7 @@ tacky::type tacky_matrix_sendqueue {
 
     # The job's event Megolm-encrypted and sent.
     method PlanEncrypt {chat job room unreached} {
-        set o [$olmrows Get megolm_out/$room]
+        set o [$olmrows Get [dict get $job out]]
         set oid [dict get $job oid]
         set ours [dict get $job ours]
         # Whom it names: a correction's its own, any other's its row's (a
@@ -473,7 +473,7 @@ tacky::type tacky_matrix_sendqueue {
         dict set o pickle [binary encode base64 [::tacky::olm group to_bytes $g]]
         ::tacky::olm group free $g
         dict incr o count
-        $olmrows Put megolm_out/$room $o
+        $olmrows Put [dict get $job out] $o
         set id [::tacky::olm account identity [$olmdevice Acc]]
         set ev [::tacky::xmpp::matrix::megolm_event [dict get $id curve25519] [$olmrows OwnDevice] [dict get $o sid] $ct]
         lassign [$self Addressing $chat] mtype to

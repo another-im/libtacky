@@ -224,6 +224,23 @@ test matrix-calls-our-call-in-an-encrypted-dm \
         string map [list $sid SID] $out
     } -result [list {{<Outgoing> -sid SID -to bob%matrix.org@mx.example -video 0}} 0 {SID 1 60000 @bob:matrix.org 1 offer m.usermedia 8} 0 2 {candidate:1 1 udp 2122260223 192.0.2.1 50000 typ host generation 0} audio 0 {candidate:2 1 udp 1686052607 198.51.100.7 50001 typ srflx raddr 192.0.2.1 rport 50000 generation 0} 1 {} 1 answer BOBPARTY SID <Active> user_hangup {<Ended> -sid SID -outcome ended -direction out -video 0} {ended out 0 SID}]
 
+test matrix-calls-to-a-user-whose-identity-changed-fails \
+    {bob was verified with another master key than he has: our call ends as failed at once and nothing of it goes out} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "hi"
+        ::mxg::pump
+        c matrix Put xsign_verified/$::mxg::BOB {master OLDMASTERKEY signed {} ts 5}
+        set n [llength [::mxc::read m.call.invite]]
+        set sid [::mxc::callOut [::mxg::roomOfJid $::mxg::BOBJID]]
+        after 20 {set ::mxc::w 1}
+        vwait ::mxc::w
+        ::mxg::pump
+        set e [::mxg::last calls <Ended>]
+        list [expr {[llength [::mxc::read m.call.invite]] - $n}] [expr {[dict getdef $e -sid ""] eq $sid}] \
+            [dict getdef $e -outcome ""] [llength [c calls list]]
+    } -result {0 1 failed 0}
+
 test matrix-calls-bobs-reject-and-hangup-end-our-call \
     {m.call.reject to our invite is declined; m.call.hangup with ice_failed after the answer fails the call; nothing of JMI reaches the stream} \
     {*}$::mxc::env -body {

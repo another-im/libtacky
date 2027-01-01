@@ -491,7 +491,8 @@ tacky::type tacky_matrixcall {
         set c [J jput $content call_id [J jstr $sid]]
         set c [J jput $c party_id [J jstr [dict get $rec party]]]
         set c [J jput $c version [J jstr $::tacky::xmpp::client::matrixcall::VERSION]]
-        $gateway SendEvent [dict get $rec chat] $etype $c
+        $gateway SendEvent [dict get $rec chat] $etype $c \
+            [if {$etype in {m.call.invite m.call.answer}} {mymethod Later ForeignEnd $sid failed}]
     }
 
     # The call module refused a stanza of ours: for a session it no longer

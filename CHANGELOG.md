@@ -14,6 +14,14 @@ For the host application
 
 Fixes
 - calls: after a network gap of about 13 seconds a Firefox user heard nothing more from an app that had called. ICE is restarted only once the peer answers again and the old path has not come back by itself; with a peer that has followed a restart in the call already, it is held for up to 30 seconds (#189)
+- matrix: `MatrixMember` has `identity` (`verified`, `changed`, `unverified`) and `master_key`, in `matrix members` and `matrix state`, after a restart too. `accept_identity` takes a changed user's new key unverified, that one key alone. A message that only such a user could read fails with `fail_reason` `identity_changed`, `resend` sends it once the user decided. Show these, or a chat with somebody who set up their account anew stands still (#207)
+
+Fixes
+- matrix: a verified user whose whole identity was replaced got the next message on the new device, which nobody had verified, without a question, and a message that waited over a break did too. No device of theirs gets a room key now until they are verified again or accepted; in a room the others read on. So too where only a device of theirs had been verified (#207)
+- matrix: our media key of a call went to the new device of such a user. It is withheld now, and an identity that changes during a call makes a new key (#207)
+- matrix: a contact verified by one device alone who installed the app anew got messages no device of theirs could read, and they were shown as sent. Such a message fails now with `fail_reason` `matrix` and says to verify the contact or trust a device; `resend` sends it then. In a room where others read it goes, with `<KeyWithheld>` (#207)
+- matrix: a room key said by an error to be undelivered counted as never given, so a device that had it read on after it was blocked (#207)
+- matrix: a change or a login of a Matrix contact while we were away went unnoticed for up to an hour: what was read in an earlier session is read again at the first `matrix state` or message, at most 50 members a message in a big room beside the verified ones, and a server that does not answer holds a message for five seconds, a verified member's alone for longer (#207)
 - meetings: an invitation in the clear with the id of a sealed message was told as if it were that message's. It is not told now, and an invitation of ours that went sealed is answered by a sealed answer only (#200)
 - meetings: `providers` and `services` answered, and a background error came with it, when the server's items were known already (#202)
 - calls: a mute asked for before the call has begun is kept, and the call begins muted. `groupcall set_mute` was dropped without a word while a call's room was being entered, and the microphone went out live; the same for its camera. `calls set_mute` was refused while a call rings (#203)

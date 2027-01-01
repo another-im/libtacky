@@ -264,6 +264,7 @@ tacky::type tacky_matrixrtc {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Closing> [mymethod OnClosing]
+        $client bus subscribe $self matrix:<Members> [mymethod OnMembers]
         $self Advertise
     }
 
@@ -2162,14 +2163,22 @@ tacky::type tacky_matrixrtc {
     # Keys
     # =====================================================================
 
-    # The policy (livekit.tcl's PolicyMembers) told who is in the call now.
+    # The policy (livekit.tcl's PolicyMembers) told who is in the call now that
+    # may have our key: one blocked, or whose user's identity changed
+    # (matrix CallKeyGoes), is to it as one who left, and a new key is made.
     method PolicyMembership {jid} {
         lassign [$self Me] me dev
         set who {}
         foreach {k m} [$self Live $jid] {
-            if {$k ne "$me|$dev"} { lappend who $k }
+            if {$k ne "$me|$dev" && [[$self Matrix] CallKeyGoes {*}[split $k |]]} { lappend who $k }
         }
         $self PolicyMembers $jid $who
+    }
+
+    # matrix <Members>: who the chat's people are to us changed.
+    method OnMembers {args} {
+        set jid [dict getdef $args -jid ""]
+        if {[dict getdef [dict getdef $Sess $jid {}] state ""] eq "joined"} { $self PolicyMembership $jid }
     }
 
     # The policy's hooks (livekit.tcl RunKeyActions): a key to a member
@@ -2189,15 +2198,11 @@ tacky::type tacky_matrixrtc {
             $m Query [list $user] [mymethod SendKeyQueried $jid [dict get $s gen_n] $to $index]
             return
         }
-        if {[dict getdef $d trust ""] eq "blocked"} {
-            jlog inform "matrixrtc: no call key to $user's blocked device $dev"
-            return
-        }
         lassign [$self Me] me mydev
         set member [if {[dict get $s gen] eq "A"} {string cat "$me:$mydev"} else {dict get $s member_id}]
         set c [CallKeyContent [dict get $s room] $mydev $member [dict get $s gen] $index \
             [dict get $s keys $index] [tacky::clock milliseconds]]
-        $m SendOlm [list $user $dev] [V W_KEY] $c [mymethod KeySent $jid $to]
+        $m SendCallKey [list $user $dev] [dict get $s room] $c [mymethod KeySent $jid $to]
     }
 
     method SendKeyQueried {jid n to index ok} {

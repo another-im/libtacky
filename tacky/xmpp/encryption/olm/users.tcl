@@ -15,15 +15,20 @@ if 0 {
       Query USERS CMD        their nodes read; CMD hears 1, or 0 where one was not
       QueryOwn, OwnRead      our own; 0 not asked, 1 asked, 2 read
       OnNodeEvent, NotifyFrom   a node's +notify
+      StaleOf USERS ?LOOK?   those of them whose nodes are to be read first:
+                             {to be waited for, for a moment alone}
+      QueryFor MUST REST CMD  read so, for a line
       DevicesOf MXID         {device row ...}
       DeviceByCurve, UsersByCurve, MxidOfEd   whose a key is
       ResolveDevice FULL CMD the device a full JID is
       RoomsOf MXID, Fellow MXID   the rooms he is in; whether he is known to us
       MembersTold, DevicesChangedFor MXID   his rooms told; their sessions to rotate
 
-    What it holds to: a key that changed under a device's id blocks the device;
-    a master key missing from an answer is no change; one that changed ends the
-    user's verification; a device verified through the chain has its
+    What it holds to: what was read before the session is old, since a node's
+    event is said once, to who is there; a key that changed under a device's id
+    blocks the device; a master key missing from an answer is no change; one
+    that changed ends the user's verification, is told once, and no session
+    from before it goes on; a device verified through the chain has its
     signature; one that is gone keeps its key and trust for when it comes back;
     a read that failed says nothing, our own least of all.
 
@@ -66,8 +71,13 @@ tacky::type tacky_matrix_users {
     # The reads under way, a number -> {left N ok 0|1}.
     variable QuerySeq 0
     variable QueryState {}
+    # The reads a line waits for, a number -> {cmd must 0|N rest 0|N}.
+    variable ReadsFor {}
     # User ids whose node's event waits for idle.
     variable NodeDue {}
+    # user id -> 0, his node read in this session with no event of it since;
+    # or when a read that failed may be made again, ms.
+    variable ReadNow {}
 
     constructor args {
         $self configurelist $args
@@ -86,8 +96,14 @@ tacky::type tacky_matrix_users {
         set Live 1
         set OwnQueried 0
         set NodeDue [dict create]
+        set ReadNow [dict create]
+        set ReadsFor [dict create]
     }
-    method stop {} { set Live 0 }
+    # (A line that waits for a read is planned anew in the next stream.)
+    method stop {} {
+        set Live 0
+        set ReadsFor [dict create]
+    }
 
     # 1 once our own user's keys were asked this stream, 2 once read.
     method OwnRead {} { return $OwnQueried }
@@ -137,6 +153,77 @@ tacky::type tacky_matrix_users {
         foreach u $known { $self QueryNative $u [mymethod OnNativeQueried $token $cmd] }
     }
 
+    # Of USERS, those to be read before a line is sealed for them: one never
+    # read, or not for QUERY_MAX_AGE_MS; and, since a change while we were away
+    # was told to nobody, one not read since the session began or since his
+    # node's last event. Of these last, every one the user verified something
+    # of, and of the others the QUERY_PAGE read longest ago: in a big room the
+    # rest have their turn at the next lines. Two lists: those the line waits
+    # for, the verified and who was never read; and those it waits READ_WAIT_MS
+    # for, being in no danger of more than it was without the read. A read that
+    # failed is not made again for a minute (one never read has his devices
+    # still to come, and is asked each time). LOOK 1: for who only shows them
+    # (matrix state): of a room with more than QUERY_PAGE to be read the
+    # verified alone.
+    method StaleOf {users {look 0}} {
+        set now [tacky::clock milliseconds]
+        set must {}
+        set rest {}
+        set turns {}
+        foreach m $users {
+            set u [$olmrows Get user/$m]
+            set at [dict getdef $u fetched_at 0]
+            set read [dict getdef $ReadNow $m -1]
+            set old [expr {$u eq "" || $now - $at > $::tacky::xmpp::client::matrix::QUERY_MAX_AGE_MS}]
+            if {$read == 0 && !$old} continue
+            if {$read > $now} {
+                if {$u eq "" && !$look} { lappend rest $m }
+                continue
+            }
+            if {($u eq "" && !$look) || [$devicetrust UserVerified $m]} {
+                lappend must $m
+            } elseif {$old && !$look} {
+                lappend rest $m
+            } else {
+                lappend turns [list $at $m]
+            }
+        }
+        set page $::tacky::xmpp::client::matrix::QUERY_PAGE
+        if {!$look || [llength $turns] <= $page} {
+            foreach e [lrange [lsort -integer -index 0 $turns] 0 $page-1] { lappend rest [lindex $e 1] }
+        }
+        list $must $rest
+    }
+
+    # The nodes of MUST and REST read for a line (StaleOf's two): CMD hears 1
+    # once all of MUST answered, and REST did or had its time.
+    method QueryFor {must rest cmd} {
+        set tok [incr QuerySeq]
+        dict set ReadsFor $tok [dict create cmd $cmd must [llength $must] rest [llength $rest]]
+        if {[llength $rest]} {
+            $matrix AfterDo $::tacky::xmpp::client::matrix::READ_WAIT_MS [mymethod QueryLate $tok $rest]
+            $self Query $rest [mymethod QueryPart $tok rest]
+        }
+        if {[llength $must]} { $self Query $must [mymethod QueryPart $tok must] }
+    }
+    # Who of REST has not answered in time is not waited for again for a minute,
+    # his answer taken whenever it comes.
+    method QueryLate {tok rest} {
+        if {![dict exists $ReadsFor $tok]} return
+        foreach m $rest {
+            if {[dict getdef $ReadNow $m -1] == -1} { dict set ReadNow $m [expr {[tacky::clock milliseconds] + 60000}] }
+        }
+        $self QueryPart $tok rest 0
+    }
+    method QueryPart {tok part ok} {
+        if {![dict exists $ReadsFor $tok]} return
+        dict set ReadsFor $tok $part 0
+        set r [dict get $ReadsFor $tok]
+        if {[dict get $r must] || [dict get $r rest]} return
+        dict unset ReadsFor $tok
+        {*}[dict get $r cmd] 1
+    }
+
     method OnNativeQueried {token cmd ok} {
         if {![dict exists $QueryState $token]} return
         set st [dict get $QueryState $token]
@@ -166,6 +253,7 @@ tacky::type tacky_matrix_users {
         if {$verdict ne "ok"} {
             if {[lindex $answer 0] ne "item-not-found"} {
                 jlog inform "matrix: the keys of $jid were not read: [ErrorText $answer]"
+                dict set ReadNow $mxid [expr {[tacky::clock milliseconds] + 60000}]
                 {*}$cmd 0
                 return
             }
@@ -223,9 +311,11 @@ tacky::type tacky_matrix_users {
         set u [j user -id $mxid -fresh 1 -native 1 -body [${J}::jtext $obj]]
         if {[catch {$self TakeUserKeys $u [expr {[llength $ops] > 0}]} err]} {
             jlog inform "matrix: the keys of $mxid were not taken: $err"
+            dict set ReadNow $mxid [expr {[tacky::clock milliseconds] + 60000}]
             {*}$cmd 0
             return
         }
+        if {![dict exists $NodeDue $mxid]} { dict set ReadNow $mxid 0 }
         if {$mxid eq [$olmrows OwnMxid]} { $self OwnNodeRead $seen }
         $devicetrust BindingsOf $mxid
         $todevices keysCame $mxid
@@ -259,9 +349,16 @@ tacky::type tacky_matrix_users {
         if {[catch {jid norm [jid bare $from]} b]} return
         set m [$self MxidOfJid $b]
         if {$m eq "" || ![$self NotifyFrom $b]} return
-        if {[dict exists $NodeDue $m]} return
-        dict set NodeDue $m 1
-        $matrix LaterDo [mymethod NodeRefresh $m]
+        # (A line sent before the answer is here reads the node itself.)
+        $self ReadAgain $m
+    }
+
+    # What is here of MXID is known to be old.
+    method ReadAgain {mxid} {
+        dict unset ReadNow $mxid
+        if {!$Live || [dict exists $NodeDue $mxid]} return
+        dict set NodeDue $mxid 1
+        $matrix LaterDo [mymethod NodeRefresh $mxid]
     }
 
     method NodeRefresh {mxid} {
@@ -326,42 +423,79 @@ tacky::type tacky_matrix_users {
             set spub $p
         }
         set wasVerified [dict getdef $user verified 0]
+        set own [expr {$mxid eq [$olmrows OwnMxid]}]
+        set before [$devicetrust Identity $mxid $user]
         # Verified only while the master key is the one verified: kept when
         # unchanged, else re-derived from our own verification of it
         # (synced) or, for our own user, from our own seeds; any change of
         # the master key of a verified user clears it and is told.
         set verified [expr {$wasVerified && $oldMaster ne "" && $oldMaster eq $mpub}]
         set xv [$olmrows Get xsign_verified/$mxid]
-        if {$xv ne "" && [dict getdef $xv master ""] eq $mpub && $mpub ne ""} { set verified 1 }
+        # (The one verified, where no record of it is left: his own row's.)
+        set was [dict getdef $xv master [dict getdef $user was ""]]
+        if {$was ne "" && $was eq $mpub} { set verified 1 }
+        # His devices verified by themselves count under the master key he had
+        # then (`under`); a row of an earlier version does not say which, and
+        # has the one that was verified, else the one he had till now. Where he
+        # had none, his first is the one they are under.
+        set under $mpub
+        foreach k [list $oldMaster $was] { if {$k ne ""} { set under $k } }
+        set alone 0
+        foreach {dev d} [$self DevicesOf $mxid] {
+            if {[ByItself $d] && [UnderOf $d $under $mpub] eq ($oldMaster ne "" ? $oldMaster : $mpub)} { set alone 1 }
+        }
         if {$mxid eq [$olmrows OwnMxid] && $mpub ne "" && $mpub eq [dict getdef [$crosssigning XsignPublic] master ""]} {
             set verified 1
         }
-        if {$wasVerified && !$verified} {
-            jlog inform "matrix: the master key of $mxid changed; the user is no longer verified"
-            $client emit matrix <KeyChanged> -mxid $mxid -device ""
-        }
         dict set user verified $verified
         dict set user master $mpub
+        # Another master key than the one verified, here or on another device
+        # of ours: told once a key (`told`), whether this device saw the one
+        # before or not.
+        if {$verified} {
+            set user [dict remove $user accepted was told under]
+        } elseif {!$own} {
+            if {$wasVerified && $xv eq ""} { dict set user was $oldMaster }
+            if {$alone && $before ne "changed" && $oldMaster ne "" && $mpub ne $oldMaster} { dict set user under $oldMaster }
+            if {[dict exists $user under] && [dict get $user under] eq ""} { dict set user under $mpub }
+        }
+        set replaced 0
+        if {[$devicetrust Identity $mxid $user] ne "changed"} {
+            set user [dict remove $user told]
+            set tell [expr {$wasVerified && !$verified}]
+        } else {
+            set tell [expr {![dict exists $user told] || [dict get $user told] ne $mpub}]
+            dict set user told $mpub
+            set replaced $tell
+        }
+        # Told once it is filed: who hears it asks what is so now.
+        set says {}
+        if {$tell} {
+            jlog inform "matrix: the master key of $mxid changed; what was verified of the user counts no more"
+            lappend says key ""
+        }
         dict set user master_json [expr {$master eq "" || $mpub eq "" ? "" : [::tacky::xmpp::matrix::jtext $master]}]
         dict set user self $spub
         dict set user self_json [expr {$spub eq "" ? "" : [::tacky::xmpp::matrix::jtext $self_]}]
         dict set user stream_id [xsearch $u -get @stream_id]
         dict set user fetched_at [expr {$fresh ? $now : 0}]
         dict set user fresh $fresh
-        set was [$olmrows Get user/$mxid]
+        set held [$olmrows Get user/$mxid]
         foreach f {verified master self} {
-            if {[dict getdef $was $f -] ne [dict get $user $f]} { set changed 1 }
+            if {[dict getdef $held $f -] ne [dict get $user $f]} { set changed 1 }
         }
-        lappend ops [$olmrows PutOp user/$mxid $user]
         set seen {}
         set trustTold {}
         # A user verified by a device of theirs alone (a SAS without the
-        # master key, a bound OMEMO device): as the rows stand before this.
-        set byDevice 0
+        # master key, a bound OMEMO device), here or gone: as the rows stand
+        # before this.
+        set byDevice [dict exists $user under]
         foreach {dev d} [$self DevicesOf $mxid] {
-            if {[dict get $d trust] eq "verified" && [dict get $d verified_by] ne "master"
-                    && !($mxid eq [$olmrows OwnMxid] && $dev eq [$olmrows OwnDevice])} { set byDevice 1 }
+            if {[ByItself $d] && !($own && $dev eq [$olmrows OwnDevice])} { set byDevice 1 }
         }
+        # Master key of the devices verified by themselves that this read takes
+        # away: he stays one of whom something was verified.
+        set lost 0
         foreach dev [::tacky::xmpp::matrix::jkeys $dks] {
             set dk [::tacky::xmpp::matrix::jget $dks $dev]
             if {[catch {::tacky::xmpp::matrix::check_device_keys $dk $mxid $dev} keys]} {
@@ -382,15 +516,18 @@ tacky::type tacky_matrix_users {
                 signed_by_ssk $ssk name [::tacky::xmpp::matrix::jval $dk unsigned device_display_name] \
                 first_seen [dict getdef $old first_seen $now] last_used [dict getdef $old last_used 0] \
                 trust [dict getdef $old trust unverified] verified_by [dict getdef $old verified_by ""]]
+            if {!$own && ($old ne "") && [ByItself $old]} { dict set d under [UnderOf $old $under $mpub] }
             if {$old ne "" && [dict get $old ed25519] ne [dict get $keys ed25519]} {
+                if {[dict getdef $d under -] eq $mpub} { set lost 1 }
+                dict unset d under
                 dict set d trust blocked
                 dict set d verified_by ""
-                $client emit matrix <KeyChanged> -mxid $mxid -device $dev
+                lappend says key $dev
             } elseif {$old eq "" && !$ssk && ([dict getdef $user verified 0] || $byDevice)
                     && !($mxid eq [$olmrows OwnMxid] && $dev eq [$olmrows OwnDevice])} {
                 # Our own account's too: a device added to it reads nothing
                 # until verified (PlanSession), and the user is asked.
-                $client emit matrix <NewDevice> -mxid $mxid -device $dev
+                lappend says new $dev
             }
             # A device that chains to a verified master key is verified. Not
             # one of ours the user took the trust back from (TakenBack).
@@ -398,6 +535,7 @@ tacky::type tacky_matrix_users {
                     && ![TakenBack $d]} {
                 dict set d trust verified
                 dict set d verified_by master
+                dict unset d under
             } elseif {[dict get $d verified_by] eq "master"} {
                 dict set d trust unverified
                 dict set d verified_by ""
@@ -420,16 +558,50 @@ tacky::type tacky_matrix_users {
             if {$dev ni $seen && !($mxid eq [$olmrows OwnMxid] && $dev eq [$olmrows OwnDevice])} {
                 set gone [$olmrows Get $k]
                 set changed 1
-                lappend ops [$olmrows DelOp $k] [$olmrows PutOp devgone/$mxid/$dev [dict create \
+                set g [dict create \
                     ed25519 [dict get $gone ed25519] curve25519 [dict get $gone curve25519] \
                     trust [dict get $gone trust] verified_by [dict getdef $gone verified_by ""] \
-                    first_seen [dict getdef $gone first_seen 0] last_used [dict getdef $gone last_used 0]]]
+                    first_seen [dict getdef $gone first_seen 0] last_used [dict getdef $gone last_used 0]]
+                if {!$own && [ByItself $gone]} {
+                    dict set g under [UnderOf $gone $under $mpub]
+                    if {[dict get $g under] eq $mpub} { set lost 1 }
+                }
+                lappend ops [$olmrows DelOp $k] [$olmrows PutOp devgone/$mxid/$dev $g]
                 $self DevicesChangedFor $mxid
             }
         }
+        # Those gone before are under the key he had till now too.
+        if {!$own && $mpub ne $oldMaster} {
+            foreach k [$olmrows Keys devgone/$mxid/*] {
+                set g [$olmrows Get $k]
+                if {![ByItself $g] || [dict getdef $g under ""] ne ""
+                        || [string range $k [string length devgone/$mxid/] end] in $seen} continue
+                lappend ops [$olmrows PutOp $k [dict replace $g under [UnderOf $g $under $mpub]]]
+            }
+        }
+        if {$lost && !$own && !$verified && [$devicetrust Identity $mxid $user] ne "changed"} { dict set user under $mpub }
+        lappend ops [$olmrows PutOp user/$mxid $user]
         $olmrows commit $ops
+        if {$replaced} { $self DevicesChangedFor $mxid }
+        foreach {what dev} $says {
+            if {$what eq "new"} {
+                $client emit matrix <NewDevice> -mxid $mxid -device $dev
+            } else {
+                $client emit matrix <KeyChanged> -mxid $mxid -device $dev
+            }
+        }
         foreach {dev t} $trustTold { $client emit matrix <DeviceTrust> -mxid $mxid -device $dev -trust $t }
-        if {$changed} { $self MembersTold $mxid }
+        if {$replaced} { $devicetrust UserTold $mxid } elseif {$changed} { $self MembersTold $mxid }
+    }
+
+    # Whether the device/ row D was verified in itself, not through his master key.
+    proc ByItself {d} { expr {[dict getdef $d trust ""] eq "verified" && [dict getdef $d verified_by ""] ne "master"} }
+    # The master key it was under: where the row does not say, UNDER; where he
+    # had none, FIRST.
+    proc UnderOf {d under first} {
+        set u [dict getdef $d under $under]
+        if {$u eq ""} { return $first }
+        return $u
     }
 
     # The hosts of the rooms MXID is in: what they show of it changed.
@@ -463,11 +635,7 @@ tacky::type tacky_matrix_users {
     # share with them rotate at the next send.
     method DevicesChangedFor {mxid} {
         foreach room [$self RoomsOf $mxid] {
-            set o [$olmrows Get megolm_out/$room]
-            if {$o ne ""} {
-                dict set o members_changed 1
-                $olmrows Put megolm_out/$room $o
-            }
+            $matrix SessionEnd $room
         }
     }
 
@@ -604,7 +772,7 @@ tacky::type tacky_matrix_users {
     method DeviceAt {m full} {
         foreach {dev d} [$self DevicesOf $m] {
             if {[::tacky::xmpp::megolm::bound_to $full $dev [dict get $d ed25519]]} {
-                return [dict create mxid $m device $dev trust [dict get $d trust]]
+                return [dict create mxid $m device $dev trust [$devicetrust TrustSaid $m $d]]
             }
         }
         return ""

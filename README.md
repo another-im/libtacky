@@ -23,8 +23,9 @@ contributors stays under its authors' own notices.
   tacky-omemo, tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit, tacky-openpgp,
   tacky-media.
 
-The API is described once, in `schema/tacky.schema.json`: 74 modules, 719
-methods, 272 events, 272 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
+The API is described once, in `schema/tacky.schema.json`: 74 modules, 720
+methods, 272 events, 273 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
+methods, 272 events, 273 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
 of it, with the Tcl reference and the guides under `docs/`. The handbook
 (`make handbook`) and the host bindings are generated from the schema.
 

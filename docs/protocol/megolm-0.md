@@ -707,7 +707,34 @@ gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
   (holding our own seeds is no decision of the user's). This is OMEMO's
   rule (XEP-0384's trust after a verification: nobody new is trusted on
   sight), so a device a member's server adds reads nothing until the user
-  looks at it.
+  looks at it. Since 1.5 that holds too when the verified device is gone, its
+  app installed anew for one, and a line that nobody else could read, as no
+  device of such a member is trusted, is not sent: it fails, and the user is
+  told to verify the member or trust a device. Taking the trust of the last
+  trusted device back ends the rule.
+- **A member whose identity changed** (§8.2, since 1.5): none of their
+  devices gets the key, the ones verified before included, but one the user
+  verified since the change: `m.unverified`, and the user is told. The other
+  members' devices get it and read on. A line that nobody but such members
+  could read is not sent at all: it fails, and the user is told why. The
+  members with no device at all are no readers.
+- **The events of a verification** are the one exception to both: in an
+  encrypted chat, where a line would leave a device of that user out, they are
+  sealed to all of that user's devices that are not blocked, or nobody could be
+  verified from the chat, under an outbound session made for that verification
+  alone, which no line ever goes under.
+- **Who may have a session's key** is written down before the key goes out.
+  A `<to-device/>` that comes back as an error has the key sent again and
+  takes nobody off that list: a device on it that is to read no more
+  (blocked, gone, its user's identity changed) ends the session.
+- **What was read before this session is old** (since 1.5). A node's event is
+  said once, to who is there, so the nodes read in an earlier session are read
+  again before the first line of a new one (a resumed stream is no new one):
+  all members of whom the user verified something, and of the others at most
+  50 a line, the ones read longest ago first. The rule of an hour stands
+  beside it. A line waits for the verified ones, and for one never read; for
+  the others five seconds, and who has not answered by then is not waited for
+  again for a minute.
 
 - **No history for newcomers.** A device gets the session **at its
   current index**: it opens what is sent from then on and nothing sent
@@ -720,7 +747,8 @@ gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
   user's node; the user blocks a device that has it (or the OMEMO device
   it is bound to, §8.3); a member becomes verified and a device of theirs
   that is not has it, so nothing written after the verification is
-  readable to that device; the session is
+  readable to that device; a verified member's master key is another one
+  (§8.2); the session is
   `rotation_period_ms` old (7 days) or has sent `rotation_period_msgs`
   (100) events. So someone who left reads nothing sent after the device
   learned of it; what a sender wrote before its device saw the leave is
@@ -760,6 +788,25 @@ ones until 1.5.0) in the sync store's secret tier (key
 user-signing key's signatures, in its verified tier (one key
 `matrix-verified/<mxid>` each, merged per user): [sync-0.md](sync-0.md)
 §7.4. The public halves are §2.2's item.
+
+A user whose node shows another master key than the one verified, on this
+device or another of the account, has a **changed identity** (since 1.5;
+Matrix's clients call it a verification violation): the account was made anew,
+or somebody else has it. So has one of whom a device alone was verified (a SAS
+without the master key, a comparison, by hand, a bound OMEMO device), when the
+master key is another than at that time; a device's own verification counts
+under that master key only, whether the device is still listed or not, and is
+kept over its leaving and coming back. One who never had a master key cannot be
+`changed`: once a device of theirs was verified, a new one gets no key until
+it is verified too. A master key that is gone from a node is no change:
+the one held stays. Where this device never saw one, and another of the
+account verified one, the user is `changed`, and having none can be accepted
+as another key is. §7 says what goes to them. It stays so until the user
+verifies them again, or takes the new master key as it is: then they are as a
+user never verified, by that key alone; yet another key is a change again. The
+word is reckoned from the verified key on file, so it can be asked for at any
+time, and that choice stays on the device it was made on. Our own account
+is never `changed`: its seeds (below) say which key is its own.
 
 Superseded in 1.4.0: before, the seeds were one sealed item
 (`https://ns.another.im/sealed/1`) of the private node
@@ -887,7 +934,11 @@ participant encrypting its frames under a key of its own (MSC4143's
   array's first element; the key in standard or URL-safe base64, padded
   or not (Element Call writes padded standard base64, we write it
   unpadded); `room_id` is the channel's (§5). It makes a new key when a participant leaves (after the
-  key policy's delay) and sends its current key to one who joins. A key is
+  key policy's delay) and sends its current key to one who joins. A device
+  not verified gets it, as the call says so (below); a blocked one does not,
+  nor (since 1.5) one of a participant whose identity changed (§8.2) that the
+  room key would be withheld from as well: that participant is to the key
+  policy as one who left, so a change during the call makes a new key. A key is
   taken only from the Olm session of the device the occupancy names for
   that participant.
 - **Authenticated** when every other participant's device is verified

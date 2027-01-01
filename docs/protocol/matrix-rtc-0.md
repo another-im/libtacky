@@ -416,7 +416,9 @@ What `tacky/xmpp/networks/matrix/matrixrtc.tcl` does with the above (`proc` and
   (Element Call's are 16; both are taken),
   sent Olm-encrypted (`SendOlm` of the matrix module) as
   `io.element.call.encryption_keys` to every device of every live member,
-  blocked devices left out; a joiner gets the current key, a leave makes a
+  blocked devices left out, and since 1.5 those of a member whose identity
+  changed ([megolm-0.md](megolm-0.md) §8.2, §9), who is to the key policy as
+  one who left; a joiner gets the current key, a leave makes a
   new one (index + 1 mod 256), used 5 s after it goes out. A key is taken
   only from an Olm message (one in the clear is dropped), for a room we
   are in a call in, whose `claimed_device_id` is the Olm-authenticated

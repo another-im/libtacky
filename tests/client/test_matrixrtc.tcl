@@ -3600,3 +3600,62 @@ test matrixrtc-a-screen-on-the-cameras-reused-track-takes-its-channel \
         list [expr {$chan ne ""}] [expr {[dict get $r screen] ne ""}] [dict get $r stream] \
             [lmap e [::mxr::ev <StreamWatch>] { expr {[dict get $e -stream] eq [dict get $r screen]} }]
     } -result {1 1 {} 1}
+
+# ---- a member whose identity changed (#207) ------------------------------------------
+
+# Bob's devices signed by new cross-signing keys, as his node has them; his
+# master key.
+proc ::mxr::bobSigns {} {
+    set xs [::mxg::M xsign_new]
+    set pub [::mxg::M xsign_public $xs $::mxg::BOB]
+    dict set ::mxg::Xsign $::mxg::BOB [dict create master [dict get $pub master] self [dict get $pub self]]
+    dict for {dev t} [dict get $::mxg::Devices $::mxg::BOB] {
+        dict set ::mxg::Devices $::mxg::BOB $dev [::mxg::M sign_device_keys $xs $::mxg::BOB $t]
+    }
+    ::mxg::devicesChanged
+    ::mxg::pump
+    return [dict get [::mxg::M xsign_keys $xs] master]
+}
+# Of whose devices call keys reached, in order.
+proc ::mxr::keyed {} {
+    lmap g $::mxg::peer::Got { if {[lindex $g 1] ne "io.element.call.encryption_keys"} continue; lindex $g 0 }
+}
+proc ::mxr::inCall {} {
+    ::mxr::bobJoins $::mxg::BOBJID
+    c groupcall join -jid $::mxg::BOBJID
+    ::mxg::pump
+    ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+        ice_servers {} participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"]]]
+    ::mxg::pump
+}
+
+test matrixrtc-no-key-to-a-member-whose-identity-changed \
+    {bob was verified under another master key than he has: in the call his device gets no media key of ours; once the new one is accepted it does} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set master [::mxr::bobSigns]
+        c message send -chat $::mxg::BOBJID -body "one"
+        ::mxg::pump
+        c matrix Put xsign_verified/$::mxg::BOB [dict create master OLDMASTERKEY signed "" ts 5]
+        ::mxr::inCall
+        set out [list [::mxr::keyed]]
+        c matrix accept_identity -mxid $::mxg::BOB -master_key $master
+        ::mxg::pump
+        lappend out [::mxr::keyed]
+    } -result {{} BOBPHONEAA}
+
+test matrixrtc-an-identity-that-changes-in-the-call-makes-a-new-key \
+    {bob, verified, is in the call and has our key; his identity changes: a new key is made, which he does not get; an unverified member whose identity changes keeps his} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set master [::mxr::bobSigns]
+        c message send -chat $::mxg::BOBJID -body "one"
+        ::mxg::pump
+        ::mxr::inCall
+        set out [list [::mxr::keyed]]
+        set master [::mxr::bobSigns]
+        lappend out [::mxr::keyed] $::mxr::lk::Started
+        c matrix Put xsign_verified/$::mxg::BOB [dict create master $master signed "" ts [clock microseconds]]
+        ::mxr::bobSigns
+        lappend out [::mxr::keyed] $::mxr::lk::Started
+    } -result {BOBPHONEAA BOBPHONEAA 1 BOBPHONEAA 2}

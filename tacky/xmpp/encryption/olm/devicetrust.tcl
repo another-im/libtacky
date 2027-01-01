@@ -10,17 +10,28 @@ if 0 {
     device of our own gets the keys of older lines only where codes were
     compared (matrix.tcl Compared); by hand it is trusted for new ones.
     A user of whom nothing was verified is trusted as he comes; once anything
-    of his was, only his verified devices are.
+    of his was, only his verified devices are. One whose master key is no more
+    the one that was verified is `changed` (Identity): none of his devices is
+    trusted but one verified since, until he is verified again or the user
+    takes the new key as it is (accept_identity), that one key alone. A user of
+    whom a device alone was verified is held to the master key he had then
+    (`under`) in the same way; that the device is gone, or has another key,
+    takes nothing back of it.
 
     A device may be bound to an OMEMO device of the same account, by a signature
     each way: the two then have one trust (BindingOf). What the user says of
     one holds for the other; a tap never verifies an OMEMO device of our own.
 
     The face:
-      trust, devices         the host's
+      trust, devices, accept_identity   the host's
+      Identity MXID ?ROW?    verified, changed or unverified: the user himself
+      RuleOf MXID ?DEVS?     which of his devices a send gives the key: 0 all but
+                             blocked ones, 1 verified ones, `changed`
+      Serves RULE MXID ROW   whether that is the device of ROW
       SetTrust MXID DEV TRUST BY   a decision that is not the host's
       BindingsOf MXID, BindingOf MXID DEV   the bindings judged, and acted on
       BoundMegolm JID OMEMO  the device bound to an OMEMO device
+      CallKeyGoes MXID DEV   whether a call's media key may go to that one
       UserVerified MXID ?DEVS?   anything of his was verified
       DeviceVerified MXID DEV   the user verified that one
       ChatTrust ROOM, Attention ROOM   a room's devices in one word; how many wait
@@ -30,9 +41,11 @@ if 0 {
 
     What it holds to: blocked crosses a binding both ways and nothing but the
     user's own word takes it back; a binding holds with both signatures
-    alone; a blocked device's rooms get another session.
+    alone; a blocked device's rooms get another session; a verification from
+    before a user's master key changed counts for nothing after it.
 
-    In the store: trust and verified_by of device/ (rows.tcl's head).
+    In the store: trust, verified_by and under of device/, accepted of user/
+    (rows.tcl's head; users.tcl files the others).
 }
 
 tacky::type tacky_matrix_devicetrust {
@@ -72,10 +85,11 @@ tacky::type tacky_matrix_devicetrust {
         # trusted is enough.
         set known [$olmrows by ed25519 $fp]
         foreach k $known {
-            set trust [dict get [$olmrows Get $k] trust]
-            if {$trust eq "blocked"} { return 1 }
-            if {$trust eq "verified" || $k eq "device/[$olmrows OwnMxid]/[$olmrows OwnDevice]"} continue
-            if {[$self UserVerified [join [lrange [split $k /] 1 end-1] /]]} { return 1 }
+            set d [$olmrows Get $k]
+            if {[dict get $d trust] eq "blocked"} { return 1 }
+            if {$k eq "device/[$olmrows OwnMxid]/[$olmrows OwnDevice]"} continue
+            set mxid [join [lrange [split $k /] 1 end-1] /]
+            if {![$self Serves [$self RuleOf $mxid] $mxid $d]} { return 1 }
         }
         # One its user's node lists no more, as it was last known.
         set gone [$olmrows by gone $fp]
@@ -109,7 +123,7 @@ tacky::type tacky_matrix_devicetrust {
             foreach {dev d} [$olmusers DevicesOf $m] {
                 if {$m eq $me && $dev eq [$olmrows OwnDevice]} continue
                 if {$m eq $me} continue
-                if {[dict get $d trust] eq "verified"} { incr v } else { incr u }
+                if {[$self DeviceVerified $m $dev]} { incr v } else { incr u }
             }
         }
         if {$v && !$u} { return verified }
@@ -118,51 +132,178 @@ tacky::type tacky_matrix_devicetrust {
     }
 
     # Devices waiting for the user: a changed key, and a device not
-    # verified of a user the user verified (it gets no room key, PlanSession).
+    # verified of a user the user verified, or whose identity changed (it gets
+    # no room key, PlanSession).
     method Attention {room} {
         set n 0
         set me [$olmrows OwnMxid]
         foreach m [Members [$olmrows Get room/$room]] {
             set devs [$olmusers DevicesOf $m]
-            set strict [$self UserVerified $m $devs]
+            set rule [$self RuleOf $m $devs]
             foreach {dev d} $devs {
                 if {$m eq $me && $dev eq [$olmrows OwnDevice]} continue
-                if {[dict get $d trust] eq "blocked" && [dict get $d verified_by] eq ""} { incr n }
-                if {$strict && [dict get $d trust] eq "unverified"} { incr n }
+                if {[dict get $d trust] eq "blocked"} {
+                    if {[dict get $d verified_by] eq ""} { incr n }
+                } elseif {![$self Serves $rule $m $d]} {
+                    incr n
+                }
             }
         }
         return $n
     }
 
-    # Whether the user verified the device DEV of MXID.
+    # Whether the user verified the device DEV of MXID, and that still counts.
     method DeviceVerified {mxid dev} {
-        expr {[dict getdef [$olmrows Get device/$mxid/$dev] trust ""] eq "verified"}
+        expr {[$self TrustSaid $mxid [$olmrows Get device/$mxid/$dev]] eq "verified"}
     }
 
-    # 1 when the user verified MXID: its master key, or any device of it (a
+    # The trust of MXID's device of row D as it is told: one that was verified
+    # and counts no more is `unverified`, as it gets no key for it.
+    method TrustSaid {mxid d} {
+        set trust [dict getdef $d trust unverified]
+        if {$trust eq "verified" && ![$self Serves [expr {[$self Identity $mxid] eq "changed" ? "changed" : 1}] $mxid $d]} {
+            return unverified
+        }
+        return $trust
+    }
+
+    # MXID himself, by his master key (ROW his user/ row, by a caller that has
+    # it): `verified`; `changed`, where another master key of his was verified,
+    # here or on another device of ours, or a device of his under another, and
+    # the user has not taken this one as it is; else `unverified`. Reckoned of
+    # the rows each time, so a store of an earlier version answers it too. Our own account's keys change by our
+    # own hand (reset_cross_signing) and are judged by our seeds: never
+    # `changed`.
+    method Identity {mxid {row none}} {
+        if {$row eq "none"} { set row [$olmrows Get user/$mxid] }
+        if {[dict getdef $row verified 0]} { return verified }
+        if {$row eq "" || $mxid eq [$olmrows OwnMxid]} { return unverified }
+        set master [dict getdef $row master ""]
+        if {[dict exists $row accepted] && [dict get $row accepted] eq $master} { return unverified }
+        set was [dict getdef [$olmrows Get xsign_verified/$mxid] master [dict getdef $row was ""]]
+        foreach k [list $was [dict getdef $row under ""]] { if {$k ne "" && $k ne $master} { return changed } }
+        return unverified
+    }
+
+    # Which of MXID's devices a send gives the room key (and a line may come
+    # from, untold): 0 all but the blocked, 1 the verified alone, `changed`
+    # those alone that were verified since his master key changed. DEVS:
+    # DevicesOf's list, by a caller that has it.
+    method RuleOf {mxid {devs none}} {
+        set me [$olmrows OwnMxid]
+        set row [$olmrows Get user/$mxid]
+        if {$mxid ne $me} {
+            switch -- [$self Identity $mxid $row] {
+                verified { return 1 }
+                changed { return changed }
+            }
+        }
+        if {$devs eq "none"} { set devs [$olmusers DevicesOf $mxid] }
+        foreach {dev d} $devs {
+            if {$mxid eq $me && $dev eq [$olmrows OwnDevice]} continue
+            if {[dict get $d trust] eq "verified" && [$self Serves 1 $mxid $d]} { return 1 }
+        }
+        # (The one verified is gone.)
+        if {$mxid ne $me && [dict exists $row under] && [dict get $row under] eq [dict getdef $row master ""]} { return 1 }
+        return 0
+    }
+
+    # Whether RULE (RuleOf's word of MXID) gives the key to his device of row D.
+    # One verified by itself counts under the master key he had then alone
+    # (a row of an earlier version, which does not say, while he has not changed).
+    method Serves {rule mxid d} {
+        set trust [dict getdef $d trust ""]
+        if {$trust eq "blocked"} { return 0 }
+        if {$rule eq "0"} { return 1 }
+        if {$trust ne "verified"} { return 0 }
+        if {$mxid eq [$olmrows OwnMxid]} { return 1 }
+        if {[dict get $d verified_by] eq "master" || ![dict exists $d under]} { return [expr {$rule ne "changed"}] }
+        expr {[dict get $d under] eq [dict getdef [$olmrows Get user/$mxid] master ""]}
+    }
+
+    # A call's media key goes to each device of the call, verified or not, as
+    # the call says which it is (megolm-0 9); not to a blocked one, nor to
+    # one of a user whose identity changed that a line would leave out too.
+    method CallKeyGoes {mxid dev} {
+        set d [$olmrows Get device/$mxid/$dev]
+        if {[dict getdef $d trust ""] eq "blocked"} { return 0 }
+        expr {[$self Identity $mxid] ne "changed" || [$self Serves changed $mxid $d]}
+    }
+
+    # The row D of MXID's device as the user has just verified it, in itself: the
+    # word is given under the master key he has now.
+    method Vouched {mxid d} {
+        if {$mxid eq [$olmrows OwnMxid]} { return $d }
+        dict replace $d under [dict getdef [$olmrows Get user/$mxid] master ""]
+    }
+
+    # MXID's row once a device of his is verified under his master key, or the
+    # verification of one is taken back: what a device that left said of him
+    # says that one, or nobody any more.
+    method VouchedOps {mxid} {
+        set row [$olmrows Get user/$mxid]
+        if {![dict exists $row under] || [dict get $row under] ne [dict getdef $row master ""]} { return {} }
+        list [$olmrows PutOp user/$mxid [dict remove $row under]]
+    }
+
+    # The user takes MXID's new master key KEY as it is, with nothing compared:
+    # he is as one never verified, his devices get keys again, and whatever was
+    # verified of him before counts no more (a device verified since is under no
+    # key then). Of this key alone: what was verified stays on file, so the next
+    # one is told as this was.
+    method accept_identity {args} {
+        set mxid [dict get $args -mxid]
+        set key [regsub -all {[\s=]} [dict get $args -master_key] ""]
+        set user [$olmrows Get user/$mxid]
+        set master [dict getdef $user master ""]
+        if {$user ne "" && $key ne $master} {
+            return -code error -errorcode {MATRIX KEY_MISMATCH} "$mxid has another master key than the one accepted"
+        }
+        if {$user ne "" && [dict exists $user accepted] && [dict get $user accepted] eq $master
+                && [$self Identity $mxid] eq "unverified"} { return "" }
+        if {[$self Identity $mxid] ne "changed"} {
+            return -code error -errorcode {MATRIX NOT_CHANGED} "the identity of $mxid has not changed"
+        }
+        set user [dict replace $user accepted $master]
+        if {[dict getdef $user under ""] eq $master} { dict unset user under }
+        set ops [list [$olmrows PutOp user/$mxid $user]]
+        foreach k [concat [$olmrows Keys device/$mxid/*] [$olmrows Keys devgone/$mxid/*]] {
+            set d [$olmrows Get $k]
+            # (A row of an earlier version does not say: of before, then.)
+            if {[dict getdef $d trust ""] eq "verified" && [dict getdef $d verified_by ""] ne "master"
+                    && [dict getdef $d under $master] eq $master} { lappend ops [$olmrows PutOp $k [dict replace $d under -]] }
+        }
+        $olmrows commit $ops
+        jlog inform "matrix: the new master key of $mxid taken as it is, not verified"
+        $self UserTold $mxid
+        return ""
+    }
+
+    # The hosts of the rooms MXID is in: who he is to us changed.
+    method UserTold {mxid} {
+        foreach room [$olmusers RoomsOf $mxid] {
+            set jid [dict getdef [$olmrows Get room/$room] jid ""]
+            if {$jid eq ""} continue
+            $client emit matrix <Members> -jid $jid
+            $matrix EmitState $jid
+        }
+    }
+
+    # 1 when the user verified MXID, now or before its master key changed:
+    # its master key, or any device of it (a
     # SAS, a chain, a bound OMEMO device, by hand). Our own user by another
     # device of ours verified alone: holding our own seeds is no decision of
     # the user's, as OMEMO's own devices stay trusted blind until the user
     # verifies one of them (omemo Usable). DEVS: DevicesOf's list, by a
     # caller that has it.
-    method UserVerified {mxid {devs none}} {
-        set me [$olmrows OwnMxid]
-        if {$mxid ne $me && [dict getdef [$olmrows Get user/$mxid] verified 0]} { return 1 }
-        if {$devs eq "none"} { set devs [$olmusers DevicesOf $mxid] }
-        foreach {dev d} $devs {
-            if {[dict get $d trust] ne "verified"} continue
-            if {$mxid eq $me && $dev eq [$olmrows OwnDevice]} continue
-            return 1
-        }
-        return 0
-    }
+    method UserVerified {mxid {devs none}} { expr {[$self RuleOf $mxid $devs] ne "0"} }
 
     method DeviceView {mxid dev d} {
         set b [$self BindingOf $mxid $dev]
         set d [$olmrows Get device/$mxid/$dev]
         dict create mxid $mxid device_id $dev name [dict getdef $d name ""] \
             ed25519 [dict get $d ed25519] curve25519 [dict get $d curve25519] \
-            trust [dict get $d trust] signed_by_ssk [dict get $d signed_by_ssk] \
+            trust [$self TrustSaid $mxid $d] signed_by_ssk [dict get $d signed_by_ssk] \
             first_seen [dict getdef $d first_seen 0] last_used [dict getdef $d last_used 0] \
             omemo_device [dict get $b omemo_device] bound [dict get $b bound] gone 0 \
             compared [expr {$mxid eq [$olmrows OwnMxid] && ($dev eq [$olmrows OwnDevice] || [Compared $d])}]
@@ -171,8 +312,9 @@ tacky::type tacky_matrix_devicetrust {
     method MemberView {mxid} {
         set devs {}
         foreach {dev d} [$olmusers DevicesOf $mxid] { lappend devs [$self DeviceView $mxid $dev $d] }
-        dict create mxid $mxid name "" verified [dict getdef [$olmrows Get user/$mxid] verified 0] devices $devs \
-            jid [$olmusers JidOf $mxid]
+        set user [$olmrows Get user/$mxid]
+        dict create mxid $mxid name "" verified [dict getdef $user verified 0] devices $devs \
+            jid [$olmusers JidOf $mxid] identity [$self Identity $mxid $user] master_key [dict getdef $user master ""]
     }
 
     # The bindings of MXID's devices judged (BindingOf), their rows told
@@ -273,21 +415,23 @@ tacky::type tacky_matrix_devicetrust {
     method SetTrust {mxid dev trust by} {
         set d [$olmrows Get device/$mxid/$dev]
         if {$d eq "" || ([dict get $d trust] eq $trust && [dict get $d verified_by] eq $by)} return
+        # (Of a user whose identity changed OMEMO's word is no word on that.)
+        set word [expr {$trust ne "blocked" && ($trust eq "verified" || [dict get $d trust] eq "verified")}]
+        if {$trust ne "verified"} {
+            dict unset d under
+        } elseif {[dict get $d trust] ne $trust} {
+            set d [if {[$self Identity $mxid] eq "changed"} {dict replace $d under -} else {$self Vouched $mxid $d}]
+        }
         dict set d trust $trust
         dict set d verified_by $by
-        $olmrows Put device/$mxid/$dev $d
+        $olmrows commit [list [$olmrows PutOp device/$mxid/$dev $d] {*}[if {$word} {$self VouchedOps $mxid}]]
         if {$trust eq "blocked"} { $olmusers DevicesChangedFor $mxid }
         $self TrustTold $mxid $dev $trust
     }
 
     method TrustTold {mxid dev trust} {
         $client emit matrix <DeviceTrust> -mxid $mxid -device $dev -trust $trust
-        foreach room [$olmusers RoomsOf $mxid] {
-            set jid [dict getdef [$olmrows Get room/$room] jid ""]
-            if {$jid eq ""} continue
-            $client emit matrix <Members> -jid $jid
-            $matrix EmitState $jid
-        }
+        $self UserTold $mxid
     }
 
     method OnOmemoTrustEvent {args} { $self OnOmemoTrust [dict getdef $args -jid ""] }
@@ -358,10 +502,13 @@ tacky::type tacky_matrix_devicetrust {
                 }
             }
         }]
+        # (A device that had no verification takes none back.)
+        set word [expr {$t eq "verified" || ($t eq "unverified" && [dict get $d trust] eq "verified")}]
+        set d [if {$t eq "verified"} {$self Vouched $mxid $d} else {dict remove $d under}]
         dict set d trust $t
         dict set d verified_by $by
         dict set d attention 0
-        $olmrows Put device/$mxid/$dev $d
+        $olmrows commit [list [$olmrows PutOp device/$mxid/$dev $d] {*}[if {$word} {$self VouchedOps $mxid}]]
         # A device blocked no longer reads what follows: the sessions it had
         # rotate.
         if {$t eq "blocked"} { $olmusers DevicesChangedFor $mxid }
@@ -386,7 +533,7 @@ tacky::type tacky_matrix_devicetrust {
             set g [$olmrows Get $k]
             lappend out [dict create mxid $mxid device_id [lindex [split $k /] end] name "" \
                 ed25519 [dict getdef $g ed25519 ""] curve25519 [dict getdef $g curve25519 ""] \
-                trust [dict getdef $g trust unverified] signed_by_ssk 0 \
+                trust [$self TrustSaid $mxid $g] signed_by_ssk 0 \
                 first_seen [dict getdef $g first_seen 0] last_used [dict getdef $g last_used 0] \
                 omemo_device 0 bound 0 gone 1 compared 0]
         }

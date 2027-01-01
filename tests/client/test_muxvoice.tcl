@@ -2953,6 +2953,8 @@ tacky::type::method tacky_matrix SendCallKey {devs room content command} {
     # As matrix SendOlm answers: the devices unreached, then those refused.
     after 0 [list {*}$command {} {}]
 }
+# ::mg(shut): the users whose identity changed.
+tacky::type::method tacky_matrix CallKeyGoes {mxid dev} { expr {$mxid ni [dict getdef [array get ::mg] shut {}]} }
 tacky::type::method tacky_matrix OwnMxid {} { return @user:test.example.com }
 tacky::type::method tacky_matrix OwnDevice {} { return USERDEV }
 
@@ -3199,6 +3201,25 @@ test muxvoice-a-megolm-newcomer-gets-our-key-and-a-leaver-rotates \
         mg_cleanup
         set r
     } -result [list {{@carol:test.example.com CARDEV}} 0 0 {{@bob:test.example.com BOBDEV}} 1 [list [list use_key $ME 0] [list use_key $ME 1]]]
+
+test muxvoice-a-megolm-participant-whose-identity-changes-gets-no-key \
+    {bob has our key; the matrix module says his device is to have none any more (his identity changed, <KeyChanged>): a new key is made and sent to nobody; accepted (<Members> of the channel's chat), he is sent it} \
+    {*}$vc_env -body {
+        mg_setup
+        joined
+        pump
+        set r [list [llength $::mg(sent)] $::mg(index)]
+        set ::mg(shut) @bob:test.example.com
+        c emit matrix <KeyChanged> -mxid @bob:test.example.com -device ""
+        pump
+        lappend r $::mg(members) $::mg(index) [lmap s [lrange $::mg(sent) 1 end] { lindex $s 0 }]
+        set ::mg(shut) {}
+        c emit matrix <Members> -jid $VC
+        pump
+        lappend r $::mg(members) $::mg(index) [lmap s [lrange $::mg(sent) 1 end] { lindex $s 0 }]
+        mg_cleanup
+        set r
+    } -result {1 0 {} 1 {} occ-bob|@bob:test.example.com|BOBDEV 1 {{@bob:test.example.com BOBDEV}}}
 
 test muxvoice-a-megolm-device-change-is-asked-again \
     {matrix <KeyChanged> for bob: his full JID is resolved again; now no published device, he is out of the policy (a rotation) and his row says none} \

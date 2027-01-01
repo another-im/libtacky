@@ -389,7 +389,7 @@ tacky::type tacky_matrix_ownevents {
 
     # The correction or the reaction JOB did not go: undone here, as
     # message.tcl undoes one that is refused, and the host told why.
-    method ChangeRefused {chat job why} {
+    method ChangeRefused {chat job why {cond delivery}} {
         set ms [list $client message messagestore]
         if {[dict get $job kind] eq "edit"} {
             set change edit
@@ -417,14 +417,14 @@ tacky::type tacky_matrix_ownevents {
         }
         jlog inform "matrix: a change of ours in $chat did not go: $why"
         $client emit message <EditRefused> -jid $chat -timestamp $ts -change $change \
-            -condition delivery -error $why
+            -condition $cond -error $why
     }
 
     # The message at $ts was not taken back: the row stands, the host told.
-    method RetractRefused {chat ts why} {
+    method RetractRefused {chat ts why {cond delivery}} {
         jlog inform "matrix: the redaction in $chat did not go: $why"
         $client emit message <EditRefused> -jid $chat -timestamp $ts -change retract \
-            -condition delivery -error $why
+            -condition $cond -error $why
     }
 
     # Our reaction KEY on the event TARGET, on its way, is not wanted any more

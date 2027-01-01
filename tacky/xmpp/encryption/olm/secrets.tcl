@@ -291,20 +291,32 @@ tacky::type tacky_matrix_secrets {
     # mxid -> {master signed ts} (or {del 1 ts}) applied where newer than
     # the one here: a verification verifies the user and every device of
     # theirs that chains to the master key, as SasApply on the device that
-    # verified; a deletion drops the record (the user's trust stays).
+    # verified; a deletion drops the record (the user's trust stays): that his
+    # identity changed, or what was accepted instead, his own row says on. One of
+    # another master key than we have of him: his node is read, and
+    # TakeUserKeys says what that is.
     method TakeVerified {recs} {
         set ops {}
         set changed {}
+        set other {}
         dict for {mxid rec} $recs {
             set mine [$olmrows Get xsign_verified/$mxid]
             if {$mine ne "" && [dict get $mine ts] >= [dict get $rec ts]} continue
             if {[dict getdef $rec del 0]} {
-                if {$mine ne ""} { lappend ops [$olmrows DelOp xsign_verified/$mxid] }
+                if {$mine ne ""} {
+                    lappend ops [$olmrows DelOp xsign_verified/$mxid]
+                    set user [$olmrows Get user/$mxid]
+                    if {$user ne "" && ![dict getdef $user verified 0]} {
+                        lappend ops [$olmrows PutOp user/$mxid [dict replace $user was [dict get $mine master]]]
+                    }
+                }
                 continue
             }
             lappend ops [$olmrows PutOp xsign_verified/$mxid $rec]
             set user [$olmrows Get user/$mxid]
+            if {$user ne "" && [dict getdef $user master ""] ne [dict get $rec master]} { lappend other $mxid }
             if {$user ne "" && [dict getdef $user master ""] eq [dict get $rec master]} {
+                set user [dict remove $user accepted was told under]
                 dict set user verified 1
                 lappend ops [$olmrows PutOp user/$mxid $user]
                 foreach {d drec} [$olmusers DevicesOf $mxid] {
@@ -319,6 +331,7 @@ tacky::type tacky_matrix_secrets {
         }
         if {![llength $ops]} return
         $olmrows commit $ops
+        foreach mxid $other { $olmusers ReadAgain $mxid }
         foreach mxid [lsort -unique $changed] {
             foreach room [$olmusers RoomsOf $mxid] {
                 $client emit matrix <Members> -jid [dict get [$olmrows Get room/$room] jid]

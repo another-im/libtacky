@@ -331,7 +331,7 @@ test guard-an-omemo-device-blocked-ends-the-session-of-its-megolm-device \
     } -result {1 blocked 0}
 
 test guard-a-bounce-takes-the-mark-of-the-devices-it-names-alone \
-    {a <to-device/> come back as an error from a stranger, or naming a device that has no mark, leaves romeo's device marked; one naming it unmarks it; one that names none unmarks each of his} \
+    {a <to-device/> come back as an error from a stranger, or naming a device that has no mark, leaves romeo's device marked as having the key; one naming it marks it as one to be given it again, one that names none each of his} \
     {*}$::mgx::common -body {
         ::mgx::both
         c message send -chat $::mgx::ROMEO -body "one"
@@ -349,13 +349,13 @@ test guard-a-bounce-takes-the-mark-of-the-devices-it-names-alone \
         foreach {from devs} [list stranger@x.lit [list [::mgx::dev d]] $::mgx::ROMEO OTHER $::mgx::ROMEO [list [::mgx::dev d]] $::mgx::ROMEO {}] {
             c matrix Put $k $o
             c matrix OnNativeToDevice [apply $err $from $devs]
-            lappend out [dict exists [c matrix Get $k] shared $who]
+            lappend out [dict get [c matrix Get $k] shared $who]
         }
         set out
-    } -result {1 1 1 0 0}
+    } -result {1 1 1 maybe maybe}
 
 test guard-a-bounce-from-an-address-he-was-never-met-at-takes-no-mark \
-    {an error from an address whose user has our key, but whom this device does not know at that address, unmarks none of his devices; known there, it does} \
+    {an error from an address whose user has our key, but whom this device does not know at that address, leaves his devices marked as having it; known there, it does not} \
     {*}$::mgx::common -body {
         ::mgx::both
         c message send -chat $::mgx::ROMEO -body "one"
@@ -369,11 +369,11 @@ test guard-a-bounce-from-an-address-he-was-never-met-at-takes-no-mark \
         set jid [c matrix Get jid/[::mgx::mxid d]]
         c matrix Del jid/[::mgx::mxid d]
         c matrix OnNativeToDevice $back
-        set out [list $jid [dict exists [c matrix Get $k] shared $who]]
+        set out [list $jid [dict get [c matrix Get $k] shared $who]]
         c matrix Put jid/[::mgx::mxid d] $jid
         c matrix OnNativeToDevice $back
-        lappend out [dict exists [c matrix Get $k] shared $who]
-    } -result [list $::mgx::ROMEO 1 0]
+        lappend out [dict get [c matrix Get $k] shared $who]
+    } -result [list $::mgx::ROMEO 1 maybe]
 
 test guard-a-to-device-message-of-more-than-two-stanzas-worth-is-not-taken \
     {a text for this device longer than twice what one of our stanzas carries is not filed, nor remembered; one of just that length is} \
